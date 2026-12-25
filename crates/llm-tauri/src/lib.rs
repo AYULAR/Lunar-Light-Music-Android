@@ -1,6 +1,8 @@
 #[cfg(target_os = "android")]
 mod android_media;
 mod commands;
+#[cfg_attr(not(mobile), allow(dead_code))]
+mod home_feed;
 #[cfg(target_os = "linux")]
 mod mpris;
 #[cfg(target_os = "windows")]
@@ -576,6 +578,7 @@ pub fn run() {
                     sleep_track_end: false,
                     mini_mode: false,
                     home_continuation: None,
+                    home_guest_continuation: None,
                     settings_dirty_at: None,
                     radio_seq: 0,
                     queue_playlist_id: None,

@@ -171,6 +171,14 @@ pub async fn get_home(state: State<'_, Arc<TauriAppState>>) -> Result<Value, Str
         g.auth_ytm.clone()
     };
 
+    #[cfg(mobile)]
+    if let Some(page) = mobile_home_page(&state, auth_client.as_ref()).await {
+        if let Some(ref cache) = state.home_cache_store {
+            let _ = cache.save(&page, auth_client.is_some());
+        }
+        return Ok(json!({ "ok": true, "page": page }));
+    }
+
     if let Some(client) = auth_client {
         let (feed_res, hist_res) =
             tokio::join!(client.fetch_home_feed(None), client.fetch_history_tracks());
@@ -284,8 +292,95 @@ pub async fn get_home(state: State<'_, Arc<TauriAppState>>) -> Result<Value, Str
     }
 }
 
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn account_name(state: &TauriAppState) -> String {
+    let g = state.inner.lock().unwrap();
+    g.auth_meta
+        .as_ref()
+        .and_then(|m| m.account_name.clone())
+        .unwrap_or_default()
+}
+
+/// Mobile home: the account's own feed when signed in, otherwise recommendations grown
+/// from the play history. `None` falls back to the plain charts.
+#[cfg_attr(not(mobile), allow(dead_code))]
+async fn mobile_home_page(
+    state: &TauriAppState,
+    auth: Option<&AuthenticatedYtmClient>,
+) -> Option<Value> {
+    use crate::home_feed::{
+        build_guest_page, pick_seeds, split_quick_picks, with_straplines, RelatedShelves,
+    };
+    if let Some(client) = auth {
+        if let Ok((sections, cont)) = client.fetch_home_feed(None).await {
+            if !sections.is_empty() {
+                let has_more = cont.is_some();
+                state.inner.lock().unwrap().home_continuation = cont;
+                let (quick_picks, sections) = split_quick_picks(with_straplines(sections, &account_name(state)));
+                return Some(json!({
+                    "title": "ホーム", "subtitle": "", "thumbnail": "", "kind": "home",
+                    "quickPicks": quick_picks, "hasMore": has_more, "sections": sections
+                }));
+            }
+        }
+    }
+
+    let played = state
+        .sqlite_store
+        .as_ref()
+        .and_then(|db| db.recent_tracks(60).ok())
+        .unwrap_or_default();
+    let seeds = pick_seeds(&played);
+    let related = |i: usize| {
+        let seed = seeds.get(i).cloned();
+        async move {
+            let seed = seed?;
+            let shelves = state.ytm.fetch_related_shelves(&seed.id).await.ok()?;
+            Some(RelatedShelves { seed, shelves })
+        }
+    };
+    let (home, explore, r0, r1, r2) = tokio::join!(
+        state.ytm.fetch_guest_home(None),
+        state.ytm.fetch_guest_explore(),
+        related(0),
+        related(1),
+        related(2)
+    );
+    let (home, cont) = home.unwrap_or_default();
+    let explore = explore.unwrap_or_default();
+    let related: Vec<_> = [r0, r1, r2].into_iter().flatten().collect();
+    if home.is_empty() && explore.is_empty() && related.is_empty() {
+        return None;
+    }
+    let page = build_guest_page(&played, related, home, explore, cont.is_some());
+    state.inner.lock().unwrap().home_guest_continuation = cont;
+    Some(page)
+}
+
 #[tauri::command]
 pub async fn get_home_more(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
+    #[cfg(mobile)]
+    {
+        let guest = {
+            let mut g = state.inner.lock().unwrap();
+            let next = g.home_guest_continuation.take();
+            next.filter(|_| g.home_continuation.is_none())
+        };
+        if let Some(next) = guest {
+            return Ok(match state.ytm.fetch_guest_home(Some(&next)).await {
+                Ok((sections, next)) => {
+                    let has_more = next.is_some();
+                    state.inner.lock().unwrap().home_guest_continuation = next;
+                    json!({
+                        "ok": true,
+                        "sections": crate::home_feed::with_straplines(sections, ""),
+                        "hasMore": has_more
+                    })
+                }
+                Err(e) => json!({ "ok": false, "error": e }),
+            });
+        }
+    }
     let (auth_client, token) = {
         let mut g = state.inner.lock().unwrap();
         (g.auth_ytm.clone(), g.home_continuation.take())
@@ -297,6 +392,8 @@ pub async fn get_home_more(state: State<'_, Arc<TauriAppState>>) -> Result<Value
         Ok((sections, next_cont)) => {
             let has_more = next_cont.is_some();
             state.inner.lock().unwrap().home_continuation = next_cont;
+            #[cfg(mobile)]
+            let sections = crate::home_feed::with_straplines(sections, &account_name(&state));
             Ok(json!({ "ok": true, "sections": sections, "hasMore": has_more }))
         }
         Err(e) => Ok(json!({ "ok": false, "error": e })),
@@ -524,8 +621,7 @@ pub async fn get_lyrics(
 #[tauri::command]
 pub async fn get_library(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
     #[cfg(mobile)]
-    if let Some(cached) =
-        state.mobile_page_cache_get("library", std::time::Duration::from_secs(60))
+    if let Some(cached) = state.mobile_page_cache_get("library", std::time::Duration::from_secs(60))
     {
         return Ok(cached);
     }
@@ -567,8 +663,7 @@ pub async fn get_library(state: State<'_, Arc<TauriAppState>>) -> Result<Value, 
 #[tauri::command]
 pub async fn get_history(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
     #[cfg(mobile)]
-    if let Some(cached) =
-        state.mobile_page_cache_get("history", std::time::Duration::from_secs(60))
+    if let Some(cached) = state.mobile_page_cache_get("history", std::time::Duration::from_secs(60))
     {
         return Ok(cached);
     }

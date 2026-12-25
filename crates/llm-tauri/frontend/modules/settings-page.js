@@ -345,7 +345,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     styleRow.appendChild(b);
   }
   if (isMobile) {
-    slider(viz, '描画回数', 10, 30, 5, Math.max(10, Math.min(30, st.vizFps || 30)), (v) => `${v}fps`, (v) => {
+    slider(viz, '描画回数', 10, 30, 5, Math.max(10, Math.min(30, st.vizFps || 20)), (v) => `${v}fps`, (v) => {
       st.vizFps = v;
       saveSettingsPatch({ vizFps: v });
       applyVizParams(st);

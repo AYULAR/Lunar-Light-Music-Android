@@ -9,6 +9,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 const LYRICS_CACHE_TTL_SECS: i64 = 30 * 24 * 3600;
 
+/// A track from the play history and how often it was played.
+#[derive(Debug, Clone)]
+pub struct PlayedTrack {
+    pub track: Track,
+    pub plays: u64,
+}
+
 /// SQLite-backed persistence for listening statistics, artist avatars,
 /// per-track lyrics timing offsets, and cached lyrics.
 pub struct SqliteStore {
@@ -424,6 +431,40 @@ impl SqliteStore {
             top_tracks,
             top_artists,
         })
+    }
+
+    /// Tracks played most recently first, each once, with how often they were played.
+    pub fn recent_tracks(&self, limit: usize) -> Result<Vec<PlayedTrack>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // With a bare MAX(), SQLite takes the other columns from that newest row.
+        let mut stmt = conn
+            .prepare(
+                "SELECT video_id, title, artist, artist_id, album, thumbnail_url,
+                        COUNT(*), MAX(played_at)
+                 FROM play_history
+                 GROUP BY video_id
+                 ORDER BY MAX(played_at) DESC, MAX(id) DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok(PlayedTrack {
+                    track: Track {
+                        id: r.get(0)?,
+                        title: r.get(1)?,
+                        artists: vec![r.get(2)?],
+                        artist_id: r.get(3)?,
+                        album: r.get(4)?,
+                        album_id: None,
+                        duration_secs: None,
+                        thumbnail_url: r.get(5)?,
+                    },
+                    plays: r.get::<_, i64>(6)?.max(0) as u64,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
     }
 
     /// Clears all recorded play history.

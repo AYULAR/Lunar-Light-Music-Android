@@ -48,6 +48,7 @@ pub struct InnerState {
     pub sleep_track_end: bool,
     pub mini_mode: bool,
     pub home_continuation: Option<String>,
+    pub home_guest_continuation: Option<llm_ytm::guest::GuestContinuation>,
     pub settings_dirty_at: Option<Instant>,
     pub radio_seq: u64,
     pub queue_playlist_id: Option<String>,

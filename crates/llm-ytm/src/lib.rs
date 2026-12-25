@@ -1,5 +1,6 @@
 pub mod cookies;
 pub mod download;
+pub mod guest;
 pub mod sponsorblock;
 
 use std::collections::{HashMap, HashSet};

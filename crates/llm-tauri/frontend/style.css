@@ -2487,13 +2487,14 @@ body.is-mobile .queue-draggable * {
     border-color: rgba(34, 30, 46, .12);
     box-shadow: 0 12px 28px rgba(34, 30, 46, .16), 0 2px 8px rgba(34, 30, 46, .08), inset 0 1px 0 rgba(255, 255, 255, .80);
   }
-  body.is-mobile.has-track.browsing #pageSections,
-  body.is-mobile.has-track.browsing #searchList {
+  /* The feed runs up to the toolbar; the space above the greeting scrolls away with it. */
+  body.is-mobile #pageView.hero-scrolls { margin-top: -14px; }
+  body.is-mobile #pageView.hero-scrolls .search-head { display: none; }
+  body.is-mobile #pageView.hero-scrolls .page-hero { margin-top: 53px; }
+  /* Room for the floating mini player, so the last item can scroll clear of it. */
+  body.is-mobile.browsing #pageSections,
+  body.is-mobile.browsing #searchList {
     padding-bottom: 84px;
-  }
-  body.is-mobile:not(.has-track).browsing #pageSections,
-  body.is-mobile:not(.has-track).browsing #searchList {
-    padding-bottom: 16px;
   }
   .mini-seek {
     top: 0;

@@ -11,8 +11,8 @@ use sha1::{Digest, Sha1};
 use tokio::runtime::Handle;
 
 const YTM_ORIGIN: &str = "https://music.youtube.com";
-const WEB_REMIX_CLIENT_VERSION: &str = "1.20260101.01.00";
-const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub(crate) const WEB_REMIX_CLIENT_VERSION: &str = "1.20260101.01.00";
+pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const TRACKED_AUTH_KEYS: &[&str] = &[
     "SAPISID",
@@ -2236,10 +2236,15 @@ fn walk_shelves(val: &Value, sections: &mut Vec<Value>, continuation: &mut Optio
                 let title = extract_runs_text(
                     shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title"),
                 );
+                let strapline = extract_runs_text(
+                    shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/strapline"),
+                );
                 if let Some(contents) = shelf.get("contents").and_then(|v| v.as_array()) {
                     let items = collect_shelf_items(contents);
                     if !items.is_empty() {
-                        sections.push(json!({ "title": title, "items": items }));
+                        sections.push(
+                            json!({ "title": title, "strapline": strapline, "items": items }),
+                        );
                     }
                 }
                 return;

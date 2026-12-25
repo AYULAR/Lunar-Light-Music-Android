@@ -583,8 +583,12 @@ export function createLibraryViews(deps) {
         if (setupNavSeq === getNavSeq()) homeMoreLoading = false;
       }
       if (setupNavSeq !== getNavSeq()) return;
-      if (homeHasMore) els.pageSections.appendChild(sentinel);
-      else sentinel.remove();
+      if (homeHasMore) {
+        els.pageSections.appendChild(sentinel);
+        // Ask again even if the new shelves were too short to push it out of range.
+        homeMoreObserver.unobserve(sentinel);
+        homeMoreObserver.observe(sentinel);
+      } else sentinel.remove();
     }, { root: els.pageSections, rootMargin: '800px' });
     homeMoreObserver.observe(sentinel);
   }
@@ -759,6 +763,11 @@ export function createLibraryViews(deps) {
       stopHomeMore();
       renderHomeSections(sections, () => setupHomeMore(page));
       els.pageSections.prepend(els.homeExtras);
+      // On mobile the greeting scrolls away with the feed.
+      if (isMobileViewport()) {
+        els.pageSections.prepend(els.pageHero);
+        els.pageView.classList.add('hero-scrolls');
+      }
       restorePageScroll();
       return;
     }
@@ -822,6 +831,8 @@ export function createLibraryViews(deps) {
     els.pageSaveBtn.hidden = true;
     els.libraryChips.hidden = true;
     els.homeExtras.hidden = true;
+    if (els.pageHero.parentElement !== els.pageView) els.libraryChips.before(els.pageHero);
+    els.pageView.classList.remove('hero-scrolls');
     stopHomeMore();
     homeRenderToken++;
     clearChunkObservers();

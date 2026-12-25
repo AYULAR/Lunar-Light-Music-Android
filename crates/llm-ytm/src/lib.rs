@@ -362,7 +362,9 @@ pub struct RustyPipeResolver {
     rt: tokio::runtime::Handle,
     rp: RustyPipe,
     http: reqwest::Client,
-    visitor_data: std::sync::Arc<std::sync::Mutex<Option<(String, std::time::Instant)>>>,
+    visitor_data: std::sync::Mutex<Option<(String, Instant)>>,
+    /// Held while visitor data is fetched, so concurrent resolves share one request.
+    visitor_fetch: std::sync::Mutex<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -518,6 +520,7 @@ async fn fetch_visitor_data(http: &reqwest::Client) -> Option<String> {
     });
     let resp = http
         .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+        .timeout(RESOLVER_REQUEST_TIMEOUT)
         .header("User-Agent", "Mozilla/5.0")
         .json(&body)
         .send()
@@ -583,6 +586,7 @@ async fn resolve_via_innertube_client(
 
     let mut req = http
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .timeout(RESOLVER_REQUEST_TIMEOUT)
         .header("User-Agent", cfg.user_agent)
         .header("X-YouTube-Client-Name", cfg.client_id)
         .header("X-YouTube-Client-Version", cfg.client_version)
@@ -625,6 +629,7 @@ async fn resolve_via_innertube_client(
     let probe_range = select_stream_probe_range(fmt.size);
     let probe = http
         .get(&fmt.url)
+        .timeout(RESOLVER_REQUEST_TIMEOUT)
         .header("User-Agent", cfg.user_agent)
         .header("Range", probe_range)
         .send()
@@ -637,7 +642,9 @@ async fn resolve_via_innertube_client(
             probe.status()
         ));
     }
-    drop(probe);
+    // Read the (tiny) body to its end: only then does the connection go back to
+    // the pool, where the download of this same stream picks it up.
+    let _ = probe.bytes().await;
 
     let mime_lower = fmt.mime_type.to_ascii_lowercase();
     let ext_hint = if mime_lower.contains("webm") || fmt.is_opus {
@@ -678,9 +685,14 @@ async fn resolve_via_innertube_client(
     })
 }
 
+/// Overall limit for one resolver request. Set per request because the client is
+/// shared with the audio download, which may legitimately run longer.
+const RESOLVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
+
 fn build_resolver_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Failed to build resolver HTTP client: {e}"))
 }
@@ -705,7 +717,8 @@ impl RustyPipeResolver {
             rt,
             rp,
             http,
-            visitor_data: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            visitor_data: std::sync::Mutex::new(None),
+            visitor_fetch: std::sync::Mutex::new(()),
         })
     }
 
@@ -715,7 +728,8 @@ impl RustyPipeResolver {
             rt,
             rp,
             http,
-            visitor_data: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            visitor_data: std::sync::Mutex::new(None),
+            visitor_fetch: std::sync::Mutex::new(()),
         }
     }
 
@@ -725,22 +739,33 @@ impl RustyPipeResolver {
         }
     }
 
+    fn cached_visitor_data(&self) -> Option<String> {
+        let guard = self.visitor_data.lock().ok()?;
+        let (vd, fetched_at) = guard.as_ref()?;
+        (fetched_at.elapsed() < VISITOR_DATA_TTL).then(|| vd.clone())
+    }
+
     fn get_or_fetch_visitor_data(&self) -> Option<String> {
-        if let Ok(guard) = self.visitor_data.lock() {
-            if let Some((ref vd, ts)) = *guard {
-                if ts.elapsed() < VISITOR_DATA_TTL {
-                    return Some(vd.clone());
-                }
-            }
+        if let Some(vd) = self.cached_visitor_data() {
+            return Some(vd);
         }
-        let http = self.http.clone();
-        let fetched = self.rt.block_on(fetch_visitor_data(&http));
+        let _single_flight = self.visitor_fetch.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(vd) = self.cached_visitor_data() {
+            return Some(vd);
+        }
+        let fetched = self.rt.block_on(fetch_visitor_data(&self.http));
         if let Some(ref vd) = fetched {
             if let Ok(mut guard) = self.visitor_data.lock() {
-                *guard = Some((vd.clone(), std::time::Instant::now()));
+                *guard = Some((vd.clone(), Instant::now()));
             }
         }
         fetched
+    }
+
+    /// The client that probed the stream URL. Downloading through it reuses the
+    /// probe's open connection instead of a new TCP + TLS handshake.
+    pub fn stream_http_client(&self) -> reqwest::Client {
+        self.http.clone()
     }
 }
 
@@ -785,6 +810,11 @@ pub fn select_rustypipe_audio_stream(
 }
 
 impl AudioSourceResolver for RustyPipeResolver {
+    fn warm_up(&self) {
+        // Also leaves an open connection to the host every resolve talks to.
+        let _ = self.get_or_fetch_visitor_data();
+    }
+
     fn resolve(&self, video_id: &str, prefer_aac: bool) -> Result<ResolvedAudioStream, String> {
         use rustypipe::client::ClientType;
         use rustypipe::model::{AudioCodec, AudioFormat};

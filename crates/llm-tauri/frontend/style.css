@@ -2061,6 +2061,10 @@ body.is-mobile.low-power.closing .mobile-player-sheet {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+/* The visualizer moves this every frame; its own layer spares repainting the art stage. */
+body.is-mobile.expanded .art-glow {
+  will-change: transform, opacity;
+}
 body.is-mobile.expanded .mobile-player-sheet::before {
   content: "";
   position: relative;

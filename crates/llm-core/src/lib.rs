@@ -651,6 +651,10 @@ pub trait AudioSourceResolver: Send + Sync {
         self.resolve(video_id, prefer_aac)
     }
 
+    /// Fetches what every resolve needs ahead of time, so the first track the
+    /// user taps starts as fast as later ones. Blocks on the network.
+    fn warm_up(&self) {}
+
     /// Updates the optional runtime cookie file used by external resolvers.
     /// Pure-Rust / mobile resolvers without cookie-file support may ignore this.
     fn set_cookie_path(&self, _path: Option<std::path::PathBuf>) {}

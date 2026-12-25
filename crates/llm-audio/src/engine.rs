@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,8 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle as TokioJoinHandle;
 
 use crate::chunk_cache::{
-    download_chunks_task, ChunkedMediaSource, ChunkedRangeCache, RefreshedStream, StreamRefreshFn,
+    download_chunks_task, ChunkedMediaSource, ChunkedRangeCache, RefreshedStream, StreamHttp,
+    StreamRefreshFn,
 };
 use crate::crossfade::equal_power_gains;
 use crate::dsp::MasterDspChain;
@@ -107,6 +108,13 @@ struct SharedControl {
     ab_a_ms: AtomicU64,
     ab_b_ms: AtomicU64,
     preferred_codec: AtomicU8,
+    /// Client to download streams with. Unset: a new client per track.
+    stream_client: OnceLock<reqwest::Client>,
+    /// True while the mixer callback has nothing to output (paused or no track).
+    #[cfg(target_os = "android")]
+    output_idle: AtomicBool,
+    #[cfg(target_os = "android")]
+    wake_tx: OnceLock<mpsc::Sender<MixerOwnerControl>>,
 }
 
 impl SharedControl {
@@ -127,12 +135,26 @@ impl SharedControl {
             ab_a_ms: AtomicU64::new(NO_AB_MS),
             ab_b_ms: AtomicU64::new(NO_AB_MS),
             preferred_codec: AtomicU8::new(0),
+            stream_client: OnceLock::new(),
+            #[cfg(target_os = "android")]
+            output_idle: AtomicBool::new(false),
+            #[cfg(target_os = "android")]
+            wake_tx: OnceLock::new(),
+        }
+    }
+
+    /// Restarts the output stream if it was suspended while nothing played.
+    fn wake_output(&self) {
+        #[cfg(target_os = "android")]
+        if let Some(tx) = self.wake_tx.get() {
+            let _ = tx.send(MixerOwnerControl::WakeOutput);
         }
     }
 }
 
 /// Init report from the mixer owner thread: chosen output format, or the
 /// reason no stream could be started (surfaced to the UI as an error state).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 struct MixerInit {
     sample_rate: u32,
     channels: usize,
@@ -173,6 +195,9 @@ enum MixerOwnerControl {
         reply: mpsc::Sender<Result<(u32, usize), String>>,
     },
     RecoverStream,
+    /// Playback is about to need the output: restart it if it was suspended.
+    #[cfg(target_os = "android")]
+    WakeOutput,
     Shutdown,
 }
 
@@ -268,6 +293,8 @@ impl AudioEngine {
 
         let (init_tx, init_rx) = mpsc::channel::<MixerInit>();
         let (ctrl_tx, ctrl_rx) = mpsc::channel::<MixerOwnerControl>();
+        #[cfg(target_os = "android")]
+        let _ = shared.wake_tx.set(ctrl_tx.clone());
         let ctrl_tx_err = ctrl_tx.clone();
         let shared_for_mixer = Arc::clone(&shared);
 
@@ -390,8 +417,11 @@ impl AudioEngine {
 
     fn send_mixer_cmd(&self, cmd: MixerCommand) {
         self.drain_recycled();
-        let mut prod = self.cmd_prod.lock().unwrap();
-        let _ = prod.try_push(cmd);
+        {
+            let mut prod = self.cmd_prod.lock().unwrap();
+            let _ = prod.try_push(cmd);
+        }
+        self.shared.wake_output();
     }
 
     pub fn apply_dsp_settings(&self, settings: DspSettings) {
@@ -755,6 +785,7 @@ impl AudioEngine {
                 crossfade_frames,
             });
         }
+        shared.wake_output();
 
         let dec_metrics = Arc::clone(&metrics);
         let state_for_dec = Arc::clone(state_arc);
@@ -855,7 +886,16 @@ impl AudioEngine {
         }
     }
 
-    fn build_http_client(raw_headers: &[(String, String)]) -> Result<reqwest::Client, String> {
+    /// Downloads streams through `client` from now on, so its open connections are
+    /// reused. Has an effect only once.
+    pub fn set_stream_http_client(&self, client: reqwest::Client) {
+        let _ = self.shared.stream_client.set(client);
+    }
+
+    fn stream_http(
+        shared: &SharedControl,
+        raw_headers: &[(String, String)],
+    ) -> Result<StreamHttp, String> {
         let mut headers = HeaderMap::new();
         for (k, v) in raw_headers {
             if let (Ok(name), Ok(val)) = (
@@ -865,12 +905,15 @@ impl AudioEngine {
                 headers.insert(name, val);
             }
         }
-        reqwest::Client::builder()
-            .default_headers(headers)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| format!("Failed to build HTTP client: {}", e))
+        let client = match shared.stream_client.get() {
+            Some(client) => client.clone(),
+            None => reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?,
+        };
+        Ok(StreamHttp { client, headers })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -887,7 +930,7 @@ impl AudioEngine {
         disk_cache: Option<Arc<DiskLruCache>>,
         resolver: Arc<dyn AudioSourceResolver>,
     ) {
-        let http = match Self::build_http_client(&resolved.headers) {
+        let http = match Self::stream_http(shared, &resolved.headers) {
             Ok(c) => c,
             Err(e) => {
                 Self::set_session_error(state_arc, session_id, e);
@@ -933,9 +976,10 @@ impl AudioEngine {
 
         let refresh_vid = track.id.clone();
         let refresh_prefer_aac = !resolved.is_opus;
+        let refresh_shared = Arc::clone(shared);
         let refresher: StreamRefreshFn = Arc::new(move || {
             let r = resolver.resolve_for_retry(&refresh_vid, refresh_prefer_aac)?;
-            let new_http = Self::build_http_client(&r.headers)?;
+            let new_http = Self::stream_http(&refresh_shared, &r.headers)?;
             Ok(RefreshedStream {
                 url: r.url,
                 http: new_http,
@@ -967,6 +1011,7 @@ impl AudioEngine {
                 crossfade_frames,
             });
         }
+        shared.wake_output();
 
         let dec_cache = Arc::clone(&cache);
         let dec_metrics = Arc::clone(&metrics);
@@ -1077,6 +1122,9 @@ impl AudioEngine {
         let was_paused = sess.metrics.paused.load(Ordering::Relaxed);
         let now_paused = !was_paused;
         sess.metrics.paused.store(now_paused, Ordering::Relaxed);
+        if !now_paused {
+            self.shared.wake_output();
+        }
         if !matches!(
             st.status,
             PlaybackStatus::Loading | PlaybackStatus::Error(_)
@@ -1095,6 +1143,9 @@ impl AudioEngine {
             return;
         };
         sess.metrics.paused.store(paused, Ordering::Relaxed);
+        if !paused {
+            self.shared.wake_output();
+        }
         if !matches!(
             st.status,
             PlaybackStatus::Loading | PlaybackStatus::Error(_)
@@ -1128,6 +1179,7 @@ impl AudioEngine {
             sess.metrics
                 .played_milli_frames
                 .store(new_milli, Ordering::Relaxed);
+            self.shared.wake_output();
         }
     }
 
@@ -1324,6 +1376,22 @@ impl MixerCallbackState {
                 }
             }
         }
+    }
+
+    /// Tells the owner thread whether this callback has anything to output.
+    #[cfg(target_os = "android")]
+    fn publish_idle(&self) {
+        let silent = self.outgoing.is_none()
+            && self.pause_gain == 0.0
+            && self.active.as_ref().is_none_or(|a| {
+                let m = &a.metrics;
+                let held = m.paused.load(Ordering::Relaxed)
+                    && m.prebuffered.load(Ordering::Relaxed)
+                    && !m.flush_ring.load(Ordering::Relaxed);
+                let ended = m.decode_finished.load(Ordering::Relaxed) && a.cons.is_empty();
+                held || ended
+            });
+        self.shared.output_idle.store(silent, Ordering::Relaxed);
     }
 
     fn sync_dsp_if_needed(&mut self) {
@@ -1562,6 +1630,8 @@ fn build_mixer_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     return;
                 };
                 mixer.process_commands();
+                #[cfg(target_os = "android")]
+                mixer.publish_idle();
                 mixer.sync_dsp_if_needed();
                 for chunk in data.chunks_mut(channels) {
                     let (l, r) = mixer.render_frame();
@@ -1641,6 +1711,51 @@ fn open_stream_on_device(
         other => return Err(format!("Unsupported cpal sample format: {:?}", other)),
     };
     Ok((stream, out_rate, out_channels))
+}
+
+#[cfg(target_os = "android")]
+const OUTPUT_IDLE_POLL: Duration = Duration::from_secs(1);
+/// Silence before the output is suspended. Long enough that pausing and resuming
+/// within a few seconds stays instant.
+#[cfg(target_os = "android")]
+const OUTPUT_IDLE_LIMIT: Duration = Duration::from_secs(5);
+
+/// Suspends the output stream while nothing plays. Android keeps its audio
+/// hardware and mixer threads running for as long as a stream is started, even
+/// a silent one, which drains the battery of a paused app.
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct OutputSuspend {
+    idle_since: Option<Instant>,
+    suspended: bool,
+}
+
+#[cfg(target_os = "android")]
+impl OutputSuspend {
+    fn tick(&mut self, stream: &cpal::Stream, shared: &SharedControl) {
+        if self.suspended {
+            return;
+        }
+        if !shared.output_idle.load(Ordering::Relaxed) {
+            self.idle_since = None;
+            return;
+        }
+        let since = *self.idle_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= OUTPUT_IDLE_LIMIT {
+            self.suspended = stream.pause().is_ok();
+            self.idle_since = None;
+        }
+    }
+
+    /// Returns false if the stream could not be restarted and must be reopened.
+    fn wake(&mut self, stream: &cpal::Stream) -> bool {
+        self.idle_since = None;
+        if !self.suspended {
+            return true;
+        }
+        self.suspended = false;
+        stream.play().is_ok()
+    }
 }
 
 fn run_mixer_owner(
@@ -1732,8 +1847,39 @@ fn run_mixer_owner(
         }
     };
 
-    while let Ok(msg) = ctrl_rx.recv() {
+    #[cfg(target_os = "android")]
+    let mut suspend = OutputSuspend::default();
+
+    loop {
+        #[cfg(target_os = "android")]
+        let msg = match ctrl_rx.recv_timeout(OUTPUT_IDLE_POLL) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(ref stream) = active_stream {
+                    suspend.tick(stream, &shared);
+                }
+                continue;
+            }
+            other => other.ok(),
+        };
+        #[cfg(not(target_os = "android"))]
+        let msg = ctrl_rx.recv().ok();
+        let Some(msg) = msg else { break };
+
+        // Every message other than a wake replaces or drops the stream.
+        #[cfg(target_os = "android")]
+        let msg = if matches!(msg, MixerOwnerControl::WakeOutput) {
+            match active_stream {
+                Some(ref stream) if !suspend.wake(stream) => MixerOwnerControl::RecoverStream,
+                _ => continue,
+            }
+        } else {
+            suspend = OutputSuspend::default();
+            msg
+        };
+
         match msg {
+            #[cfg(target_os = "android")]
+            MixerOwnerControl::WakeOutput => {}
             MixerOwnerControl::SwitchDevice { name, reply } => {
                 desired_device = name;
                 drop(active_stream.take());
@@ -1824,9 +1970,24 @@ fn push_interleaved_samples(
         }
 
         if idx < samples.len() {
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(ring_full_wait(metrics));
         }
     }
+}
+
+/// How long the decoder waits before it retries a full ring buffer.
+#[cfg(not(target_os = "android"))]
+fn ring_full_wait(_metrics: &DeckMetrics) -> Duration {
+    Duration::from_millis(2)
+}
+/// The ring holds 160 ms, so waking 500 times a second only costs battery.
+#[cfg(target_os = "android")]
+fn ring_full_wait(metrics: &DeckMetrics) -> Duration {
+    Duration::from_millis(if metrics.paused.load(Ordering::Relaxed) {
+        25
+    } else {
+        10
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

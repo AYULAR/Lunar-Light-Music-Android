@@ -28,10 +28,10 @@ use llm_storage::{
 use llm_ytm::cookies::{AuthenticatedYtmClient, CookieJar};
 use llm_ytm::download::DownloadManager;
 use llm_ytm::sponsorblock::SponsorBlockClient;
-#[cfg(desktop)]
-use llm_ytm::YtDlpResolver;
 #[cfg(mobile)]
 use llm_ytm::RustyPipeResolver;
+#[cfg(desktop)]
+use llm_ytm::YtDlpResolver;
 use llm_ytm::YtmClient;
 use state::{InnerState, TauriAppState};
 use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -168,15 +168,13 @@ pub fn run() {
     let builder = builder
         // Must be first: a second launch hands off to the running instance
         // (focusing its window) and exits before doing any app work.
-        .plugin(tauri_plugin_single_instance::init(
-            |app, _args, _cwd| {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.unminimize();
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            },
-        ))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -188,12 +186,8 @@ pub fn run() {
                     use tauri_plugin_global_shortcut::Code;
                     let state = app.state::<Arc<TauriAppState>>();
                     match shortcut.key {
-                        Code::MediaPlayPause => {
-                            state.handle_api_command(ApiCommand::TogglePlay)
-                        }
-                        Code::MediaTrackNext => {
-                            state.handle_api_command(ApiCommand::Next)
-                        }
+                        Code::MediaPlayPause => state.handle_api_command(ApiCommand::TogglePlay),
+                        Code::MediaTrackNext => state.handle_api_command(ApiCommand::Next),
                         Code::MediaTrackPrevious => {
                             if state.engine.snapshot().position_secs > 3.0 {
                                 state.engine.seek(0.0);
@@ -387,6 +381,8 @@ pub fn run() {
             #[cfg(desktop)]
             let preloaded_saved_playback: Option<llm_storage::SavedPlaybackState> = None;
             #[cfg(mobile)]
+            let stream_client;
+            #[cfg(mobile)]
             let (
                 auth_store,
                 settings_store,
@@ -487,9 +483,9 @@ pub fn run() {
                         h_ytm.join().expect("YtmClient init thread panicked"),
                     )
                 });
-                let resolver: Arc<dyn AudioSourceResolver> = Arc::new(
-                    RustyPipeResolver::with_client(rt_for_resolver, ytm.rustypipe()),
-                );
+                let rp_resolver = RustyPipeResolver::with_client(rt_for_resolver, ytm.rustypipe());
+                stream_client = rp_resolver.stream_http_client();
+                let resolver: Arc<dyn AudioSourceResolver> = Arc::new(rp_resolver);
                 startup_trace("mobile parallel init complete");
                 (
                     auth_store,
@@ -514,6 +510,8 @@ pub fn run() {
                 ),
                 None => AudioEngine::new(rt_handle.clone(), Arc::clone(&resolver)),
             };
+            #[cfg(mobile)]
+            engine.set_stream_http_client(stream_client);
             engine.set_volume(initial_settings.volume);
             engine.apply_dsp_settings(initial_settings.dsp_settings());
             engine.set_preferred_codec(initial_settings.preferred_codec);
@@ -774,6 +772,8 @@ pub fn run() {
                     );
                 }
                 auth_state.restore_pending.store(false, Ordering::Release);
+                #[cfg(mobile)]
+                auth_state.resolver.warm_up();
             });
 
             #[cfg(desktop)]
@@ -1186,7 +1186,7 @@ pub fn run() {
                             let _ = app_handle.emit_to(
                                 "main",
                                 "visualizer-levels",
-                                serde_json::json!({ "bands": bands.to_vec(), "bass": bass }),
+                                visualizer_payload(&bands, bass),
                             );
                         }
                     }
@@ -1198,6 +1198,8 @@ pub fn run() {
                     } else {
                         100
                     };
+                    #[cfg(mobile)]
+                    let sleep_ms = mobile_poll_ms(sleep_ms, &snap);
                     std::thread::sleep(Duration::from_millis(sleep_ms));
                 }
             });
@@ -1220,9 +1222,67 @@ pub fn run() {
     drop(rt);
 }
 
+/// Rounded to four decimals: full `f32` text is three times as long, and this is
+/// serialized, sent to the WebView and parsed 30 times a second.
+fn visualizer_payload(bands: &[f32], bass: f32) -> serde_json::Value {
+    let round = |v: f32| (f64::from(v) * 1e4).round() / 1e4;
+    let bands: Vec<f64> = bands.iter().map(|&v| round(v)).collect();
+    serde_json::json!({ "bands": bands, "bass": round(bass) })
+}
+
+/// Shortens the coordinator's sleep where its delay is felt: while a track loads,
+/// and around the end of a track, which this loop has to notice to start the next.
+#[cfg(any(mobile, test))]
+fn mobile_poll_ms(default_ms: u64, snap: &llm_core::PlaybackSnapshot) -> u64 {
+    const FAST_MS: u64 = 16;
+    match snap.status {
+        PlaybackStatus::Loading => FAST_MS.min(default_ms),
+        PlaybackStatus::Playing if snap.duration_secs > 0.0 => {
+            let left_ms = ((snap.duration_secs - snap.position_secs) * 1000.0)
+                .round()
+                .max(0.0) as u64;
+            default_ms.min(left_ms.max(FAST_MS))
+        }
+        _ => default_ms,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visualizer_payload_is_compact() {
+        let v = visualizer_payload(&[0.123_456_79, 1.0], 0.333_333_34);
+        assert_eq!(v.to_string(), r#"{"bands":[0.1235,1.0],"bass":0.3333}"#);
+    }
+
+    #[test]
+    fn mobile_poll_speeds_up_only_while_loading_and_near_the_end() {
+        let snap = |status, position_secs| llm_core::PlaybackSnapshot {
+            status,
+            position_secs,
+            duration_secs: 200.0,
+            ..Default::default()
+        };
+        assert_eq!(mobile_poll_ms(100, &snap(PlaybackStatus::Loading, 0.0)), 16);
+        assert_eq!(
+            mobile_poll_ms(250, &snap(PlaybackStatus::Playing, 50.0)),
+            250
+        );
+        assert_eq!(
+            mobile_poll_ms(250, &snap(PlaybackStatus::Playing, 199.9)),
+            100
+        );
+        assert_eq!(
+            mobile_poll_ms(250, &snap(PlaybackStatus::Playing, 200.5)),
+            16
+        );
+        assert_eq!(
+            mobile_poll_ms(100, &snap(PlaybackStatus::Paused, 199.9)),
+            100
+        );
+    }
 
     fn temp_app_paths(tag: &str) -> (PathBuf, AppPaths) {
         let nanos = std::time::SystemTime::now()

@@ -27,6 +27,8 @@ const MOBILE_PAGE_CACHE_TTL_MS = {
   artist: 600_000
 };
 const PAGE_CACHE_MAX_AGE_MS = 30 * 60_000;
+// Mobile shows an old home feed at once and replaces it when the fresh one arrives.
+const MOBILE_HOME_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const PAGE_CACHE_LS_PREFIX = 'llm_page_cache_v1:';
 const PAGE_CACHE_LS_MAX_BYTES = 1_500_000;
 const PERSIST_CACHE_KINDS = new Set(['home', 'library']);
@@ -40,6 +42,10 @@ function shouldPersistCacheKind(kind) {
   return isMobileViewport()
     ? MOBILE_PERSIST_CACHE_KINDS.has(kind)
     : PERSIST_CACHE_KINDS.has(kind);
+}
+
+function cacheMaxAge(kind) {
+  return kind === 'home' && isMobileViewport() ? MOBILE_HOME_MAX_AGE_MS : PAGE_CACHE_MAX_AGE_MS;
 }
 
 function pageFingerprint(page) {
@@ -69,6 +75,7 @@ export function createLibraryViews(deps) {
     setView,
     pushCurrentNav,
     restorePageScroll,
+    hasSavedPageScroll,
     updateManageBtn,
     refreshMyPlaylists,
     renderSettingsPage,
@@ -101,14 +108,22 @@ export function createLibraryViews(deps) {
   let homeMoreLoading = false;
   let homeMoreAppended = false;
   const pageCache = new Map();
+  let homeRenderToken = 0;
+  let pageTouched = false;
+  if (els.pageSections && els.pageSections.addEventListener) {
+    const onTouch = (e) => { pageTouched = e.touches.length > 0; };
+    for (const type of ['touchstart', 'touchend', 'touchcancel']) {
+      els.pageSections.addEventListener(type, onTouch, { passive: true });
+    }
+  }
 
-  function loadPersistedCache(key) {
+  function loadPersistedCache(kind, key) {
     try {
       const raw = localStorage.getItem(PAGE_CACHE_LS_PREFIX + key);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !parsed.res || !parsed.res.ok || !Number.isFinite(parsed.at)) return null;
-      if (Date.now() - parsed.at > PAGE_CACHE_MAX_AGE_MS) {
+      if (Date.now() - parsed.at > cacheMaxAge(kind)) {
         localStorage.removeItem(PAGE_CACHE_LS_PREFIX + key);
         return null;
       }
@@ -490,6 +505,34 @@ export function createLibraryViews(deps) {
     }
   }
 
+  // Mobile home: draws what fills the screen now, and each further section in its
+  // own task after the paint, so switching to Home does not wait for all of them.
+  function renderHomeSections(sections, onDone) {
+    const token = ++homeRenderToken;
+    const opts = { cards: true, twoCol: true, grid: true };
+    let count = sections.length;
+    if (isMobileViewport() && !hasSavedPageScroll()) {
+      const FIRST_SCREEN_ITEMS = 12;
+      let items = 0;
+      count = 0;
+      while (count < sections.length && items < FIRST_SCREEN_ITEMS) {
+        items += (sections[count++].items || []).length;
+      }
+    }
+    renderSections(els.pageSections, sections.slice(0, count), opts);
+    if (count >= sections.length) {
+      onDone();
+      return;
+    }
+    const next = () => {
+      if (token !== homeRenderToken) return;
+      renderSections(els.pageSections, [sections[count++]], { ...opts, append: true });
+      if (count < sections.length) setTimeout(next, 0);
+      else onDone();
+    };
+    requestAnimationFrame(() => setTimeout(next, 0));
+  }
+
   function homeSecKey(sec) {
     const items = sec.items || [];
     const first = items[0];
@@ -713,9 +756,9 @@ export function createLibraryViews(deps) {
         const overlap = secItems.filter((i) => pickIds.has(i.id)).length;
         if (secItems.length && overlap >= Math.max(3, secItems.length / 2)) sections.splice(firstSongsIdx, 1);
       }
-      renderSections(els.pageSections, sections, { cards: true, twoCol: true, grid: true });
+      stopHomeMore();
+      renderHomeSections(sections, () => setupHomeMore(page));
       els.pageSections.prepend(els.homeExtras);
-      setupHomeMore(page);
       restorePageScroll();
       return;
     }
@@ -780,6 +823,7 @@ export function createLibraryViews(deps) {
     els.libraryChips.hidden = true;
     els.homeExtras.hidden = true;
     stopHomeMore();
+    homeRenderToken++;
     clearChunkObservers();
     els.pageSections.textContent = '';
     els.pageStatus.textContent = '';
@@ -790,7 +834,7 @@ export function createLibraryViews(deps) {
     if (cacheable && !opts.force) {
       entry = pageCache.get(cacheKey) || null;
       if (!entry && shouldPersistCacheKind(kind)) {
-        entry = loadPersistedCache(cacheKey);
+        entry = loadPersistedCache(kind, cacheKey);
         if (entry) pageCache.set(cacheKey, entry);
       }
       if (!entry && kind === 'home' && typeof window.lunar.getHomeCached === 'function') {
@@ -802,7 +846,7 @@ export function createLibraryViews(deps) {
           persistCacheEntry(kind, cacheKey, entry);
         }
       }
-      if (entry && entry.res && Date.now() - entry.at > PAGE_CACHE_MAX_AGE_MS) {
+      if (entry && entry.res && Date.now() - entry.at > cacheMaxAge(kind)) {
         pageCache.delete(cacheKey);
         entry = null;
       }
@@ -874,9 +918,15 @@ export function createLibraryViews(deps) {
       renderPage(entry.res.page);
 
       if (Date.now() - entry.at >= ttlMs) {
-        startFetch().then((res) => {
+        startFetch().then(async (res) => {
           if (!res || !res.ok) return;
           if (seq !== getNavSeq()) return;
+          if (mobileDiff && kind === 'home') {
+            // Never swap the feed under a finger or away from where the user has
+            // scrolled to: the fresh one is cached and shown on the next visit.
+            while (pageTouched) await new Promise((r) => setTimeout(r, 150));
+            if (seq !== getNavSeq() || els.pageSections.scrollTop > 8) return;
+          }
           if (isOverlayOpen()) return;
           if (kind === 'home' && homeMoreAppended) return;
           const freshSig = mobileDiff

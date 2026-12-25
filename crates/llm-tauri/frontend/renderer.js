@@ -363,6 +363,12 @@ function applyReduceMotion(on) {
   syncBackendVizActive();
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
 }
+let highRefreshRateSetting = false;
+function applyHighRefreshRate(on) {
+  if (!isMobileDevice() || highRefreshRateSetting === !!on) return;
+  highRefreshRateSetting = !!on;
+  window.lunar.setHighRefreshRate(highRefreshRateSetting).catch(() => {});
+}
 let lowPowerSetting = false;
 function applyLowPowerMode(on) {
   lowPowerSetting = !!on;
@@ -1734,6 +1740,7 @@ function renderSettingsPage() {
     showToast,
     applyTheme,
     applyReduceMotion,
+    applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
     applyVizIntensity,
@@ -2303,6 +2310,7 @@ function applyAllSettings(st) {
   if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   applyTheme(st.theme);
   applyReduceMotion(st.reduceMotion === true);
+  applyHighRefreshRate(st.highRefreshRate === true);
   applyLowPowerMode(st.lowPowerMode === true);
   applyVisualizer(st.visualizer !== false);
   applyVizIntensity(st.vizIntensity);

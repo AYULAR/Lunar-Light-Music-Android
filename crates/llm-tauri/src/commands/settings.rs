@@ -147,6 +147,9 @@ pub fn set_settings(app: AppHandle, state: State<'_, Arc<TauriAppState>>, patch:
             if let Some(b) = obj.get("reduceMotion").and_then(|v| v.as_bool()) {
                 g.settings.reduce_motion = b;
             }
+            if let Some(b) = obj.get("highRefreshRate").and_then(|v| v.as_bool()) {
+                g.settings.high_refresh_rate = b;
+            }
             if let Some(b) = obj.get("lowPowerMode").and_then(|v| v.as_bool()) {
                 g.settings.lightweight_mode = b;
             }

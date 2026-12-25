@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +19,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    if (MediaBridge.lastHighRefreshRate) applyHighRefreshRate(true)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +65,34 @@ class MainActivity : TauriActivity() {
       MediaBridge.activeActivity = null
     }
     super.onDestroy()
+  }
+
+  /** Off clears the request, which leaves the rate to the system again. */
+  fun applyHighRefreshRate(on: Boolean) {
+    runOnUiThread {
+      val target = if (on) highestRefreshRate() else 0f
+      val attrs = window.attributes
+      attrs.preferredRefreshRate = target
+      window.attributes = attrs
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        appWebView?.requestedFrameRate =
+          if (target > 0f) target else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+      }
+    }
+  }
+
+  /** The fastest mode at the current resolution, or 0 when the display is unknown. */
+  private fun highestRefreshRate(): Float {
+    val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      display
+    } else {
+      @Suppress("DEPRECATION")
+      windowManager.defaultDisplay
+    } ?: return 0f
+    val current = screen.mode
+    return screen.supportedModes
+      .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+      .maxOfOrNull { it.refreshRate } ?: 0f
   }
 
   fun setSystemBarAppearance(isLight: Boolean) {

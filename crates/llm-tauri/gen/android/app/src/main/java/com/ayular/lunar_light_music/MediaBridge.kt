@@ -21,6 +21,15 @@ object MediaBridge {
   @Volatile
   var lastLightBars: Boolean = false
 
+  @Volatile
+  var lastHighRefreshRate: Boolean = false
+
+  @JvmStatic
+  fun setHighRefreshRate(on: Boolean) {
+    lastHighRefreshRate = on
+    activeActivity?.get()?.applyHighRefreshRate(on)
+  }
+
   @JvmStatic
   fun setSystemBarAppearance(isLight: Boolean) {
     lastLightBars = isLight

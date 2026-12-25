@@ -122,6 +122,24 @@ pub fn set_android_system_bar_theme(is_light: bool) {
     }
 }
 
+pub fn set_android_high_refresh_rate(on: bool) {
+    let Some(handles) = bridge() else {
+        return;
+    };
+    if let Ok(mut env) = handles.vm.attach_current_thread() {
+        let cls: &JClass = handles.bridge_class.as_obj().into();
+        let res = env.call_static_method(
+            cls,
+            "setHighRefreshRate",
+            "(Z)V",
+            &[JValue::Bool(if on { 1 } else { 0 })],
+        );
+        if res.is_err() {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
 pub fn read_android_login_cookies() -> Result<String, String> {
     let handles = bridge().ok_or("JNI を利用できません")?;
     let mut env = handles

@@ -74,6 +74,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     showToast,
     applyTheme,
     applyReduceMotion,
+    applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
     applyVizIntensity,
@@ -434,6 +435,17 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     opacityCtrl.inp.parentElement.classList.add('desktop-only-setting');
   }
   toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; try { localStorage.setItem('lunar-reduce-motion', v ? '1' : '0'); } catch {} saveSettingsPatch({ reduceMotion: v }); applyReduceMotion(v); });
+  if (isMobile) {
+    toggle(general, '高リフレッシュレート', st.highRefreshRate === true, (v) => {
+      st.highRefreshRate = v;
+      saveSettingsPatch({ highRefreshRate: v });
+      applyHighRefreshRate(v);
+    });
+    const refreshNote = document.createElement('p');
+    refreshNote.className = 'modal-status';
+    refreshNote.textContent = '画面の書き換えを端末の最大回数にするよう求めます。電池の減りは早くなります。';
+    general.appendChild(refreshNote);
+  }
   toggle(general, isMobile ? '軽量モード（省電力向け）' : '軽量モード（ゲーム・省電力向け）', st.lowPowerMode === true, (v) => { st.lowPowerMode = v; saveSettingsPatch({ lowPowerMode: v }); applyLowPowerMode(v); });
   const lowPowerNote = document.createElement('p');
   lowPowerNote.className = 'modal-status';

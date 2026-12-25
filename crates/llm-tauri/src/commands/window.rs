@@ -113,3 +113,12 @@ pub fn window_set_system_bar_theme(light: bool) {
     #[cfg(not(target_os = "android"))]
     let _ = light;
 }
+
+/// Requests the display's highest refresh rate. Only Android needs asking.
+#[tauri::command]
+pub fn window_set_high_refresh_rate(on: bool) {
+    #[cfg(target_os = "android")]
+    crate::android_media::set_android_high_refresh_rate(on);
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}

@@ -293,6 +293,7 @@ pub fn run() {
             commands::window_mini_mode,
             commands::window_set_always_on_top,
             commands::window_set_system_bar_theme,
+            commands::window_set_high_refresh_rate,
             commands::share_link,
             commands::sleep_timer_set_minutes,
             commands::sleep_timer_set_track_end,

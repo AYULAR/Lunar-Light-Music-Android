@@ -74,6 +74,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     showToast,
     applyTheme,
     applyReduceMotion,
+    applyBlurStrength,
     applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
@@ -436,6 +437,11 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   }
   toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; try { localStorage.setItem('lunar-reduce-motion', v ? '1' : '0'); } catch {} saveSettingsPatch({ reduceMotion: v }); applyReduceMotion(v); });
   if (isMobile) {
+    slider(general, 'ぼかしの強さ', 0, 200, 10, st.blurStrength ?? 100, (v) => v === 0 ? 'なし' : `${v}%`, (v) => {
+      st.blurStrength = v;
+      saveSettingsPatch({ blurStrength: v });
+      applyBlurStrength(v);
+    });
     toggle(general, '高リフレッシュレート', st.highRefreshRate === true, (v) => {
       st.highRefreshRate = v;
       saveSettingsPatch({ highRefreshRate: v });

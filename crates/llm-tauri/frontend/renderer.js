@@ -363,6 +363,14 @@ function applyReduceMotion(on) {
   syncBackendVizActive();
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
 }
+// Mobile only: desktop never sets the variable, so its blurs stay as written.
+function applyBlurStrength(percent) {
+  if (!isMobileDevice()) return;
+  const num = Number(percent);
+  const scale = Number.isFinite(num) ? Math.max(0, Math.min(200, num)) / 100 : 1;
+  document.documentElement.style.setProperty('--blur-scale', String(scale));
+  document.body.classList.toggle('blur-off', scale === 0);
+}
 let highRefreshRateSetting = false;
 function applyHighRefreshRate(on) {
   if (!isMobileDevice() || highRefreshRateSetting === !!on) return;
@@ -1740,6 +1748,7 @@ function renderSettingsPage() {
     showToast,
     applyTheme,
     applyReduceMotion,
+    applyBlurStrength,
     applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
@@ -2310,6 +2319,7 @@ function applyAllSettings(st) {
   if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   applyTheme(st.theme);
   applyReduceMotion(st.reduceMotion === true);
+  applyBlurStrength(st.blurStrength ?? 100);
   applyHighRefreshRate(st.highRefreshRate === true);
   applyLowPowerMode(st.lowPowerMode === true);
   applyVisualizer(st.visualizer !== false);

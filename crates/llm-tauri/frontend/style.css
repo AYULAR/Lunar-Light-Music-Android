@@ -52,8 +52,8 @@ body.win-transparent { opacity: var(--win-opacity, 1); }
   contain: layout style;
   background: rgba(10, 9, 16, .64);
   border-right: 1px solid var(--line);
-  backdrop-filter: blur(12px) saturate(135%);
-  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(135%);
+  -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(135%);
 }
 #sidebar .brand { font-size: 17px; font-weight: 700; letter-spacing: .18em; padding: 2px 10px 18px; }
 .side-nav { display: flex; flex-direction: column; gap: 4px; }
@@ -94,7 +94,7 @@ body.has-art #jacketBlur { opacity: .85; }
 #jacketBlur img {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; transform: scale(1.15);
-  filter: blur(36px) saturate(1.4) brightness(.64);
+  filter: blur(calc(36px * var(--blur-scale, 1))) saturate(1.4) brightness(.64);
   /* opacity is stepped from JS (crossfadeBlur): a CSS transition here
      fought the per-frame writes and made the swap paint instantly. */
   opacity: 0;
@@ -122,8 +122,8 @@ body.has-art #jacketBlur { opacity: .85; }
   padding: 0 14px;
   background: rgba(13, 12, 20, .54);
   border-bottom: 1px solid var(--line);
-  backdrop-filter: blur(12px) saturate(135%);
-  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(135%);
+  -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(135%);
 }
 .brand { font-weight: 700; letter-spacing: .18em; font-size: 14px; white-space: nowrap; }
 .glass-input {
@@ -223,7 +223,7 @@ body.hide-clock #ambientClock { display: none; }
   position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 12px); z-index: 45;
   display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px;
   border-radius: 999px; border: 1px solid var(--line);
-  background: rgba(18, 16, 28, .72); backdrop-filter: blur(20px) saturate(150%);
+  background: rgba(18, 16, 28, .72); backdrop-filter: blur(calc(20px * var(--blur-scale, 1))) saturate(150%);
   box-shadow: 0 18px 44px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.10);
   opacity: 0; transition: opacity .5s ease, transform .5s var(--ease-out); pointer-events: none;
 }
@@ -402,7 +402,7 @@ body.light .download-status { color: #1e7a3c; }
   border-radius: 18px;
   background: rgba(16, 14, 24, .88); border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 20px 50px rgba(0,0,0,.55);
-  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%); -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%);
 }
 .player-more-menu .glass-btn > *, .chip > * { pointer-events: none; }
 .player-more-menu .glass-btn:hover { transform: none; }
@@ -464,7 +464,7 @@ body.expand-player-actions #playerMoreMenu .glass-btn:hover { transform: transla
   background: linear-gradient(135deg, rgba(var(--accent-rgb), .78), rgba(var(--accent-rgb), .48));
   color: #fff; font-weight: 600; font-size: 13px; letter-spacing: .02em;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 18px rgba(var(--accent-rgb), .28);
-  backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(140%); -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1))) saturate(140%);
   transition: transform .18s var(--ease-out), box-shadow .25s ease, background .25s ease;
 }
 .play-all-btn svg { width: 15px; height: 15px; fill: currentColor; flex: none; }
@@ -524,7 +524,7 @@ body:not(.browsing):not(.expanded) #playerDetails { display: none; }
   height: 72px; align-items: center; gap: 14px;
   padding: 0 18px;
   background: rgba(13, 12, 20, .72); border-top: 1px solid var(--line);
-  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(calc(14px * var(--blur-scale, 1))) saturate(140%); -webkit-backdrop-filter: blur(calc(14px * var(--blur-scale, 1))) saturate(140%);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 -10px 32px rgba(0,0,0,.35);
 }
 body.browsing #miniPlayer {
@@ -742,7 +742,7 @@ body.light .queue-row-dragging {
   border-radius: 18px; border: 1px solid var(--line);
   background: rgba(16, 14, 24, .88);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 26px 60px rgba(0,0,0,.55);
-  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%); -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%);
   animation: rowIn .25s var(--ease-out) both;
 }
 .suggest-label { padding: 8px 10px 4px; font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--sub); }
@@ -810,7 +810,7 @@ body.light .queue-row-dragging {
   background: rgba(13, 12, 20, .90);
   border-left: 1px solid var(--line);
   box-shadow: -20px 0 48px rgba(0,0,0,.42);
-  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(calc(14px * var(--blur-scale, 1))) saturate(140%); -webkit-backdrop-filter: blur(calc(14px * var(--blur-scale, 1))) saturate(140%);
   animation: panelIn .32s var(--ease-out) both;
 }
 body:not(.browsing) #sidePanel, body.expanded #sidePanel { bottom: 0; }
@@ -892,7 +892,7 @@ body.light .side-panel-body::-webkit-scrollbar-thumb:hover { background: rgba(34
   display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
   padding: 6px 10px; margin: 0 0 10vh; border-radius: 14px;
   background: rgba(18, 16, 28, .78); border: 1px solid rgba(255,255,255,.1);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(calc(14px * var(--blur-scale, 1))); -webkit-backdrop-filter: blur(calc(14px * var(--blur-scale, 1)));
 }
 .lyrics-badge {
   font-size: 11px; color: var(--sub); letter-spacing: .04em;
@@ -963,7 +963,7 @@ body:not(.playing) .q-eq i { transform: scaleY(.36); }
   border-radius: 16px; border: 1px solid var(--line);
   background: rgba(18, 16, 28, .94);
   box-shadow: 0 24px 60px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.10);
-  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%); -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%);
   animation: rowIn .18s var(--ease-out) both;
 }
 .context-menu button {
@@ -980,7 +980,7 @@ body:not(.playing) .q-eq i { transform: scaleY(.36); }
 .sidebar-add-btn:hover { background: rgba(var(--accent-rgb), .35); }
 .modal-overlay {
   position: fixed; inset: 0; z-index: 300; display: grid; place-items: center;
-  background: rgba(5, 4, 10, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: rgba(5, 4, 10, .55); backdrop-filter: blur(calc(6px * var(--blur-scale, 1))); -webkit-backdrop-filter: blur(calc(6px * var(--blur-scale, 1)));
 }
 .modal-box {
   width: min(460px, 92vw); max-height: 84vh; overflow-y: auto; padding: 20px 22px;
@@ -1052,7 +1052,7 @@ body:not(.playing) .q-eq i { transform: scaleY(.36); }
   padding: 10px 16px 10px 10px; border-radius: 18px; cursor: pointer;
   background: rgba(16, 14, 24, .82); border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 22px 54px rgba(0,0,0,.5);
-  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%); -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(160%);
   animation: toastIn .35s var(--ease-out) both;
 }
 @keyframes toastIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -1335,7 +1335,7 @@ body.light::before {
     radial-gradient(55% 60% at 12% 88%, rgba(var(--accent-rgb), .14), transparent 70%),
     linear-gradient(160deg, #f8f6fc 0%, #efedf6 55%, #e7e3f0 100%);
 }
-body.light #jacketBlur img { filter: blur(36px) saturate(1.3) brightness(1.16); }
+body.light #jacketBlur img { filter: blur(calc(36px * var(--blur-scale, 1))) saturate(1.3) brightness(1.16); }
 body.light.has-art #jacketBlur { opacity: .5; }
 body.light #jacketBlur::after {
   background: linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.45) 68%, rgba(247,245,252,.78));
@@ -1444,7 +1444,7 @@ body.light .glass-select-option.active { background: rgba(var(--accent-rgb), .18
   overflow-y: auto; border-radius: 14px; border: 1px solid var(--line);
   background: rgba(18, 16, 28, .94);
   box-shadow: 0 20px 54px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.10);
-  backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(calc(18px * var(--blur-scale, 1))) saturate(150%); -webkit-backdrop-filter: blur(calc(18px * var(--blur-scale, 1))) saturate(150%);
   animation: rowIn .15s var(--ease-out) both;
 }
 .glass-select-option {
@@ -1646,8 +1646,8 @@ body.splash-active #vizCanvas {
   background: var(--glass);
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(calc(18px * var(--blur-scale, 1))) saturate(150%);
+  -webkit-backdrop-filter: blur(calc(18px * var(--blur-scale, 1))) saturate(150%);
 }
 .stats-empty {
   padding: 36px 24px;
@@ -2140,11 +2140,26 @@ body.is-mobile #jacketBlur {
   transform-origin: 50% 50%;
 }
 body.is-mobile #jacketBlur img {
-  transform: scale(1.06);
-  filter: blur(6px) saturate(1.3) brightness(.66);
+  /* A stronger blur fades further in from the edges, so push them out of view. */
+  transform: scale(calc(1.06 + .24 * max(0, var(--blur-scale, 1) - 1)));
+  filter: blur(calc(6px * var(--blur-scale, 1))) saturate(1.3) brightness(.66);
 }
 body.is-mobile.light #jacketBlur img {
-  filter: blur(6px) saturate(1.25) brightness(1.14);
+  filter: blur(calc(6px * var(--blur-scale, 1))) saturate(1.25) brightness(1.14);
+}
+/* Blur strength 0: no filter at all, rather than a zero-sized one that still costs a pass. */
+body.is-mobile.blur-off,
+body.is-mobile.blur-off *,
+body.is-mobile.blur-off *::before,
+body.is-mobile.blur-off *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.is-mobile.blur-off #jacketBlur img {
+  filter: saturate(1.3) brightness(.66);
+}
+body.is-mobile.light.blur-off #jacketBlur img {
+  filter: saturate(1.25) brightness(1.14);
 }
 body.is-mobile #sky {
   transform: none;
@@ -2274,24 +2289,24 @@ body.is-mobile .art-seek-overlay.active {
    with tuned translucency and backdrop blur (disabled automatically in body.low-power). */
 body.is-mobile:not(.low-power) #toolbar {
   background: rgba(13, 12, 20, .64);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
 }
 body.is-mobile:not(.low-power) #sidebar {
   background: rgba(10, 9, 16, .72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
 }
 body.is-mobile:not(.low-power) #miniPlayer {
   background: rgba(16, 14, 26, .76);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(calc(10px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(10px * var(--blur-scale, 1)));
 }
 body.is-mobile:not(.low-power) #sidePanel {
   contain: none;
   background: rgba(14, 13, 22, .84);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
 }
 body.is-mobile:not(.low-power) .context-menu,
 body.is-mobile:not(.low-power) .search-suggest,
@@ -2299,13 +2314,13 @@ body.is-mobile:not(.low-power) .player-more-menu,
 body.is-mobile:not(.low-power) .track-toast,
 body.is-mobile:not(.low-power) .next-up {
   background: rgba(18, 16, 28, .86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
 }
 body.is-mobile:not(.low-power) .lyrics-toolbar {
   background: rgba(18, 16, 28, .76);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(calc(10px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(10px * var(--blur-scale, 1)));
 }
 body.is-mobile.light:not(.low-power) #toolbar {
   background: rgba(246, 244, 251, .72);
@@ -3147,8 +3162,8 @@ body.is-mobile.light .setting-row input[type="range"]::-webkit-slider-thumb {
 }
 body.is-mobile:not(.low-power) .search-suggest {
   background: rgba(18, 16, 28, .94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(12px * var(--blur-scale, 1)));
 }
 body.is-mobile.light:not(.low-power) .search-suggest {
   background: rgba(252, 251, 255, .96);
@@ -3252,8 +3267,8 @@ body.is-mobile.reduced-motion .card-item img {
 }
 body.is-mobile:not(.low-power) #sidePanel {
   background: rgba(14, 13, 22, .86);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
+  -webkit-backdrop-filter: blur(calc(8px * var(--blur-scale, 1)));
   box-shadow: 0 -10px 24px rgba(0, 0, 0, .46);
 }
 body.is-mobile.light:not(.low-power) #sidePanel {

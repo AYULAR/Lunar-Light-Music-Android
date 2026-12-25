@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: build-android.sh [--release] [extra tauri args]
+#   default    debug APK
+#   --release  optimized APK; signed when gen/android/keystore.properties exists
+BUILD_ARGS=(--debug)
+if [[ "${1:-}" == "--release" ]]; then
+  BUILD_ARGS=()
+  shift
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -29,5 +38,13 @@ export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK_HOME/toolc
 export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-2}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 
+# tauri.conf.json has no version, so without this the APK is stamped 1.0 (code 1).
+# Use the workspace version, as the desktop builds do.
+APP_VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' "$REPO_ROOT/Cargo.toml")"
+if [[ -z "$APP_VERSION" ]]; then
+  echo "Error: no [workspace.package] version in Cargo.toml" >&2
+  exit 1
+fi
+
 cd "$REPO_ROOT/crates/llm-tauri"
-exec cargo tauri android build --debug --apk --target aarch64 "$@"
+exec cargo tauri android build --config "{\"version\":\"$APP_VERSION\"}" "${BUILD_ARGS[@]}" --apk --target aarch64 "$@"

@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# MediaBridge is looked up by name and called from Rust over JNI
+# (crates/llm-tauri/src/android_media.rs), so R8 sees no callers.
+-keep class com.ayular.lunar_light_music.MediaBridge {
+  *;
+}

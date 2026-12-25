@@ -211,6 +211,8 @@ pub struct AppSettings {
     pub reduce_motion: bool,
     /// Blur strength on mobile, in percent of the designed look. 0 draws no blur.
     pub blur_strength: u32,
+    /// How visible the blurs are on mobile, in percent. 0 draws none of them.
+    pub blur_opacity: u32,
     /// Ask Android to run the display at its highest refresh rate while the app is open.
     pub high_refresh_rate: bool,
     pub fade_in_sec: f32,
@@ -299,6 +301,7 @@ impl Default for AppSettings {
             toast_enabled: true,
             reduce_motion: false,
             blur_strength: 100,
+            blur_opacity: 100,
             high_refresh_rate: false,
             fade_in_sec: 0.0,
             notify_on_track_change: false,

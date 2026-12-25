@@ -153,6 +153,9 @@ pub fn set_settings(app: AppHandle, state: State<'_, Arc<TauriAppState>>, patch:
             if let Some(v) = obj.get("blurStrength").and_then(|v| v.as_u64()) {
                 g.settings.blur_strength = v.min(200) as u32;
             }
+            if let Some(v) = obj.get("blurOpacity").and_then(|v| v.as_u64()) {
+                g.settings.blur_opacity = v.min(100) as u32;
+            }
             if let Some(b) = obj.get("highRefreshRate").and_then(|v| v.as_bool()) {
                 g.settings.high_refresh_rate = b;
             }

@@ -74,7 +74,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     showToast,
     applyTheme,
     applyReduceMotion,
-    applyBlurStrength,
+    applyBlur,
     applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
@@ -440,7 +440,12 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     slider(general, 'ぼかしの強さ', 0, 200, 10, st.blurStrength ?? 100, (v) => v === 0 ? 'なし' : `${v}%`, (v) => {
       st.blurStrength = v;
       saveSettingsPatch({ blurStrength: v });
-      applyBlurStrength(v);
+      applyBlur(v, st.blurOpacity);
+    });
+    slider(general, 'ぼかしの不透明度', 0, 100, 10, st.blurOpacity ?? 100, (v) => v === 0 ? '透明' : `${v}%`, (v) => {
+      st.blurOpacity = v;
+      saveSettingsPatch({ blurOpacity: v });
+      applyBlur(st.blurStrength, v);
     });
     toggle(general, '高リフレッシュレート', st.highRefreshRate === true, (v) => {
       st.highRefreshRate = v;

@@ -364,13 +364,23 @@ function applyReduceMotion(on) {
   syncBackendVizActive();
   if (reduceMotionSetting && typeof hideSplash === 'function') hideSplash();
 }
-// Mobile only: desktop never sets the variable, so its blurs stay as written.
-function applyBlurStrength(percent) {
+// Mobile only: desktop never sets these variables, so its blurs stay as written.
+function applyBlur(strengthPercent, opacityPercent) {
   if (!isMobileDevice()) return;
-  const num = Number(percent);
-  const scale = Number.isFinite(num) ? Math.max(0, Math.min(200, num)) / 100 : 1;
-  document.documentElement.style.setProperty('--blur-scale', String(scale));
-  document.body.classList.toggle('blur-off', scale === 0);
+  const pct = (v, max) => {
+    const num = Number(v ?? 100);
+    return Number.isFinite(num) ? Math.max(0, Math.min(max, num)) / 100 : 1;
+  };
+  const scale = pct(strengthPercent, 200);
+  const opacity = pct(opacityPercent, 100);
+  const root = document.documentElement.style;
+  root.setProperty('--blur-scale', String(scale));
+  root.setProperty('--blur-opacity', String(opacity));
+  // Mixes each glass surface's blurred backdrop with the plain one; left out at 100%.
+  if (opacity < 1) root.setProperty('--blur-fade', `opacity(${opacity})`);
+  else root.removeProperty('--blur-fade');
+  document.body.classList.toggle('blur-off', scale === 0 || opacity === 0);
+  document.body.classList.toggle('blur-clear', opacity === 0);
 }
 let highRefreshRateSetting = false;
 function applyHighRefreshRate(on) {
@@ -583,7 +593,8 @@ function crossfadeBlur(next, prev, prevVisible) {
   next.style.zIndex = '2';
   next.style.opacity = '0';
   const isMobileBlur = document.body && document.body.classList.contains('is-mobile');
-  const DUR = (reduceMotionSetting || lowPowerSetting) ? 0 : (isMobileBlur ? 650 : 1100);
+  const unseen = document.body.classList.contains('blur-clear');
+  const DUR = (reduceMotionSetting || lowPowerSetting || unseen) ? 0 : (isMobileBlur ? 650 : 1100);
   if (DUR === 0) {
     next.style.opacity = '1';
     next.style.zIndex = '1';
@@ -1749,7 +1760,7 @@ function renderSettingsPage() {
     showToast,
     applyTheme,
     applyReduceMotion,
-    applyBlurStrength,
+    applyBlur,
     applyHighRefreshRate,
     applyLowPowerMode,
     applyVisualizer,
@@ -2320,7 +2331,7 @@ function applyAllSettings(st) {
   if (st.lyricsFontSize) applyLyricsSize(st.lyricsFontSize);
   applyTheme(st.theme);
   applyReduceMotion(st.reduceMotion === true);
-  applyBlurStrength(st.blurStrength ?? 100);
+  applyBlur(st.blurStrength, st.blurOpacity);
   applyHighRefreshRate(st.highRefreshRate === true);
   applyLowPowerMode(st.lowPowerMode === true);
   applyVisualizer(st.visualizer !== false);

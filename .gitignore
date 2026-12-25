@@ -35,8 +35,29 @@ cookies.txt
 .DS_Store
 Thumbs.db
 
-# Local verification & benchmark scripts
-scripts/
+# Local verification & benchmark scripts (the Android build scripts are tracked)
+/scripts/*
+!/scripts/build-android.sh
+!/scripts/release-android.sh
+!/scripts/cmake/
+
+# Signing keys and their passwords (kept outside the repository, never commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+*-android.properties
+
+# Android packages and local SDK settings
+*.apk
+*.apk.idsig
+*.aab
+local.properties
+
+# Personal work notes
+docs/MOBILE_UX_*.txt
 
 # Bundled yt-dlp / ffmpeg binaries (fetched in CI / local packaging)
 crates/llm-tauri/resources/yt-dlp/yt-dlp*

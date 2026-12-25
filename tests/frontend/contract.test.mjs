@@ -11,9 +11,9 @@ function bridgeInvokes() {
 }
 
 function rustHandlers() {
-  const src = read('crates/llm-tauri/src/main.rs');
+  const src = read('crates/llm-tauri/src/lib.rs');
   const block = src.match(/generate_handler!\[([\s\S]*?)\]\)/);
-  assert.ok(block, 'generate_handler! block not found in main.rs');
+  assert.ok(block, 'generate_handler! block not found in lib.rs');
   return [...block[1].matchAll(/commands::([a-z_]+)/g)].map((m) => m[1]).sort();
 }
 

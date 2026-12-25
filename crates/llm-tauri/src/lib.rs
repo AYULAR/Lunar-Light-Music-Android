@@ -527,7 +527,6 @@ pub fn run() {
             startup_trace("AudioEngine built (output device opened)");
 
             let updater = UpdateController::new(env!("CARGO_PKG_VERSION").to_string());
-            #[cfg(desktop)]
             let should_check_updates = initial_settings.auto_check_updates
                 && std::env::var_os("LLM_DISABLE_UPDATE_CHECK").is_none();
 
@@ -680,7 +679,6 @@ pub fn run() {
             }
 
             // Delay update check so it never competes with first paint / splash animation.
-            #[cfg(desktop)]
             if should_check_updates {
                 let upd_state = Arc::clone(&bg_state);
                 std::thread::spawn(move || {

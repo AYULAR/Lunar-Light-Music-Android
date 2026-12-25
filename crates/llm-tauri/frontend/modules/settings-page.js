@@ -957,7 +957,6 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
 
   const updGroup = group('アップデート');
   updGroup.id = 'settings-update-group';
-  updGroup.classList.add('desktop-only-setting');
   const upd = (typeof getUpdateState === 'function' ? getUpdateState() : null) || {};
   const verRow = row(updGroup, '現在のバージョン');
   const verVal = document.createElement('span');

@@ -41,7 +41,8 @@ pub fn updater_state_json(u: &llm_api::UpdateState) -> Value {
         "releaseUrl": u.release_url,
         "message": u.message,
         "progress": u.progress,
-        "canInstall": matches!(u.status, UpdateStatus::Available | UpdateStatus::Downloaded),
+        // Android has no in-app installer: the UI offers the release page instead.
+        "canInstall": cfg!(desktop) && matches!(u.status, UpdateStatus::Available | UpdateStatus::Downloaded),
         "fallbackToManual": matches!(u.status, UpdateStatus::Error),
     })
 }

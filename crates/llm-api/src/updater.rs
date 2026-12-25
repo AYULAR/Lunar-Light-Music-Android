@@ -6,9 +6,23 @@ use reqwest::Client;
 use serde_json::Value;
 use tokio::runtime::Handle;
 
+#[cfg(not(target_os = "android"))]
+const REPO_URL: &str = "https://github.com/AYULAR/Lunar-Light-Music/";
+#[cfg(not(target_os = "android"))]
 pub const RELEASES_URL: &str = "https://github.com/AYULAR/Lunar-Light-Music/releases/latest";
+#[cfg(not(target_os = "android"))]
 pub const RELEASES_API_URL: &str =
     "https://api.github.com/repos/AYULAR/Lunar-Light-Music/releases/latest";
+
+// The Android app is released from its own repository, with its own versions.
+#[cfg(target_os = "android")]
+const REPO_URL: &str = "https://github.com/AYULAR/Lunar-Light-Music-Android/";
+#[cfg(target_os = "android")]
+pub const RELEASES_URL: &str =
+    "https://github.com/AYULAR/Lunar-Light-Music-Android/releases/latest";
+#[cfg(target_os = "android")]
+pub const RELEASES_API_URL: &str =
+    "https://api.github.com/repos/AYULAR/Lunar-Light-Music-Android/releases/latest";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -76,7 +90,7 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
 /// Ensures release URLs stay within the official repository namespace.
 pub fn sanitize_release_url(url: Option<&str>) -> String {
     if let Some(u) = url {
-        if u.starts_with("https://github.com/AYULAR/Lunar-Light-Music/") {
+        if u.starts_with(REPO_URL) {
             return u.to_string();
         }
     }

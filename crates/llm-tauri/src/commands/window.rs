@@ -26,12 +26,15 @@ use super::*;
 #[tauri::command]
 pub fn window_show(app: AppHandle) {
     crate::startup_trace("frontend showWindow (page painted)");
+    #[cfg(desktop)]
     if let Some(win) = app.get_webview_window("main") {
         if !win.is_visible().unwrap_or(false) {
             let _ = win.show();
             let _ = win.set_focus();
         }
     }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 /// Frontend startup diagnostics: forwards a perf mark to the startup trace.
@@ -42,16 +45,24 @@ pub fn startup_mark(label: String) {
 
 #[tauri::command]
 pub fn window_mini_mode(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
-    let (next, pin) = {
-        let mut g = state.inner.lock().unwrap();
-        g.mini_mode = !g.mini_mode;
-        (g.mini_mode, g.settings.mini_always_on_top)
-    };
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_always_on_top(next && pin);
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        return json!({ "ok": false });
     }
-    let _ = app.emit("mini-mode-changed", next);
-    json!({ "ok": true, "mini": next })
+    #[cfg(desktop)]
+    {
+        let (next, pin) = {
+            let mut g = state.inner.lock().unwrap();
+            g.mini_mode = !g.mini_mode;
+            (g.mini_mode, g.settings.mini_always_on_top)
+        };
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_always_on_top(next && pin);
+        }
+        let _ = app.emit("mini-mode-changed", next);
+        json!({ "ok": true, "mini": next })
+    }
 }
 
 #[tauri::command]
@@ -60,17 +71,33 @@ pub fn window_set_always_on_top(
     state: State<'_, Arc<TauriAppState>>,
     on: bool,
 ) -> Value {
-    let is_mini = {
-        let mut g = state.inner.lock().unwrap();
-        g.settings.mini_always_on_top = on;
-        g.mini_mode
-    };
-    save_settings_and_apply(&state);
-    if is_mini {
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.set_always_on_top(on);
-        }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, on);
+        return json!({ "ok": false });
     }
-    let _ = app.emit("mini-always-on-top-changed", on);
-    json!({ "ok": true, "alwaysOnTop": on })
+    #[cfg(desktop)]
+    {
+        let is_mini = {
+            let mut g = state.inner.lock().unwrap();
+            g.settings.mini_always_on_top = on;
+            g.mini_mode
+        };
+        save_settings_and_apply(&state);
+        if is_mini {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_always_on_top(on);
+            }
+        }
+        let _ = app.emit("mini-always-on-top-changed", on);
+        json!({ "ok": true, "alwaysOnTop": on })
+    }
+}
+
+#[tauri::command]
+pub fn window_set_system_bar_theme(light: bool) {
+    #[cfg(target_os = "android")]
+    crate::android_media::set_android_system_bar_theme(light);
+    #[cfg(not(target_os = "android"))]
+    let _ = light;
 }

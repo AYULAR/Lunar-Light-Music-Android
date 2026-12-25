@@ -37,6 +37,14 @@ impl SqliteStore {
         }
         let mut conn = Connection::open(&path)
             .map_err(|e| format!("Failed to open SQLite DB {:?}: {}", path, e))?;
+        #[cfg(target_os = "android")]
+        conn.execute_batch(
+            "
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -8000;
+            ",
+        )
+        .map_err(|e| format!("Failed to apply Android SQLite pragmas: {}", e))?;
         conn.execute_batch(
             "
             PRAGMA busy_timeout = 5000;
@@ -59,6 +67,12 @@ impl SqliteStore {
             );
             CREATE INDEX IF NOT EXISTS idx_play_history_played_at
                 ON play_history(played_at);
+            CREATE INDEX IF NOT EXISTS idx_play_history_played_video
+                ON play_history(played_at, video_id);
+            CREATE INDEX IF NOT EXISTS idx_play_history_played_artist
+                ON play_history(played_at, artist);
+            CREATE INDEX IF NOT EXISTS idx_play_history_local_date
+                ON play_history(local_date);
 
             CREATE TABLE IF NOT EXISTS artist_avatars (
                 artist_name TEXT PRIMARY KEY,

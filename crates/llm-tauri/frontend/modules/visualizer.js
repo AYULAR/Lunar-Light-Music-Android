@@ -115,28 +115,37 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
 
   function updateLayout() {
     if (!canvas || typeof window === 'undefined') return;
-    const sideEl = getSidebarEl ? getSidebarEl() : null;
-    const toolbarEl = getToolbarEl ? getToolbarEl() : null;
-    const left = Math.max(0, Math.round(sideEl ? sideEl.getBoundingClientRect().right : 0));
-    const top = Math.max(0, Math.round(toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0));
-    const cssW = Math.max(1, Math.round(window.innerWidth - left));
-    const cssH = Math.max(1, Math.round(window.innerHeight - top));
+    const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
+    let left = 0;
+    let top = 0;
+    let cssW = Math.max(1, Math.round(window.innerWidth));
+    let cssH = Math.max(1, Math.round(window.innerHeight));
+    if (!isMobile) {
+      const sideEl = getSidebarEl ? getSidebarEl() : null;
+      const toolbarEl = getToolbarEl ? getToolbarEl() : null;
+      left = Math.max(0, Math.round(sideEl ? sideEl.getBoundingClientRect().right : 0));
+      top = Math.max(0, Math.round(toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0));
+      cssW = Math.max(1, Math.round(window.innerWidth - left));
+      cssH = Math.max(1, Math.round(window.innerHeight - top));
+    }
     if (canvas.style) {
       canvas.style.left = `${left}px`;
       canvas.style.top = `${top}px`;
       canvas.style.width = `${cssW}px`;
       canvas.style.height = `${cssH}px`;
     }
-    const sizeChanged = canvas.width !== cssW || canvas.height !== cssH;
+    const backingW = isMobile ? Math.max(1, Math.round(cssW * 0.5)) : cssW;
+    const backingH = isMobile ? Math.max(1, Math.round(cssH * 0.5)) : cssH;
+    const sizeChanged = canvas.width !== backingW || canvas.height !== backingH;
     const offsetChanged = left !== cachedLeft || top !== cachedTop;
-    // Cap visualizer backing store at DPR 1: soft blurred glow bars need no supersampling.
-    vizCanvasW = cssW;
-    vizCanvasH = cssH;
+    // Cap visualizer backing store at DPR 1 (0.5x on mobile): soft blurred glow bars need no supersampling.
+    vizCanvasW = backingW;
+    vizCanvasH = backingH;
     cachedLeft = left;
     cachedTop = top;
     if (sizeChanged) {
-      canvas.width = cssW;
-      canvas.height = cssH;
+      canvas.width = backingW;
+      canvas.height = backingH;
     }
     if (sizeChanged || offsetChanged) {
       cachedGradKey = '';
@@ -352,7 +361,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       ctx.lineJoin = 'round';
       ctx.stroke();
     } else {
-      const radius = Math.min(bw / 2, 6);
+      const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
+      const radius = isMobile ? Math.min(bw * 0.16, 2) : Math.min(bw / 2, 6);
       ctx.fillStyle = cachedGrad;
       ctx.beginPath();
       let hasBars = false;
@@ -415,7 +425,9 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     vizRaf = requestAnimationFrame(vizLoop);
     const now = performance.now();
     const focused = typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
-    const minStep = focused ? 14 : 32;
+    const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
+    if (isMobile && document.body.classList.contains('panel-open')) return;
+    const minStep = isMobile ? (focused ? 15 : 48) : (focused ? 14 : 32);
     if (lastDrawAt && now - lastDrawAt < minStep) return;
     lastDrawAt = now;
     const rawDt = vizLastT ? (now - vizLastT) : 16.667;
@@ -505,7 +517,14 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const wn = Number(w), hn = Number(h), cn = Number(count);
     if (Number.isFinite(wn)) vizBarWidthRatio = Math.max(0.1, Math.min(1, wn));
     if (Number.isFinite(hn)) vizBarMaxH = Math.max(0.05, Math.min(0.6, hn));
-    if (Number.isFinite(cn) && [16, 32, 64].includes(cn)) vizBarCount = cn;
+    const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
+    if (Number.isFinite(cn)) {
+      if (isMobile) {
+        vizBarCount = Math.max(8, Math.min(32, Math.round(cn)));
+      } else if ([16, 32, 64].includes(cn)) {
+        vizBarCount = cn;
+      }
+    }
   }
 
   function applyVizParams(st) {

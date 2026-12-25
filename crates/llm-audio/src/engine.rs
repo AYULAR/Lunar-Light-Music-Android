@@ -95,6 +95,10 @@ struct ActiveSession {
 
 struct SharedControl {
     mixer_available: AtomicBool,
+    #[cfg(target_os = "android")]
+    android_out_rate: AtomicU32,
+    #[cfg(target_os = "android")]
+    android_out_channels: AtomicUsize,
     volume_bits: AtomicU32,
     muted: AtomicBool,
     dsp_gen: AtomicU64,
@@ -111,6 +115,10 @@ impl SharedControl {
             // Provisional until the mixer owner reports its init result in
             // `AudioEngine::create`; the engine is not exposed before then.
             mixer_available: AtomicBool::new(true),
+            #[cfg(target_os = "android")]
+            android_out_rate: AtomicU32::new(48000),
+            #[cfg(target_os = "android")]
+            android_out_channels: AtomicUsize::new(2),
             volume_bits: AtomicU32::new(volume.to_bits()),
             muted: AtomicBool::new(false),
             dsp_gen: AtomicU64::new(1),
@@ -206,6 +214,30 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
+    #[inline]
+    fn current_out_rate(&self) -> u32 {
+        #[cfg(target_os = "android")]
+        {
+            self.shared.android_out_rate.load(Ordering::Relaxed)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.out_rate.load(Ordering::Relaxed)
+        }
+    }
+
+    #[inline]
+    fn current_out_channels(&self) -> usize {
+        #[cfg(target_os = "android")]
+        {
+            self.shared.android_out_channels.load(Ordering::Relaxed)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.out_channels.load(Ordering::Relaxed)
+        }
+    }
+
     pub fn new(rt: Handle, resolver: Arc<dyn AudioSourceResolver>) -> Self {
         Self::create(rt, resolver, None)
     }
@@ -254,18 +286,27 @@ impl AudioEngine {
             })
             .expect("Failed to spawn mixer thread");
 
-        let init = init_rx.recv().unwrap_or(MixerInit {
-            sample_rate: 48000,
-            channels: 2,
-            error: Some("Audio mixer thread failed to start".to_string()),
-        });
-        shared
-            .mixer_available
-            .store(init.error.is_none(), Ordering::Relaxed);
-        let (out_rate, out_channels) = (init.sample_rate, init.channels);
-        let initial_status = match &init.error {
-            Some(e) => PlaybackStatus::Error(e.clone()),
-            None => PlaybackStatus::Idle,
+        #[cfg(not(target_os = "android"))]
+        let (out_rate, out_channels, initial_status) = {
+            let init = init_rx.recv().unwrap_or(MixerInit {
+                sample_rate: 48000,
+                channels: 2,
+                error: Some("Audio mixer thread failed to start".to_string()),
+            });
+            shared
+                .mixer_available
+                .store(init.error.is_none(), Ordering::Relaxed);
+            let initial_status = match &init.error {
+                Some(e) => PlaybackStatus::Error(e.clone()),
+                None => PlaybackStatus::Idle,
+            };
+            (init.sample_rate, init.channels, initial_status)
+        };
+        #[cfg(target_os = "android")]
+        let (out_rate, out_channels, initial_status) = {
+            // Do not block Tauri setup/WebView creation on AAudio stream open.
+            drop(init_rx);
+            (48000u32, 2usize, PlaybackStatus::Idle)
         };
 
         Self {
@@ -581,8 +622,8 @@ impl AudioEngine {
             return;
         }
         self.drain_recycled();
-        let out_rate = self.out_rate.load(Ordering::Relaxed);
-        let out_channels = self.out_channels.load(Ordering::Relaxed);
+        let out_rate = self.current_out_rate();
+        let out_channels = self.current_out_channels();
         let crossfade_frames = fade_secs as u64 * out_rate as u64;
         let session_id = self.begin_loading_session(track.clone(), crossfade_frames);
 
@@ -633,8 +674,8 @@ impl AudioEngine {
         let cmd_prod = Arc::clone(&self.cmd_prod);
         let rt = self.rt.clone();
         let disk_cache = self.disk_cache.clone();
-        let out_rate = self.out_rate.load(Ordering::Relaxed);
-        let out_channels = self.out_channels.load(Ordering::Relaxed);
+        let out_rate = self.current_out_rate();
+        let out_channels = self.current_out_channels();
 
         let pref = self.current_preferred_codec();
         let task = self.rt.spawn(async move {
@@ -1082,7 +1123,7 @@ impl AudioEngine {
             let clamped = target_secs.max(0.0);
             let ms = (clamped * 1000.0).round() as u64;
             sess.metrics.pending_seek_ms.store(ms, Ordering::Release);
-            let out_rate = self.out_rate.load(Ordering::Relaxed);
+            let out_rate = self.current_out_rate();
             let new_milli = (clamped * out_rate as f64 * 1000.0).round() as u64;
             sess.metrics
                 .played_milli_frames
@@ -1637,15 +1678,41 @@ fn run_mixer_owner(
     let recover_pending = Arc::new(AtomicBool::new(false));
     let mut desired_device: Option<String> = None;
 
-    let mut active_stream = match open_stream_on_device(
+    let init_open = open_stream_on_device(
         &host,
         desired_device.as_deref(),
         &mixer_arc,
         &recover_pending,
         &ctrl_tx,
-    ) {
+    );
+    #[cfg(target_os = "android")]
+    let init_open = match init_open {
+        Ok(ok) => Ok(ok),
+        Err(first_err) => {
+            eprintln!(
+                "Initial Android audio stream open failed ({}); retrying once after 250ms",
+                first_err
+            );
+            std::thread::sleep(Duration::from_millis(250));
+            open_stream_on_device(
+                &host,
+                desired_device.as_deref(),
+                &mixer_arc,
+                &recover_pending,
+                &ctrl_tx,
+            )
+        }
+    };
+    let mut active_stream = match init_open {
         Ok((stream, out_rate, out_channels)) => {
             shared.mixer_available.store(true, Ordering::Relaxed);
+            #[cfg(target_os = "android")]
+            {
+                shared.android_out_rate.store(out_rate, Ordering::Relaxed);
+                shared
+                    .android_out_channels
+                    .store(out_channels, Ordering::Relaxed);
+            }
             let _ = init_tx.send(MixerInit {
                 sample_rate: out_rate,
                 channels: out_channels,

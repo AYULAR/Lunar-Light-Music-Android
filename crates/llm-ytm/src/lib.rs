@@ -349,6 +349,567 @@ impl AudioSourceResolver for YtDlpResolver {
     ) -> Result<ResolvedAudioStream, String> {
         self.resolve_inner(video_id, prefer_aac, true)
     }
+
+    fn set_cookie_path(&self, path: Option<PathBuf>) {
+        YtDlpResolver::set_cookie_path(self, path);
+    }
+}
+
+/// Pure-Rust `AudioSourceResolver` backed by direct InnerTube player requests
+/// (`IOS` -> `ANDROID_VR`) with `rustypipe` as a fallback.
+/// Intended for mobile targets (Android/iOS) where bundling `yt-dlp` is not viable.
+pub struct RustyPipeResolver {
+    rt: tokio::runtime::Handle,
+    rp: RustyPipe,
+    http: reqwest::Client,
+    visitor_data: std::sync::Arc<std::sync::Mutex<Option<(String, std::time::Instant)>>>,
+}
+
+#[derive(Clone, Copy)]
+struct InnerTubeClientCfg {
+    label: &'static str,
+    client_name: &'static str,
+    client_id: &'static str,
+    client_version: &'static str,
+    user_agent: &'static str,
+    device_make: &'static str,
+    device_model: &'static str,
+    os_name: &'static str,
+    os_version: &'static str,
+    android_sdk_version: Option<u32>,
+}
+
+const INNERTUBE_VISIONOS_CLIENT: InnerTubeClientCfg = InnerTubeClientCfg {
+    label: "innertube-visionos",
+    client_name: "VISIONOS",
+    client_id: "101",
+    client_version: "1.02",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    device_make: "Apple",
+    device_model: "RealityDevice17,1",
+    os_name: "visionOS",
+    os_version: "26.5.23O471",
+    android_sdk_version: None,
+};
+
+const INNERTUBE_IOS_CLIENT: InnerTubeClientCfg = InnerTubeClientCfg {
+    label: "innertube-ios",
+    client_name: "IOS",
+    client_id: "5",
+    client_version: "20.10.4",
+    user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    device_make: "Apple",
+    device_model: "iPhone16,2",
+    os_name: "iPhone",
+    os_version: "18.3.2.22D82",
+    android_sdk_version: None,
+};
+
+const INNERTUBE_ANDROID_VR_CLIENT: InnerTubeClientCfg = InnerTubeClientCfg {
+    label: "innertube-android-vr",
+    client_name: "ANDROID_VR",
+    client_id: "28",
+    client_version: "1.65.10",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    device_make: "Oculus",
+    device_model: "Quest 3",
+    os_name: "Android",
+    os_version: "12L",
+    android_sdk_version: Some(32),
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InnerTubeAudioFormat {
+    pub url: String,
+    pub mime_type: String,
+    pub is_opus: bool,
+    pub is_aac: bool,
+    pub bitrate: u64,
+    pub average_bitrate: u64,
+    pub size: Option<u64>,
+    pub duration_ms: Option<u64>,
+}
+
+fn parse_u64_json(v: Option<&serde_json::Value>) -> Option<u64> {
+    match v {
+        Some(serde_json::Value::Number(n)) => n.as_u64(),
+        Some(serde_json::Value::String(s)) => s.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+/// Selects the best direct-URL audio format from a YouTube InnerTube `/player` JSON payload.
+pub fn select_innertube_audio_format(
+    payload: &serde_json::Value,
+    prefer_aac: bool,
+) -> Option<InnerTubeAudioFormat> {
+    let formats = payload
+        .get("streamingData")?
+        .get("adaptiveFormats")?
+        .as_array()?;
+
+    let candidates: Vec<InnerTubeAudioFormat> = formats
+        .iter()
+        .filter_map(|f| {
+            let mime = f.get("mimeType")?.as_str()?;
+            let mime_lower = mime.to_ascii_lowercase();
+            if !mime_lower.starts_with("audio/") {
+                return None;
+            }
+            let url = f.get("url")?.as_str()?.trim();
+            if url.is_empty() {
+                return None;
+            }
+            let is_opus = mime_lower.contains("opus");
+            let is_aac = mime_lower.contains("mp4a") || mime_lower.contains("aac");
+            let bitrate = parse_u64_json(f.get("bitrate")).unwrap_or(0);
+            let average_bitrate = parse_u64_json(f.get("averageBitrate")).unwrap_or(0);
+            let size = parse_u64_json(f.get("contentLength")).filter(|&n| n > 0);
+            let duration_ms = parse_u64_json(f.get("approxDurationMs")).filter(|&n| n > 0);
+            Some(InnerTubeAudioFormat {
+                url: url.to_string(),
+                mime_type: mime.to_string(),
+                is_opus,
+                is_aac,
+                bitrate,
+                average_bitrate,
+                size,
+                duration_ms,
+            })
+        })
+        .collect();
+
+    let rank = |f: &&InnerTubeAudioFormat| {
+        if f.average_bitrate > 0 {
+            f.average_bitrate
+        } else {
+            f.bitrate
+        }
+    };
+
+    if prefer_aac {
+        candidates
+            .iter()
+            .filter(|f| f.is_aac)
+            .max_by_key(rank)
+            .or_else(|| candidates.iter().filter(|f| f.is_opus).max_by_key(rank))
+            .or_else(|| candidates.iter().max_by_key(rank))
+    } else {
+        candidates
+            .iter()
+            .filter(|f| f.is_opus)
+            .max_by_key(rank)
+            .or_else(|| candidates.iter().filter(|f| f.is_aac).max_by_key(rank))
+            .or_else(|| candidates.iter().max_by_key(rank))
+    }
+    .cloned()
+}
+
+const VISITOR_DATA_TTL: Duration = Duration::from_secs(30 * 60);
+
+async fn fetch_visitor_data(http: &reqwest::Client) -> Option<String> {
+    let body = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20260101.00.00",
+            }
+        }
+    });
+    let resp = http
+        .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+        .header("User-Agent", "Mozilla/5.0")
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let payload: serde_json::Value = resp.json().await.ok()?;
+    payload
+        .get("responseContext")
+        .and_then(|rc| rc.get("visitorData"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Picks a tiny Range probe offset past YouTube's 512 KiB / 1 MiB PO-token
+/// enforcement boundary when `content_length` is known, so poisoned
+/// `visitorData` buckets are rejected during stream resolution instead of
+/// failing mid-playback with HTTP 403.
+fn select_stream_probe_range(content_length: Option<u64>) -> String {
+    match content_length {
+        Some(size) if size > 524_288 => {
+            let start = ((size * 3) / 4).max(524_288).min(size - 1);
+            let end = (start + 1023).min(size - 1);
+            format!("bytes={start}-{end}")
+        }
+        _ => "bytes=0-16383".to_string(),
+    }
+}
+
+async fn resolve_via_innertube_client(
+    http: &reqwest::Client,
+    video_id: &str,
+    prefer_aac: bool,
+    cfg: InnerTubeClientCfg,
+    visitor_data: Option<&str>,
+) -> Result<ResolvedAudioStream, String> {
+    let mut client = serde_json::json!({
+        "clientName": cfg.client_name,
+        "clientVersion": cfg.client_version,
+        "deviceMake": cfg.device_make,
+        "deviceModel": cfg.device_model,
+        "osName": cfg.os_name,
+        "osVersion": cfg.os_version,
+        "hl": "en",
+        "gl": "US",
+    });
+    if let Some(sdk) = cfg.android_sdk_version {
+        client["androidSdkVersion"] = serde_json::json!(sdk);
+    }
+    if let Some(vd) = visitor_data {
+        client["visitorData"] = serde_json::json!(vd);
+    }
+    let body = serde_json::json!({
+        "videoId": video_id,
+        "context": { "client": client },
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+
+    let mut req = http
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", cfg.user_agent)
+        .header("X-YouTube-Client-Name", cfg.client_id)
+        .header("X-YouTube-Client-Version", cfg.client_version)
+        .json(&body);
+    if let Some(vd) = visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("{} request failed: {e}", cfg.label))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("{} HTTP {}", cfg.label, resp.status()));
+    }
+
+    let payload: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("{} JSON decode failed: {e}", cfg.label))?;
+
+    if let Some(status) = payload
+        .get("playabilityStatus")
+        .and_then(|ps| ps.get("status"))
+        .and_then(|s| s.as_str())
+    {
+        if status != "OK" {
+            let reason = payload
+                .get("playabilityStatus")
+                .and_then(|ps| ps.get("reason"))
+                .and_then(|r| r.as_str())
+                .unwrap_or("unknown");
+            return Err(format!("{} unplayable ({status}: {reason})", cfg.label));
+        }
+    }
+
+    let fmt = select_innertube_audio_format(&payload, prefer_aac)
+        .ok_or_else(|| format!("{} returned no direct audio URLs", cfg.label))?;
+
+    let probe_range = select_stream_probe_range(fmt.size);
+    let probe = http
+        .get(&fmt.url)
+        .header("User-Agent", cfg.user_agent)
+        .header("Range", probe_range)
+        .send()
+        .await
+        .map_err(|e| format!("{} stream probe failed: {e}", cfg.label))?;
+    if !probe.status().is_success() {
+        return Err(format!(
+            "{} stream probe failed: HTTP {}",
+            cfg.label,
+            probe.status()
+        ));
+    }
+    drop(probe);
+
+    let mime_lower = fmt.mime_type.to_ascii_lowercase();
+    let ext_hint = if mime_lower.contains("webm") || fmt.is_opus {
+        "webm".to_string()
+    } else {
+        "m4a".to_string()
+    };
+    let codec_name = if fmt.is_opus {
+        "opus"
+    } else if fmt.is_aac {
+        "mp4a"
+    } else {
+        "audio"
+    };
+    let bitrate_kbps = (if fmt.average_bitrate > 0 {
+        fmt.average_bitrate
+    } else {
+        fmt.bitrate
+    }) as f64
+        / 1000.0;
+    let codec_label = format!("{} ({}, {:.0} kbps)", codec_name, ext_hint, bitrate_kbps);
+    let duration_secs = fmt.duration_ms.map(|d| (d + 500) / 1000);
+
+    eprintln!(
+        "[android-resolver] resolved {video_id} via {} ({codec_label})",
+        cfg.label
+    );
+
+    Ok(ResolvedAudioStream {
+        url: fmt.url,
+        is_opus: fmt.is_opus,
+        ext_hint,
+        codec_label,
+        size: fmt.size,
+        headers: vec![("User-Agent".to_string(), cfg.user_agent.to_string())],
+        source_label: cfg.label.to_string(),
+        duration_secs,
+    })
+}
+
+fn build_resolver_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("Failed to build resolver HTTP client: {e}"))
+}
+
+impl RustyPipeResolver {
+    pub fn new(rt: tokio::runtime::Handle) -> Result<Self, String> {
+        Self::with_storage_dir(rt, env::temp_dir().join("lunar-light-music-rp"))
+    }
+
+    pub fn with_storage_dir(
+        rt: tokio::runtime::Handle,
+        storage_dir: std::path::PathBuf,
+    ) -> Result<Self, String> {
+        let _ = std::fs::create_dir_all(&storage_dir);
+        let rp = RustyPipe::builder()
+            .no_botguard()
+            .storage_dir(&storage_dir)
+            .build()
+            .map_err(|e| format!("Failed to build RustyPipe client: {e}"))?;
+        let http = build_resolver_http_client()?;
+        Ok(Self {
+            rt,
+            rp,
+            http,
+            visitor_data: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        })
+    }
+
+    pub fn with_client(rt: tokio::runtime::Handle, rp: RustyPipe) -> Self {
+        let http = build_resolver_http_client().unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            rt,
+            rp,
+            http,
+            visitor_data: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    fn invalidate_visitor_data(&self) {
+        if let Ok(mut guard) = self.visitor_data.lock() {
+            *guard = None;
+        }
+    }
+
+    fn get_or_fetch_visitor_data(&self) -> Option<String> {
+        if let Ok(guard) = self.visitor_data.lock() {
+            if let Some((ref vd, ts)) = *guard {
+                if ts.elapsed() < VISITOR_DATA_TTL {
+                    return Some(vd.clone());
+                }
+            }
+        }
+        let http = self.http.clone();
+        let fetched = self.rt.block_on(fetch_visitor_data(&http));
+        if let Some(ref vd) = fetched {
+            if let Ok(mut guard) = self.visitor_data.lock() {
+                *guard = Some((vd.clone(), std::time::Instant::now()));
+            }
+        }
+        fetched
+    }
+}
+
+/// Picks the highest-bitrate matching audio stream returned by `rustypipe`.
+pub fn select_rustypipe_audio_stream(
+    streams: &[rustypipe::model::AudioStream],
+    prefer_aac: bool,
+) -> Option<&rustypipe::model::AudioStream> {
+    use rustypipe::model::AudioCodec;
+
+    let is_opus = |s: &&rustypipe::model::AudioStream| {
+        s.codec == AudioCodec::Opus || s.mime.to_ascii_lowercase().contains("opus")
+    };
+    let is_aac = |s: &&rustypipe::model::AudioStream| {
+        s.codec == AudioCodec::Mp4a
+            || s.mime.to_ascii_lowercase().contains("mp4a")
+            || s.mime.to_ascii_lowercase().contains("aac")
+    };
+    let rank = |s: &&rustypipe::model::AudioStream| {
+        if s.average_bitrate > 0 {
+            s.average_bitrate
+        } else {
+            s.bitrate
+        }
+    };
+
+    if prefer_aac {
+        streams
+            .iter()
+            .filter(is_aac)
+            .max_by_key(rank)
+            .or_else(|| streams.iter().filter(is_opus).max_by_key(rank))
+            .or_else(|| streams.iter().max_by_key(rank))
+    } else {
+        streams
+            .iter()
+            .filter(is_opus)
+            .max_by_key(rank)
+            .or_else(|| streams.iter().filter(is_aac).max_by_key(rank))
+            .or_else(|| streams.iter().max_by_key(rank))
+    }
+}
+
+impl AudioSourceResolver for RustyPipeResolver {
+    fn resolve(&self, video_id: &str, prefer_aac: bool) -> Result<ResolvedAudioStream, String> {
+        use rustypipe::client::ClientType;
+        use rustypipe::model::{AudioCodec, AudioFormat};
+
+        let video_id = video_id.to_string();
+        let http = self.http.clone();
+        let rp = self.rp.clone();
+        let mut errors = Vec::new();
+
+        const MAX_VISIONOS_ATTEMPTS: usize = 5;
+        for attempt in 0..MAX_VISIONOS_ATTEMPTS {
+            if attempt > 0 {
+                self.invalidate_visitor_data();
+            }
+            let vd = self.get_or_fetch_visitor_data();
+            let http = http.clone();
+            let vid = video_id.clone();
+            match self.rt.block_on(resolve_via_innertube_client(
+                &http,
+                &vid,
+                prefer_aac,
+                INNERTUBE_VISIONOS_CLIENT,
+                vd.as_deref(),
+            )) {
+                Ok(resolved) => return Ok(resolved),
+                Err(e) => {
+                    eprintln!("[android-resolver] {e}");
+                    let should_rotate_vd = e.contains("stream probe failed")
+                        || e.contains("HTTP 403")
+                        || e.contains("LOGIN_REQUIRED");
+                    errors.push(e);
+                    if !should_rotate_vd {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let visitor_data = self.get_or_fetch_visitor_data();
+        for cfg in [INNERTUBE_IOS_CLIENT, INNERTUBE_ANDROID_VR_CLIENT] {
+            let http = http.clone();
+            let vid = video_id.clone();
+            let vd = visitor_data.clone();
+            match self.rt.block_on(resolve_via_innertube_client(
+                &http,
+                &vid,
+                prefer_aac,
+                cfg,
+                vd.as_deref(),
+            )) {
+                Ok(resolved) => return Ok(resolved),
+                Err(e) => {
+                    eprintln!("[android-resolver] {e}");
+                    errors.push(e);
+                }
+            }
+        }
+
+        let vid = video_id.clone();
+        let player = self
+            .rt
+            .block_on(async move {
+                rp.query()
+                    .player_from_clients(&vid, &[ClientType::Ios, ClientType::Tv])
+                    .await
+            })
+            .map_err(|e| {
+                let msg = format!("rustypipe player failed: {e}");
+                eprintln!("[android-resolver] {msg}");
+                errors.push(msg);
+                errors.join("; ")
+            })?;
+
+        let stream = select_rustypipe_audio_stream(&player.audio_streams, prefer_aac)
+            .ok_or_else(|| "rustypipe returned no playable audio streams".to_string())?;
+
+        let is_opus =
+            stream.codec == AudioCodec::Opus || stream.mime.to_ascii_lowercase().contains("opus");
+        let ext_hint = match stream.format {
+            AudioFormat::Webm => "webm".to_string(),
+            AudioFormat::M4a => "m4a".to_string(),
+            _ if is_opus => "webm".to_string(),
+            _ => "m4a".to_string(),
+        };
+        let bitrate_kbps = (if stream.average_bitrate > 0 {
+            stream.average_bitrate
+        } else {
+            stream.bitrate
+        }) as f64
+            / 1000.0;
+        let codec_name = match stream.codec {
+            AudioCodec::Opus => "opus",
+            AudioCodec::Mp4a => "mp4a",
+            AudioCodec::Ac3 => "ac-3",
+            AudioCodec::Ec3 => "ec-3",
+            _ => "audio",
+        };
+        let codec_label = format!("{} ({}, {:.0} kbps)", codec_name, ext_hint, bitrate_kbps);
+        let duration_secs = stream
+            .duration_ms
+            .filter(|&d| d > 0)
+            .map(|d| (d as u64 + 500) / 1000);
+
+        eprintln!("[android-resolver] resolved {video_id} via rustypipe ({codec_label})");
+
+        Ok(ResolvedAudioStream {
+            url: stream.url.clone(),
+            is_opus,
+            ext_hint,
+            codec_label,
+            size: (stream.size > 0).then_some(stream.size),
+            headers: Vec::new(),
+            source_label: "rustypipe".to_string(),
+            duration_secs,
+        })
+    }
+
+    fn resolve_for_retry(
+        &self,
+        video_id: &str,
+        prefer_aac: bool,
+    ) -> Result<ResolvedAudioStream, String> {
+        self.invalidate_visitor_data();
+        self.resolve(video_id, prefer_aac)
+    }
 }
 
 /// YouTube Music metadata & search client backed by `rustypipe`.
@@ -449,7 +1010,11 @@ const SEARCH_PAGES: usize = 3;
 impl YtmClient {
     /// Creates a new `YtmClient` with botguard disabled and temp storage.
     pub fn new() -> Result<Self, String> {
-        let storage_dir = env::temp_dir().join("lunar-light-music-rp");
+        Self::with_storage_dir(env::temp_dir().join("lunar-light-music-rp"))
+    }
+
+    /// Creates a new `YtmClient` storing cache/reports under `storage_dir`.
+    pub fn with_storage_dir(storage_dir: std::path::PathBuf) -> Result<Self, String> {
         let _ = std::fs::create_dir_all(&storage_dir);
         let rp = RustyPipe::builder()
             .no_botguard()
@@ -462,6 +1027,12 @@ impl YtmClient {
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
         Ok(Self { rp, http })
+    }
+
+    /// Returns a cloned handle to the underlying `RustyPipe` client so callers
+    /// can share a single storage directory and HTTP/cipher state.
+    pub fn rustypipe(&self) -> RustyPipe {
+        self.rp.clone()
     }
 
     /// Searches YouTube Music tracks for the given query string.
@@ -1103,5 +1674,179 @@ mod tests {
         let err = output_with_timeout(&mut cmd, Duration::from_millis(150)).unwrap_err();
         assert!(err.contains("timed out"), "unexpected error: {err}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    fn sample_stream(
+        itag: u32,
+        codec: rustypipe::model::AudioCodec,
+        format: rustypipe::model::AudioFormat,
+        mime: &str,
+        bitrate: u32,
+        average_bitrate: u32,
+    ) -> rustypipe::model::AudioStream {
+        serde_json::from_value(serde_json::json!({
+            "url": format!("https://example.com/{itag}"),
+            "itag": itag,
+            "bitrate": bitrate,
+            "average_bitrate": average_bitrate,
+            "size": 1024,
+            "index_range": null,
+            "init_range": null,
+            "duration_ms": 180000,
+            "mime": mime,
+            "format": format,
+            "codec": codec,
+            "channels": 2,
+            "loudness_db": null,
+            "track": null,
+            "drm_track_type": null,
+            "drm_systems": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn select_rustypipe_audio_stream_respects_codec_preference_and_bitrate() {
+        use rustypipe::model::{AudioCodec, AudioFormat};
+
+        let streams = vec![
+            sample_stream(
+                140,
+                AudioCodec::Mp4a,
+                AudioFormat::M4a,
+                "audio/mp4; codecs=\"mp4a.40.2\"",
+                130_000,
+                128_000,
+            ),
+            sample_stream(
+                250,
+                AudioCodec::Opus,
+                AudioFormat::Webm,
+                "audio/webm; codecs=\"opus\"",
+                75_000,
+                70_000,
+            ),
+            sample_stream(
+                251,
+                AudioCodec::Opus,
+                AudioFormat::Webm,
+                "audio/webm; codecs=\"opus\"",
+                160_000,
+                150_000,
+            ),
+        ];
+
+        assert_eq!(
+            select_rustypipe_audio_stream(&streams, false).unwrap().itag,
+            251
+        );
+        assert_eq!(
+            select_rustypipe_audio_stream(&streams, true).unwrap().itag,
+            140
+        );
+    }
+
+    #[test]
+    fn select_rustypipe_audio_stream_falls_back_and_handles_empty() {
+        use rustypipe::model::{AudioCodec, AudioFormat};
+
+        assert!(select_rustypipe_audio_stream(&[], false).is_none());
+
+        let only_aac = vec![sample_stream(
+            140,
+            AudioCodec::Mp4a,
+            AudioFormat::M4a,
+            "audio/mp4; codecs=\"mp4a.40.2\"",
+            130_000,
+            128_000,
+        )];
+        assert_eq!(
+            select_rustypipe_audio_stream(&only_aac, false)
+                .unwrap()
+                .itag,
+            140
+        );
+
+        let only_opus = vec![sample_stream(
+            251,
+            AudioCodec::Opus,
+            AudioFormat::Webm,
+            "audio/webm; codecs=\"opus\"",
+            160_000,
+            150_000,
+        )];
+        assert_eq!(
+            select_rustypipe_audio_stream(&only_opus, true)
+                .unwrap()
+                .itag,
+            251
+        );
+    }
+
+    #[test]
+    fn select_innertube_audio_format_prefers_codec_and_ignores_cipher_only() {
+        let payload = serde_json::json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "mimeType": "video/mp4; codecs=\"avc1.64001f\"",
+                        "bitrate": 500_000,
+                        "url": "https://example.com/video"
+                    },
+                    {
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 250_000,
+                        "averageBitrate": 240_000,
+                        "signatureCipher": "s=abc&url=https%3A%2F%2Fexample.com%2Fcipher"
+                    },
+                    {
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 148_000,
+                        "averageBitrate": 130_862,
+                        "contentLength": "4605080",
+                        "approxDurationMs": "281521",
+                        "url": "https://example.com/opus"
+                    },
+                    {
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 130_587,
+                        "averageBitrate": 129_495,
+                        "contentLength": "4557665",
+                        "approxDurationMs": "281565",
+                        "url": "https://example.com/aac"
+                    }
+                ]
+            }
+        });
+
+        let opus = select_innertube_audio_format(&payload, false).unwrap();
+        assert_eq!(opus.url, "https://example.com/opus");
+        assert!(opus.is_opus);
+        assert_eq!(opus.size, Some(4_605_080));
+        assert_eq!(opus.duration_ms, Some(281_521));
+
+        let aac = select_innertube_audio_format(&payload, true).unwrap();
+        assert_eq!(aac.url, "https://example.com/aac");
+        assert!(aac.is_aac);
+        assert_eq!(aac.size, Some(4_557_665));
+        assert_eq!(aac.duration_ms, Some(281_565));
+    }
+
+    #[test]
+    fn select_stream_probe_range_checks_past_po_token_boundary() {
+        assert_eq!(select_stream_probe_range(None), "bytes=0-16383");
+        assert_eq!(select_stream_probe_range(Some(200_000)), "bytes=0-16383");
+        assert_eq!(
+            select_stream_probe_range(Some(870_396)),
+            "bytes=652797-653820"
+        );
+        assert_eq!(
+            select_stream_probe_range(Some(1_731_505)),
+            "bytes=1298628-1299651"
+        );
+        assert_eq!(
+            select_stream_probe_range(Some(2_263_121)),
+            "bytes=1697340-1698363"
+        );
     }
 }

@@ -523,6 +523,12 @@ pub async fn get_lyrics(
 
 #[tauri::command]
 pub async fn get_library(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
+    #[cfg(mobile)]
+    if let Some(cached) =
+        state.mobile_page_cache_get("library", std::time::Duration::from_secs(60))
+    {
+        return Ok(cached);
+    }
     state.wait_for_auth_ready().await;
     let client = {
         let g = state.inner.lock().unwrap();
@@ -536,25 +542,36 @@ pub async fn get_library(state: State<'_, Arc<TauriAppState>>) -> Result<Value, 
         }));
     };
     match client.fetch_library_landing().await {
-        Ok((items, account_name)) => Ok(json!({
-            "ok": true,
-            "page": {
-                "title": "ライブラリ",
-                "subtitle": account_name.unwrap_or_else(|| "認証済み".to_string()),
-                "thumbnail": "",
-                "kind": "library",
-                "sections": [{
-                    "title": "",
-                    "items": items
-                }]
-            }
-        })),
+        Ok((items, account_name)) => {
+            let resp = json!({
+                "ok": true,
+                "page": {
+                    "title": "ライブラリ",
+                    "subtitle": account_name.unwrap_or_else(|| "認証済み".to_string()),
+                    "thumbnail": "",
+                    "kind": "library",
+                    "sections": [{
+                        "title": "",
+                        "items": items
+                    }]
+                }
+            });
+            #[cfg(mobile)]
+            state.mobile_page_cache_put("library", resp.clone());
+            Ok(resp)
+        }
         Err(e) => Ok(json!({ "ok": false, "error": e })),
     }
 }
 
 #[tauri::command]
 pub async fn get_history(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
+    #[cfg(mobile)]
+    if let Some(cached) =
+        state.mobile_page_cache_get("history", std::time::Duration::from_secs(60))
+    {
+        return Ok(cached);
+    }
     state.wait_for_auth_ready().await;
     let client = {
         let g = state.inner.lock().unwrap();
@@ -572,7 +589,11 @@ pub async fn get_history(state: State<'_, Arc<TauriAppState>>) -> Result<Value, 
             }
         }));
     };
-    match client.fetch_history_items(6).await {
+    #[cfg(mobile)]
+    const HISTORY_PAGES: usize = 2;
+    #[cfg(not(mobile))]
+    const HISTORY_PAGES: usize = 6;
+    match client.fetch_history_items(HISTORY_PAGES).await {
         Ok(items) => {
             let js_items: Vec<Value> = items.iter().map(|i| track_to_js_item(&i.track)).collect();
             let subtitle = if js_items.is_empty() {
@@ -588,7 +609,7 @@ pub async fn get_history(state: State<'_, Arc<TauriAppState>>) -> Result<Value, 
                     "items": js_items
                 })]
             };
-            Ok(json!({
+            let resp = json!({
                 "ok": true,
                 "page": {
                     "title": "履歴",
@@ -597,7 +618,10 @@ pub async fn get_history(state: State<'_, Arc<TauriAppState>>) -> Result<Value, 
                     "kind": "history",
                     "sections": sections
                 }
-            }))
+            });
+            #[cfg(mobile)]
+            state.mobile_page_cache_put("history", resp.clone());
+            Ok(resp)
         }
         Err(e) => Ok(json!({
             "ok": false,
@@ -643,6 +667,16 @@ pub async fn stats_get(
             }
         }));
     };
+    #[cfg(mobile)]
+    let mut summary = {
+        let db_clone = Arc::clone(db);
+        tokio::task::spawn_blocking(move || db_clone.query_stats(rng))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    };
+    #[cfg(not(mobile))]
     let mut summary = db.query_stats(rng).unwrap_or_default();
 
     // Concurrently resolve missing artist avatars (cached in SQLite; negative cache 10 min)
@@ -663,6 +697,42 @@ pub async fn stats_get(
             .collect()
     };
 
+    #[cfg(mobile)]
+    if !to_resolve.is_empty() {
+        // On mobile, never block stats_get on avatar network lookups; warm SQLite cache in background.
+        let ytm = state.ytm.clone();
+        let db_bg = Arc::clone(db);
+        let state_bg = Arc::clone(&state);
+        tokio::spawn(async move {
+            let mut set = tokio::task::JoinSet::new();
+            for (_, name, artist_id) in to_resolve {
+                let ytm_c = ytm.clone();
+                set.spawn(async move {
+                    let res = tokio::time::timeout(
+                        std::time::Duration::from_secs(4),
+                        ytm_c.resolve_artist_avatar(&name, artist_id.as_deref()),
+                    )
+                    .await
+                    .ok()
+                    .flatten();
+                    (name, artist_id, res)
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Ok((name, fallback_id, res)) = joined {
+                    if let Some((resolved_id, url)) = res {
+                        let final_id = resolved_id.or(fallback_id);
+                        let _ = db_bg.put_artist_avatar(&name, final_id.as_deref(), &url);
+                    } else {
+                        let mut g = state_bg.inner.lock().unwrap();
+                        g.artist_avatar_misses
+                            .insert(name, std::time::Instant::now());
+                    }
+                }
+            }
+        });
+    }
+    #[cfg(not(mobile))]
     if !to_resolve.is_empty() {
         let mut set = tokio::task::JoinSet::new();
         for (idx, name, artist_id) in to_resolve {
@@ -773,7 +843,13 @@ pub async fn history_delete_item(
         return Ok(json!({ "ok": false, "error": "ログインが必要です" }));
     };
     match c.delete_history_item(&id).await {
-        Ok(done) => Ok(json!({ "ok": done })),
+        Ok(done) => {
+            #[cfg(mobile)]
+            if done {
+                state.mobile_page_cache_invalidate("history");
+            }
+            Ok(json!({ "ok": done }))
+        }
         Err(e) => Ok(json!({ "ok": false, "error": e })),
     }
 }

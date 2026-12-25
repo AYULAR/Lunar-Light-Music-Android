@@ -1,9 +1,9 @@
-export function makeStars(starsEl) {
+export function makeStars(starsEl, count = 56) {
   if (!starsEl) return;
   let seed = 42;
   const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
   const frag = document.createDocumentFragment();
-  for (let i = 0; i < 56; i++) {
+  for (let i = 0; i < count; i++) {
     const s = document.createElement('i');
     s.className = 'star';
     const size = rand() < 0.85 ? 1.5 : 2.6;

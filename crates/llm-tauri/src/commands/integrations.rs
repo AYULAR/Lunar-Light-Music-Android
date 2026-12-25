@@ -92,7 +92,14 @@ pub(crate) fn emit_updater_state(app: &AppHandle, state: &TauriAppState) {
 /// call `updater_install` (app restart) once the state reaches `downloaded`.
 #[tauri::command(async)]
 pub fn updater_download_and_install(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
-    use tauri_plugin_updater::UpdaterExt;
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        return json!({ "ok": false, "error": "not supported on mobile" });
+    }
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_updater::UpdaterExt;
 
     let st = Arc::clone(state.inner());
     let emitter = app.clone();
@@ -166,6 +173,7 @@ pub fn updater_download_and_install(app: AppHandle, state: State<'_, Arc<TauriAp
         emit_updater_state(&emitter, &st);
     });
     json!({ "ok": true })
+    }
 }
 
 /// Restart the app to run the downloaded update (Linux/macOS). On Windows
@@ -173,14 +181,22 @@ pub fn updater_download_and_install(app: AppHandle, state: State<'_, Arc<TauriAp
 /// the app, so this is a no-op there in practice.
 #[tauri::command(async)]
 pub fn updater_install(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
-    use llm_api::updater::UpdateStatus;
-    if state.updater.state().status != UpdateStatus::Downloaded {
-        return json!({ "ok": false, "error": "ダウンロード済みの更新がありません" });
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        return json!({ "ok": false, "error": "not supported on mobile" });
     }
-    state.save_playback_state_now();
-    tauri_plugin_single_instance::destroy(&app);
-    app.request_restart();
-    json!({ "ok": true })
+    #[cfg(desktop)]
+    {
+        use llm_api::updater::UpdateStatus;
+        if state.updater.state().status != UpdateStatus::Downloaded {
+            return json!({ "ok": false, "error": "ダウンロード済みの更新がありません" });
+        }
+        state.save_playback_state_now();
+        tauri_plugin_single_instance::destroy(&app);
+        app.request_restart();
+        json!({ "ok": true })
+    }
 }
 
 #[tauri::command(async)]
@@ -220,7 +236,8 @@ fn wait_lastfm_slot<T: Clone>(
 }
 
 #[tauri::command(async)]
-pub fn lastfm_auth_start(state: State<'_, Arc<TauriAppState>>) -> Value {
+pub fn lastfm_auth_start(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
+    let _ = &app;
     let (api_key, secret) = {
         let g = state.inner.lock().unwrap();
         (
@@ -235,7 +252,14 @@ pub fn lastfm_auth_start(state: State<'_, Arc<TauriAppState>>) -> Value {
         .unwrap()
         .start_auth(&state.rt, api_key, secret, Arc::clone(&slot));
     match wait_lastfm_slot(&slot) {
-        Some(Ok(url)) => json!({ "ok": true, "pendingAuth": true, "url": url }),
+        Some(Ok(url)) => {
+            #[cfg(target_os = "android")]
+            {
+                use tauri_plugin_opener::OpenerExt;
+                let _ = app.opener().open_url(&url, None::<&str>);
+            }
+            json!({ "ok": true, "pendingAuth": true, "url": url })
+        }
         Some(Err(e)) => json!({ "ok": false, "error": e }),
         None => json!({ "ok": false, "error": "認証トークンの取得がタイムアウトしました" }),
     }
@@ -289,8 +313,16 @@ pub fn lastfm_disconnect(state: State<'_, Arc<TauriAppState>>) -> Value {
 
 #[tauri::command(async)]
 pub fn discord_status(state: State<'_, Arc<TauriAppState>>) -> Value {
-    let status = state.discord_status.lock().unwrap().clone();
-    json!({ "status": status })
+    #[cfg(not(desktop))]
+    {
+        let _ = state;
+        return json!({ "connected": false, "status": "モバイル版では未対応" });
+    }
+    #[cfg(desktop)]
+    {
+        let status = state.discord_status.lock().unwrap().clone();
+        json!({ "status": status })
+    }
 }
 
 #[tauri::command]
@@ -303,25 +335,41 @@ pub async fn auth_get_status(
 
 #[tauri::command(async)]
 pub fn auth_import_browser(state: State<'_, Arc<TauriAppState>>, browser: String) -> Value {
-    let tmp = state.auth_store.ytdlp_runtime_cookie_path();
-    match import_cookies_from_browser(&browser, &tmp) {
-        Ok(jar) => match apply_auth_jar(&state, jar, AuthProvider::BrowserImport, Some(browser)) {
-            Ok(status) => json!({ "ok": true, "status": status }),
+    #[cfg(not(desktop))]
+    {
+        let _ = (state, browser);
+        return json!({ "ok": false, "error": "モバイル版では未対応です" });
+    }
+    #[cfg(desktop)]
+    {
+        let tmp = state.auth_store.ytdlp_runtime_cookie_path();
+        match import_cookies_from_browser(&browser, &tmp) {
+            Ok(jar) => match apply_auth_jar(&state, jar, AuthProvider::BrowserImport, Some(browser)) {
+                Ok(status) => json!({ "ok": true, "status": status }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
             Err(e) => json!({ "ok": false, "error": e }),
-        },
-        Err(e) => json!({ "ok": false, "error": e }),
+        }
     }
 }
 
 #[tauri::command(async)]
 pub fn auth_import_file(state: State<'_, Arc<TauriAppState>>, path: String) -> Value {
-    let p = PathBuf::from(path.trim());
-    match CookieJar::load_from_file(&p) {
-        Ok(jar) => match apply_auth_jar(&state, jar, AuthProvider::CookiesFile, None) {
-            Ok(status) => json!({ "ok": true, "status": status }),
+    #[cfg(not(desktop))]
+    {
+        let _ = (state, path);
+        return json!({ "ok": false, "error": "モバイル版では未対応です" });
+    }
+    #[cfg(desktop)]
+    {
+        let p = PathBuf::from(path.trim());
+        match CookieJar::load_from_file(&p) {
+            Ok(jar) => match apply_auth_jar(&state, jar, AuthProvider::CookiesFile, None) {
+                Ok(status) => json!({ "ok": true, "status": status }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
             Err(e) => json!({ "ok": false, "error": e }),
-        },
-        Err(e) => json!({ "ok": false, "error": e }),
+        }
     }
 }
 
@@ -340,36 +388,52 @@ pub fn auth_import_header(state: State<'_, Arc<TauriAppState>>, header: String) 
 /// shows up as a white window and a frozen app.
 #[tauri::command(async)]
 pub fn auth_open_login_window(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
-    let spawned = match app.get_webview_window("ytm-login") {
-        Some(existing) => {
-            let _ = existing.show();
-            let _ = existing.set_focus();
-            true
-        }
-        None => {
-            let profile_dir = TauriAppState::webview_profile_dir();
-            let _ = std::fs::create_dir_all(&profile_dir);
-            let url: url::Url = match "https://music.youtube.com/".parse() {
-                Ok(u) => u,
-                Err(e) => return json!({ "ok": false, "error": format!("URL エラー: {}", e) }),
-            };
-            match WebviewWindowBuilder::new(&app, "ytm-login", WebviewUrl::External(url))
-                .title("YouTube Music ログイン")
-                .inner_size(520.0, 720.0)
-                .data_directory(profile_dir)
-                .build()
-            {
-                Ok(_) => true,
-                Err(e) => {
-                    return json!({ "ok": false, "error": format!("ログインウィンドウ作成失敗: {}", e) })
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, state);
+        return match crate::android_media::open_android_login_window() {
+            Ok(()) => json!({ "ok": true }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        };
+    }
+    #[cfg(all(not(desktop), not(target_os = "android")))]
+    {
+        let _ = (app, state);
+        return json!({ "ok": false, "error": "ログインウィンドウはモバイルで未対応です" });
+    }
+    #[cfg(desktop)]
+    {
+        let spawned = match app.get_webview_window("ytm-login") {
+            Some(existing) => {
+                let _ = existing.show();
+                let _ = existing.set_focus();
+                true
+            }
+            None => {
+                let profile_dir = TauriAppState::webview_profile_dir();
+                let _ = std::fs::create_dir_all(&profile_dir);
+                let url: url::Url = match "https://music.youtube.com/".parse() {
+                    Ok(u) => u,
+                    Err(e) => return json!({ "ok": false, "error": format!("URL エラー: {}", e) }),
+                };
+                match WebviewWindowBuilder::new(&app, "ytm-login", WebviewUrl::External(url))
+                    .title("YouTube Music ログイン")
+                    .inner_size(520.0, 720.0)
+                    .data_directory(profile_dir)
+                    .build()
+                {
+                    Ok(_) => true,
+                    Err(e) => {
+                        return json!({ "ok": false, "error": format!("ログインウィンドウ作成失敗: {}", e) })
+                    }
                 }
             }
+        };
+        if spawned {
+            spawn_login_watcher(app, Arc::clone(state.inner()));
         }
-    };
-    if spawned {
-        spawn_login_watcher(app, Arc::clone(state.inner()));
+        json!({ "ok": true })
     }
-    json!({ "ok": true })
 }
 
 /// Extracts login cookies from the login window. Threading requirements
@@ -383,6 +447,39 @@ pub fn auth_open_login_window(app: AppHandle, state: State<'_, Arc<TauriAppState
 #[tauri::command(async)]
 pub fn auth_sync_login_window(app: AppHandle, state: State<'_, Arc<TauriAppState>>) -> Value {
     let state_arc = Arc::clone(state.inner());
+    #[cfg(target_os = "android")]
+    {
+        return match crate::android_media::read_android_login_cookies() {
+            Ok(header) => {
+                let jar = CookieJar::parse_header(&header);
+                let diag = jar.diagnostic();
+                if !jar.is_authenticated() {
+                    return json!({
+                        "ok": false,
+                        "error": format!(
+                            "ログイン Cookie (SAPISID) が未検出です (検出: {}件)",
+                            diag.total_youtube_cookies
+                        ),
+                        "diagnostic": diag
+                    });
+                }
+                match apply_auth_jar(
+                    &state_arc,
+                    jar,
+                    AuthProvider::WebViewLogin,
+                    Some("AndroidWebView".to_string()),
+                ) {
+                    Ok(status) => {
+                        let _ = app.emit_to("main", "auth-ready", true);
+                        json!({ "ok": true, "status": status })
+                    }
+                    Err(e) => json!({ "ok": false, "error": e, "diagnostic": diag }),
+                }
+            }
+            Err(e) => json!({ "ok": false, "error": e }),
+        };
+    }
+    #[cfg(not(target_os = "android"))]
     match sync_login_window_cookies(&app, &state_arc) {
         Ok(status) => {
             let _ = app.emit_to("main", "auth-ready", true);

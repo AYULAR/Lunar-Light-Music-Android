@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::atomic_write_private;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const KEYRING_SERVICE: &str = "lunar-light-music";
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const KEYRING_USER: &str = "ytm-cookies";
 const KEYRING_SECRETS_USER: &str = "app-secrets";
 
@@ -110,7 +112,7 @@ impl AuthStore {
     pub fn with_dir(config_dir: PathBuf) -> Self {
         Self {
             config_dir,
-            use_keyring: true,
+            use_keyring: cfg!(not(any(target_os = "android", target_os = "ios"))),
         }
     }
 
@@ -162,14 +164,15 @@ impl AuthStore {
     /// `0600` fallback file (removed when the keyring copy succeeds).
     fn save_secret_blob(
         &self,
-        user: &str,
+        _user: &str,
         path: &Path,
         content: &str,
     ) -> Result<AuthStorageBackend, String> {
         fs::create_dir_all(&self.config_dir)
             .map_err(|e| format!("Failed to create config dir {:?}: {}", self.config_dir, e))?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.use_keyring {
-            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, user) {
+            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, _user) {
                 if entry.set_password(content).is_ok()
                     && entry.get_password().ok().as_deref() == Some(content)
                 {
@@ -186,9 +189,10 @@ impl AuthStore {
         Ok(AuthStorageBackend::PrivateFile)
     }
 
-    fn load_secret_blob(&self, user: &str, path: &Path) -> Option<String> {
+    fn load_secret_blob(&self, _user: &str, path: &Path) -> Option<String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.use_keyring {
-            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, user) {
+            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, _user) {
                 if let Ok(secret) = entry.get_password() {
                     if !secret.trim().is_empty() {
                         return Some(secret);
@@ -222,7 +226,7 @@ impl AuthStore {
         account_name: Option<String>,
     ) -> Result<AuthStorageBackend, String> {
         let backend =
-            self.save_secret_blob(KEYRING_USER, &self.private_cookie_path(), netscape_content)?;
+            self.save_secret_blob("ytm-cookies", &self.private_cookie_path(), netscape_content)?;
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -249,7 +253,7 @@ impl AuthStore {
     }
 
     pub fn load_netscape_cookies(&self) -> Option<String> {
-        if let Some(content) = self.load_secret_blob(KEYRING_USER, &self.private_cookie_path()) {
+        if let Some(content) = self.load_secret_blob("ytm-cookies", &self.private_cookie_path()) {
             return Some(content);
         }
 
@@ -302,6 +306,7 @@ impl AuthStore {
     }
 
     pub fn clear(&self) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.use_keyring {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
                 let _ = entry.delete_credential();

@@ -192,7 +192,7 @@ pub(super) fn settings_to_js(s: &llm_core::AppSettings) -> Value {
     Value::Object(map)
 }
 
-pub(super) fn apply_auth_jar(
+pub(crate) fn apply_auth_jar(
     state: &TauriAppState,
     jar: CookieJar,
     provider: AuthProvider,

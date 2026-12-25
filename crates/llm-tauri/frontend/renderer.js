@@ -20,12 +20,17 @@ import { createGlassSelect } from './modules/custom-select.js';
 import { installSmoothWheelScroll } from './modules/smooth-scroll.js';
 import { createContextMenuController } from './modules/context-menu.js';
 import { createWindowChromeController } from './modules/window-chrome.js';
+import { installMobileGestures } from './modules/mobile-gestures.js';
 
 installSmoothWheelScroll();
 /* Startup diagnostics: forwards perf marks to the Rust startup trace
    (visible with LLM_STARTUP_TRACE=1). Fire-and-forget, near-zero cost. */
 function traceMark(label) {
   try {
+    if (document.body && document.body.classList.contains('is-mobile')
+      && localStorage.getItem('lunar-startup-trace') !== '1') {
+      return;
+    }
     const api = window.lunar && typeof window.lunar.startupMark === 'function'
       ? window.lunar.startupMark(label)
       : null;
@@ -144,10 +149,22 @@ window.addEventListener('beforeunload', flushPendingSettings);
 window.addEventListener('pagehide', flushPendingSettings);
 
 /* Decorative starfield (deterministic-ish, generated once). */
-makeStars(els.stars);
+if (document.body.classList.contains('is-mobile')) {
+  setTimeout(() => makeStars(els.stars, 20), 400);
+} else {
+  makeStars(els.stars);
+}
 
 function sampleArtworkRgb(url, onRgb, onFail) {
   if (!url) { if (onFail) onFail(); return; }
+  let sampleUrl = url;
+  if (document.body && document.body.classList.contains('is-mobile')) {
+    if (/googleusercontent\.com\//.test(sampleUrl) && /=w\d+-h\d+/.test(sampleUrl)) {
+      sampleUrl = sampleUrl.replace(/=w\d+-h\d+/, '=w120-h120');
+    } else if (/i\.ytimg\.com\/vi\/[^/]+\/(?:maxresdefault|sddefault|hqdefault)\.jpg/.test(sampleUrl)) {
+      sampleUrl = sampleUrl.replace(/\/(?:maxresdefault|sddefault|hqdefault)\.jpg/, '/mqdefault.jpg');
+    }
+  }
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => {
@@ -161,7 +178,7 @@ function sampleArtworkRgb(url, onRgb, onFail) {
       const iw = img.naturalWidth, ih = img.naturalHeight;
       if (iw === 120 && ih === 90) { if (onFail) onFail(); return; }
       let sx = 0, sy = 0, sw = iw, sh = ih;
-      if (/i\.ytimg\.com\//.test(url) && iw > 0 && ih > 0 && Math.abs(iw / ih - 4 / 3) < 0.05) {
+      if (/i\.ytimg\.com\//.test(sampleUrl) && iw > 0 && ih > 0 && Math.abs(iw / ih - 4 / 3) < 0.05) {
         const contentH = iw * 9 / 16;
         sy = (ih - contentH) / 2;
         sh = contentH;
@@ -178,7 +195,7 @@ function sampleArtworkRgb(url, onRgb, onFail) {
     } catch { /* cross-origin sample failed; keep previous accent */ if (onFail) onFail(); }
   };
   img.onerror = () => { if (onFail) onFail(); };
-  img.src = url;
+  img.src = sampleUrl;
 }
 
 let accentAnimRaf = 0;
@@ -198,7 +215,8 @@ function animateAccentTo(rgbStr) {
     || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')
   ) || to;
   cancelAnimationFrame(accentAnimRaf);
-  if (reduceMotionSetting || (from[0] === to[0] && from[1] === to[1] && from[2] === to[2])) {
+  const isMobileAnim = document.body && document.body.classList.contains('is-mobile');
+  if (isMobileAnim || reduceMotionSetting || lowPowerSetting || (from[0] === to[0] && from[1] === to[1] && from[2] === to[2])) {
     root.setProperty('--accent-rgb', rgbStr);
     root.setProperty('--accent', `rgb(${rgbStr})`);
     return;
@@ -246,6 +264,9 @@ function applyTheme(mode) {
   const effective = themeMode === 'light' || (themeMode === 'system' && themeMedia.matches) ? 'light' : 'dark';
   document.body.classList.toggle('light', effective === 'light');
   syncRootBackground();
+  if (document.body.classList.contains('is-mobile') && window.lunar && typeof window.lunar.setSystemBarTheme === 'function') {
+    window.lunar.setSystemBarTheme(effective === 'light').catch(() => {});
+  }
   try { localStorage.setItem('lunar-theme', effective); } catch {}
 }
 window.applyTheme = applyTheme;
@@ -286,47 +307,51 @@ document.addEventListener('visibilitychange', syncBackendUiState);
 if (document.hidden) syncBackendUiState();
 
 let updateState = null;
-setTimeout(() => {
-  window.lunar.getUpdateState().then((s) => {
+const isMobileDevice = () =>
+  document.body.classList.contains('is-mobile') || !!(window.lunar && window.lunar.isMobile);
+if (!isMobileDevice()) {
+  setTimeout(() => {
+    window.lunar.getUpdateState().then((s) => {
+      if (!s) return;
+      updateState = s;
+      if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
+        if (!updateSettingsUpdaterUI(s)) renderSettingsPage();
+      }
+    }).catch(() => {});
+  }, 150);
+  window.lunar.onUpdateState((s) => {
     if (!s) return;
+    const prevStatus = updateState && updateState.status;
     updateState = s;
     if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
-      if (!updateSettingsUpdaterUI(s)) renderSettingsPage();
-    }
-  }).catch(() => {});
-}, 150);
-window.lunar.onUpdateState((s) => {
-  if (!s) return;
-  const prevStatus = updateState && updateState.status;
-  updateState = s;
-  if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
-    if (!updateSettingsUpdaterUI(s) && prevStatus !== s.status) {
-      renderSettingsPage();
-    }
-  }
-  if (s.status === 'available' && s.availableVersion && prevStatus !== 'available') {
-    showToast({
-      title: `新しいバージョン v${s.availableVersion} が利用可能です`,
-      artist: 'クリックで設定 → アップデートを開きます',
-      artwork: '',
-      important: true,
-      onClick: () => {
-        els.settingsBtn.click();
-        setTimeout(() => {
-          document.getElementById('settings-update-group')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }, 80);
+      if (!updateSettingsUpdaterUI(s) && prevStatus !== s.status) {
+        renderSettingsPage();
       }
-    });
-  } else if (s.status === 'downloaded' && s.availableVersion && prevStatus !== 'downloaded') {
-    showToast({
-      title: `v${s.availableVersion} のダウンロードが完了しました`,
-      artist: 'クリックで再起動してインストールします',
-      artwork: '',
-      important: true,
-      onClick: () => window.lunar.installUpdate().catch(() => {})
-    });
-  }
-});
+    }
+    if (s.status === 'available' && s.availableVersion && prevStatus !== 'available') {
+      showToast({
+        title: `新しいバージョン v${s.availableVersion} が利用可能です`,
+        artist: 'クリックで設定 → アップデートを開きます',
+        artwork: '',
+        important: true,
+        onClick: () => {
+          els.settingsBtn.click();
+          setTimeout(() => {
+            document.getElementById('settings-update-group')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 80);
+        }
+      });
+    } else if (s.status === 'downloaded' && s.availableVersion && prevStatus !== 'downloaded') {
+      showToast({
+        title: `v${s.availableVersion} のダウンロードが完了しました`,
+        artist: 'クリックで再起動してインストールします',
+        artwork: '',
+        important: true,
+        onClick: () => window.lunar.installUpdate().catch(() => {})
+      });
+    }
+  });
+}
 
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;
@@ -362,6 +387,7 @@ function applyExpandPlayerActions(on) {
   }
 }
 function applyWindowOpacity(val) {
+  if (isMobileDevice()) return;
   const num = Number(val);
   const clamped = Number.isFinite(num) ? Math.max(0.25, Math.min(1, num)) : 1;
   document.documentElement.style.setProperty('--win-opacity', String(clamped));
@@ -468,7 +494,8 @@ function crossfadeBlur(next, prev, prevVisible) {
   prev.style.opacity = prevVisible ? '1' : '0';
   next.style.zIndex = '2';
   next.style.opacity = '0';
-  const DUR = reduceMotionSetting ? 0 : 1100;
+  const isMobileBlur = document.body && document.body.classList.contains('is-mobile');
+  const DUR = (reduceMotionSetting || lowPowerSetting) ? 0 : (isMobileBlur ? 650 : 1100);
   if (DUR === 0) {
     next.style.opacity = '1';
     next.style.zIndex = '1';
@@ -601,6 +628,7 @@ function setNav(name) {
   });
 }
 let expandedCloseTimer = null;
+let expandedOpenAnimTimer = null;
 function syncTheaterBtn() {
   const on = document.body.classList.contains('theater');
   if (els.theaterBtn) {
@@ -637,8 +665,24 @@ function toggleTheater(force) {
 }
 function openExpanded() {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
+  const wasExpanded = document.body.classList.contains('expanded');
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
+  if (document.body.classList.contains('is-mobile') && !reduceMotionSetting && !wasExpanded) {
+    if (expandedOpenAnimTimer) { clearTimeout(expandedOpenAnimTimer); expandedOpenAnimTimer = null; }
+    document.body.classList.add('opening-player');
+    const sheet = document.getElementById('mobilePlayerSheet');
+    const clearOpening = () => {
+      if (expandedOpenAnimTimer) { clearTimeout(expandedOpenAnimTimer); expandedOpenAnimTimer = null; }
+      if (sheet) sheet.removeEventListener('animationend', onAnimEnd);
+      document.body.classList.remove('opening-player');
+    };
+    const onAnimEnd = (ev) => {
+      if (ev.target === sheet && ev.animationName === 'mobilePlayerIn') clearOpening();
+    };
+    if (sheet) sheet.addEventListener('animationend', onAnimEnd);
+    expandedOpenAnimTimer = setTimeout(clearOpening, 320);
+  }
   refreshAmbientClock();
   if (duration > 0) {
     const est = estimatedPositionSec();
@@ -656,20 +700,26 @@ function openExpanded() {
   syncVizState();
   syncBackendVizActive();
 }
-function closeExpanded() {
-  if (!document.body.classList.contains('expanded') || document.body.classList.contains('closing')) return;
-  document.body.classList.add('closing');
+function closeExpanded(opts = {}) {
+  if (!document.body.classList.contains('expanded') || (!opts.instant && document.body.classList.contains('closing'))) return;
+  if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
+  if (expandedOpenAnimTimer) { clearTimeout(expandedOpenAnimTimer); expandedOpenAnimTimer = null; }
   window.lunar.setVizActive(false).catch(() => {});
-  const dur = reduceMotionSetting ? 0 : 190;
-  expandedCloseTimer = setTimeout(() => {
+  const finish = () => {
     expandedCloseTimer = null;
-    document.body.classList.remove('expanded', 'closing', 'theater');
+    document.body.classList.remove('expanded', 'closing', 'theater', 'dragging-player', 'opening-player');
     if (duration > 0) {
       setMiniSeekPct((estimatedPositionSec() / duration) * 100);
     }
     syncTheaterBtn();
     syncVizState();
-  }, dur);
+  };
+  if (opts.instant || reduceMotionSetting) {
+    finish();
+    return;
+  }
+  document.body.classList.add('closing');
+  expandedCloseTimer = setTimeout(finish, 190);
 }
 function toggleExpanded() {
   // In theater mode `f` switches straight to the regular expanded player
@@ -936,7 +986,7 @@ function openItem(item) {
   }
 }
 
-function makeMenuButton(item) {
+function makeMenuButton(item, extraOpts = null) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'row-menu-btn';
@@ -945,7 +995,7 @@ function makeMenuButton(item) {
   b.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
   b.addEventListener('click', (e) => {
     e.stopPropagation();
-    openContextMenu(item, b);
+    openContextMenu(item, b, null, extraOpts);
   });
   return b;
 }
@@ -979,10 +1029,25 @@ const contextMenu = createContextMenuController({
   togglePlaylistLibrary,
 });
 function hideContextMenu() { contextMenu.hide(); }
-function openContextMenu(item, anchor, pos) { contextMenu.open(item, anchor, pos); }
+function openContextMenu(item, anchor, pos, extraOpts = null) { contextMenu.open(item, anchor, pos, extraOpts); }
 contextMenu.bindGlobalClose();
+const sheetBackdropEl = $('sheetBackdrop');
+if (sheetBackdropEl) {
+  const dismissSheetFromBackdrop = (e) => {
+    if (!panelType || sidePanelPinned) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSidePanel();
+  };
+  sheetBackdropEl.addEventListener('click', dismissSheetFromBackdrop, true);
+  sheetBackdropEl.addEventListener('touchend', dismissSheetFromBackdrop, { passive: false });
+}
 document.addEventListener('click', (e) => {
   if (panelType && !sidePanelPinned && !e.target.closest('#sidePanel') && !e.target.closest('#contextMenu') && !e.target.closest('#modalOverlay') && !e.target.closest('#queueBtn, #barQueue, #lyricsBtn, #barLyrics') && !e.target.closest('#miniPlayer') && !e.target.closest('#playerDetails .controls, #playerDetails .seek-row, #playerDetails .view-actions')) {
+    if (document.body.classList.contains('is-mobile')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     closeSidePanel();
   }
 }, true);
@@ -1615,7 +1680,7 @@ function setSidePanelPinned(pinned) {
   }
 }
 let sidePanelCloseTimer = null;
-function closeSidePanel() {
+function closeSidePanel(opts = {}) {
   panelType = '';
   setSidePanelPinned(false);
   els.sidePanel.classList.remove('lyrics-mode');
@@ -1629,14 +1694,44 @@ function closeSidePanel() {
     els.sidePanelTabLyrics.setAttribute('aria-selected', 'false');
   }
   syncPanelBtnStates();
-  if (els.sidePanel.hidden) return;
-  els.sidePanel.classList.add('closing');
   clearTimeout(sidePanelCloseTimer);
-  sidePanelCloseTimer = setTimeout(() => {
-    sidePanelCloseTimer = null;
+  sidePanelCloseTimer = null;
+  if (els.sidePanel.hidden) {
+    document.body.classList.remove('panel-open');
+    if (sheetBackdropEl) {
+      sheetBackdropEl.hidden = true;
+      sheetBackdropEl.classList.remove('closing');
+    }
+    return;
+  }
+  if (opts.instant || reduceMotionSetting || lowPowerSetting) {
+    document.body.classList.remove('panel-open');
     els.sidePanel.hidden = true;
     els.sidePanel.classList.remove('closing');
-  }, (reduceMotionSetting || lowPowerSetting) ? 0 : 140);
+    if (sheetBackdropEl) {
+      sheetBackdropEl.hidden = true;
+      sheetBackdropEl.classList.remove('closing');
+    }
+    return;
+  }
+  const isMobileSheet = document.body.classList.contains('is-mobile');
+  if (isMobileSheet && sheetBackdropEl && !sheetBackdropEl.hidden) {
+    sheetBackdropEl.classList.add('closing');
+  } else if (sheetBackdropEl) {
+    sheetBackdropEl.hidden = true;
+    sheetBackdropEl.classList.remove('closing');
+  }
+  els.sidePanel.classList.add('closing');
+  sidePanelCloseTimer = setTimeout(() => {
+    sidePanelCloseTimer = null;
+    document.body.classList.remove('panel-open');
+    els.sidePanel.hidden = true;
+    els.sidePanel.classList.remove('closing');
+    if (sheetBackdropEl) {
+      sheetBackdropEl.hidden = true;
+      sheetBackdropEl.classList.remove('closing');
+    }
+  }, isMobileSheet ? 200 : 140);
 }
 function openSidePanelShell(type, title) {
   const prevType = panelType;
@@ -1648,6 +1743,13 @@ function openSidePanelShell(type, title) {
   }
   els.sidePanel.classList.remove('closing');
   els.sidePanel.hidden = false;
+  if (document.body.classList.contains('is-mobile')) {
+    document.body.classList.add('panel-open');
+    if (sheetBackdropEl) {
+      sheetBackdropEl.classList.remove('closing');
+      sheetBackdropEl.hidden = false;
+    }
+  }
   els.sidePanel.classList.toggle('lyrics-mode', type === 'lyrics');
   if (els.sidePanelTabQueue) {
     els.sidePanelTabQueue.classList.toggle('active', type === 'queue');
@@ -1920,10 +2022,46 @@ window.lunar.onState((s) => {
         currentArtwork = displayArt;
         document.body.classList.add('has-art');
         if (!alreadyShowing) {
-          els.art.src = displayArt;
-          els.artFrame.classList.remove('swap');
-          void els.artFrame.offsetWidth; // restart the entrance animation
-          els.artFrame.classList.add('swap');
+          if (document.body.classList.contains('is-mobile')) {
+            // Preload & decode offscreen before swapping so mobile expanded player never flashes black.
+            const seq = (window.__mobileArtSwapSeq = (window.__mobileArtSwapSeq || 0) + 1);
+            const pre = new Image();
+            let applied = false;
+            const commit = () => {
+              if (applied || seq !== window.__mobileArtSwapSeq) return;
+              applied = true;
+              if (pre.naturalWidth === 120 && pre.naturalHeight === 90) {
+                rejectArtwork(displayArt);
+                return;
+              }
+              if (pre.naturalWidth > 0 && pre.naturalHeight > 0) {
+                els.artStage.style.setProperty('--art-aspect', `${pre.naturalWidth} / ${pre.naturalHeight}`);
+                document.body.classList.toggle('video-track', pre.naturalWidth / pre.naturalHeight > 1.2);
+              }
+              els.art.src = displayArt;
+              if (!reduceMotionSetting && !lowPowerSetting) {
+                els.artFrame.classList.remove('mobile-swap');
+                void els.artFrame.offsetWidth;
+                els.artFrame.classList.add('mobile-swap');
+              }
+            };
+            pre.onload = () => {
+              if (typeof pre.decode === 'function') pre.decode().then(commit).catch(commit);
+              else commit();
+            };
+            pre.onerror = () => {
+              if (applied || seq !== window.__mobileArtSwapSeq) return;
+              applied = true;
+              rejectArtwork(displayArt);
+            };
+            pre.src = displayArt;
+            if (pre.complete && pre.naturalWidth > 0) pre.onload();
+          } else {
+            els.art.src = displayArt;
+            els.artFrame.classList.remove('swap');
+            void els.artFrame.offsetWidth; // restart the entrance animation
+            els.artFrame.classList.add('swap');
+          }
         }
         // The blurred backdrop and accent tint follow the STABLE signed
         // artwork exactly once per track. displayArt can swap variants
@@ -2007,6 +2145,25 @@ function estimatedPositionSec() {
   if (!isPlayingState) return currentTimeSec || 0;
   const est = currentTimeSec + ((Date.now() - lastStateAt) / 1000) * currentRate;
   return duration ? Math.min(duration, est) : est;
+}
+function seekBy(deltaSec) {
+  const rawNext = estimatedPositionSec() + deltaSec;
+  const nextPos = Math.max(0, duration ? Math.min(duration, rawNext) : rawNext);
+  currentTimeSec = nextPos;
+  lastStateAt = Date.now();
+  const t = fmt(nextPos);
+  if (t !== lastCurTimeText) {
+    lastCurTimeText = t;
+    els.curTime.textContent = t;
+  }
+  if (duration > 0) {
+    const pct = (nextPos / duration) * 100;
+    els.seek.value = String(Math.round(pct * 10));
+    playerControls.updateSeekFill(pct);
+    setMiniSeekPct(pct);
+  }
+  playerControls.checkABLoopOnSeek(nextPos);
+  window.lunar.seek(nextPos);
 }
 let progressTickCount = 0;
 setInterval(() => {
@@ -2125,10 +2282,12 @@ let resolveSplashDone = () => {};
 const splashDone = new Promise((resolve) => { resolveSplashDone = resolve; });
 function hideSplash() {
   if (splashHidden || !splashEl) {
+    document.body.classList.remove('splash-active');
     resolveSplashDone();
     return;
   }
   splashHidden = true;
+  document.body.classList.remove('splash-active');
   if (splashEl.hidden || reduceMotionSetting || lowPowerSetting) {
     // Never shown or motion disabled: no need to wait for a fade.
     splashEl.remove();
@@ -2152,6 +2311,7 @@ function decideSplash(st) {
   // Settings are authoritative once loaded; the localStorage mirror only
   // decides whether the splash is up from the very first paint.
   if (!st || st.showSplash !== true) {
+    document.body.classList.remove('splash-active');
     if (revealed) {
       splashHidden = true;
       splashEl.classList.add('done');
@@ -2162,6 +2322,7 @@ function decideSplash(st) {
   }
   if (!revealed) {
     splashEl.hidden = false;
+    document.body.classList.add('splash-active');
     window.__SPLASH_AT = performance.now();
   }
   const elapsed = performance.now() - (window.__SPLASH_AT || performance.now());
@@ -2174,6 +2335,9 @@ function decideSplash(st) {
 setTimeout(() => decideSplash(null), 3000);
 
 splashDone.then(() => {
+  if (document.body.classList.contains('is-mobile')) {
+    return;
+  }
   setTimeout(() => {
     loadSidebarPlaylists();
     refreshMyPlaylists();
@@ -2187,6 +2351,16 @@ splashDone.then(() => {
 if (typeof window.lunar.onAuthReady === 'function') {
   window.lunar.onAuthReady(() => {
     splashDone.then(() => {
+      if (document.body.classList.contains('is-mobile')) {
+        if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
+          setTimeout(() => {
+            if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
+              renderSettingsPage();
+            }
+          }, 0);
+        }
+        return;
+      }
       setTimeout(() => {
         loadSidebarPlaylists();
         refreshMyPlaylists();
@@ -2244,7 +2418,7 @@ if (els.barSeek) {
     els.miniSeekFill.style.transform = `translateX(${(lastMiniSeekPct - 100).toFixed(1)}%)`;
   });
   const updateBarSeekTip = (e) => {
-    if (!els.barSeekTip || !(duration > 0)) {
+    if (isMobileDevice() || !els.barSeekTip || !(duration > 0)) {
       if (els.barSeekTip) els.barSeekTip.hidden = true;
       return;
     }
@@ -2327,6 +2501,7 @@ els.winMin.addEventListener('click', () => window.lunar.minimize());
 els.winMax.addEventListener('click', () => window.lunar.toggleMaximize());
 els.winClose.addEventListener('click', () => window.lunar.close());
 document.getElementById('toolbar').addEventListener('dblclick', (e) => {
+  if (isMobileDevice()) return;
   if (e.target.closest('button, input, .search-suggest')) return;
   window.lunar.toggleMaximize();
 });
@@ -2487,6 +2662,24 @@ if (window.lunar.onQueueUpdated) {
 els.barQueue.addEventListener('click', () => els.queueBtn.click());
 els.barLyrics.addEventListener('click', () => els.lyricsBtn.click());
 els.searchNavBtn.addEventListener('click', () => {
+  const isMobile = document.body.classList.contains('is-mobile');
+  if (isMobile) {
+    if (currentView !== 'search') {
+      pushCurrentNav();
+      currentNav = { type: 'search', query: lastQuery || '', filter: currentFilter };
+      setView('search');
+      if (lastQuery) {
+        doSearch(lastQuery, currentFilter);
+      } else {
+        if (els.searchTitle) els.searchTitle.textContent = '検索';
+        if (els.searchStatus && !els.searchList.children.length) {
+          els.searchStatus.textContent = '曲名・アーティスト・アルバムを検索できます';
+        }
+      }
+    }
+    els.searchInput.focus();
+    return;
+  }
   if (lastQuery && currentView !== 'search') {
     pushCurrentNav();
     currentNav = { type: 'search', query: lastQuery, filter: currentFilter };
@@ -2519,6 +2712,25 @@ if (els.sidePanelTabLyrics) {
   els.sidePanelTabLyrics.addEventListener('click', () => { if (panelType !== 'lyrics') lyricsPanel.open(true); });
 }
 els.sidePanelBody.addEventListener('wheel', () => lyricsPanel.markManualScroll(), { passive: true });
+installMobileGestures({
+  openExpanded,
+  closeExpanded,
+  closeSidePanel,
+  nextTrack: () => { if (els.nextBtn) els.nextBtn.click(); },
+  prevTrack: () => { if (els.prevBtn) els.prevBtn.click(); },
+  seekBy,
+});
+window.__llmAndroidBack = () => {
+  if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return true; }
+  if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return true; }
+  if (els.playerMoreMenu && !els.playerMoreMenu.hidden) { playerControls.togglePlayerMoreMenu(false); return true; }
+  if (els.searchSuggest && !els.searchSuggest.hidden) { hideSuggestions(); return true; }
+  if (document.activeElement === els.searchInput) { els.searchInput.blur(); return true; }
+  if (panelType && !sidePanelPinned) { closeSidePanel(); return true; }
+  if (document.body.classList.contains('expanded')) { closeExpanded(); return true; }
+  if (els.navBack && !els.navBack.disabled) { backView(); return true; }
+  return false;
+};
 refreshShortcutTooltips();
 
 /* Optional deep link for testing: ?view=home|library. Default: home. */

@@ -8,6 +8,9 @@ use symphonia::core::io::MediaSource;
 use tokio::sync::Notify;
 
 pub const CHUNK_SIZE: u64 = 512 * 1024; // 512 KiB per cache block
+#[cfg(target_os = "android")]
+pub const STREAM_WINDOW_BYTES: u64 = 512 * 1024; // 512 KiB avoids YouTube mobile Range >= 1 MiB 403s
+#[cfg(not(target_os = "android"))]
 pub const STREAM_WINDOW_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB bounded Range request (bypasses googlevideo open-GET throttling)
 pub const MAX_IN_MEMORY_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB cap for in-memory chunk buffers
 
@@ -280,6 +283,7 @@ pub async fn download_chunks_task(
 
         let status = resp.status();
         if status.as_u16() == 403 {
+            eprintln!("[chunk-cache] HTTP 403 at offset {start} (refresh={refresh_count})");
             const MAX_403_REFRESHES: u32 = 4;
             if same_url_403_retries == 0 && (refresher.is_none() || start > 0) {
                 same_url_403_retries += 1;

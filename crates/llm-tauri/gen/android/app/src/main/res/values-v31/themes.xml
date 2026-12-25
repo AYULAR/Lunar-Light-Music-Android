@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme (Android 12+ SplashScreen API). -->
+    <style name="Theme.llm_tauri" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+</resources>

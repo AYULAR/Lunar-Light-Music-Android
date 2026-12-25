@@ -155,6 +155,8 @@ export function createPlayerControls(deps) {
       try {
         const ta = document.createElement('textarea');
         ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;font-size:16px;';
         document.body.appendChild(ta);
         ta.select();
         const ok = document.execCommand('copy');
@@ -604,9 +606,13 @@ export function createPlayerControls(deps) {
       });
       document.addEventListener('click', (e) => {
         if (!els.playerMoreMenu.hidden && !els.playerMoreMenu.contains(e.target) && !els.playerMoreBtn.contains(e.target)) {
+          if (document.body.classList.contains('is-mobile')) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
           togglePlayerMoreMenu(false);
         }
-      });
+      }, true);
     }
   }
 

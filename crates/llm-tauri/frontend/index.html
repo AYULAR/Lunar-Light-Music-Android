@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Lunar Light Music</title>
   <link rel="stylesheet" href="style.css">
   <!-- modulepreload: ESM discovers imports only while parsing each file,
@@ -23,6 +24,7 @@
   <link rel="modulepreload" href="modules/smooth-scroll.js">
   <link rel="modulepreload" href="modules/context-menu.js">
   <link rel="modulepreload" href="modules/window-chrome.js">
+  <link rel="modulepreload" href="modules/mobile-gestures.js">
 </head>
 <body>
   <script>
@@ -38,6 +40,9 @@
         document.documentElement.style.backgroundColor = isLight ? '#efedf6' : '#0d0c13';
       }
       if (isLight) document.body.classList.add('light');
+      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        document.body.classList.add('is-mobile');
+      }
     } catch {}
     window.__BOOT_T0 = performance.now();
   </script>
@@ -57,7 +62,7 @@
         && localStorage.getItem('lunar-reduce-motion') !== '1'
         && localStorage.getItem('lunar-low-power') !== '1') {
         const sp = document.getElementById('splash');
-        if (sp) { sp.hidden = false; window.__SPLASH_AT = performance.now(); }
+        if (sp) { sp.hidden = false; document.body.classList.add('splash-active'); window.__SPLASH_AT = performance.now(); }
       }
     } catch {}
   </script>
@@ -251,6 +256,7 @@
     </div>
   </main>
 
+  <div id="sheetBackdrop" class="mobile-backdrop mobile-backdrop-sheet" hidden></div>
   <aside id="sidePanel" hidden>
     <div class="side-panel-head">
       <div class="side-panel-tabs" role="tablist" aria-label="サイドパネル切替">
@@ -270,6 +276,7 @@
     <p id="sidePanelStatus" class="search-status"></p>
     <div id="sidePanelBody" class="side-panel-body"></div>
   </aside>
+  <div id="ctxBackdrop" class="mobile-backdrop mobile-backdrop-ctx" hidden></div>
   <div id="contextMenu" class="context-menu" hidden></div>
   <div id="ambientClock" aria-hidden="true"><span id="ambientTime"></span><span id="ambientDate"></span></div>
   <div id="nextUp" class="next-up" hidden>

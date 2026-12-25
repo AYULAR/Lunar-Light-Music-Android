@@ -61,12 +61,24 @@ export function renderStatsPage(deps) {
     });
     rangeGroup.appendChild(b);
   }
+  const isMobile = document.body.classList.contains('is-mobile');
   const clearBtn = el('button', 'glass-btn stats-clear-btn', '統計をリセット');
   clearBtn.type = 'button';
   if (!stats || !stats.totalPlays) clearBtn.disabled = true;
   clearBtn.addEventListener('click', () => { if (onClearStats) onClearStats(); });
-  toolbar.append(rangeGroup, clearBtn);
+  if (isMobile) {
+    toolbar.append(rangeGroup);
+  } else {
+    toolbar.append(rangeGroup, clearBtn);
+  }
   root.appendChild(toolbar);
+
+  const appendMobileClearFooter = () => {
+    if (!isMobile) return;
+    const footer = el('div', 'stats-footer');
+    footer.appendChild(clearBtn);
+    root.appendChild(footer);
+  };
 
   if (!stats || stats.totalPlays === 0) {
     const empty = el('div', 'stats-empty');
@@ -75,6 +87,7 @@ export function renderStatsPage(deps) {
       el('p', 'stats-empty-sub', '10秒以上再生した曲はこの端末内だけに自動記録され、外部には送信されません。')
     );
     root.appendChild(empty);
+    appendMobileClearFooter();
     return;
   }
 
@@ -183,7 +196,9 @@ export function renderStatsPage(deps) {
       thumb.alt = '';
       thumb.loading = 'lazy';
       thumb.decoding = 'async';
-      thumb.src = hiResThumb ? hiResThumb(tr.thumbnail, 160) : tr.thumbnail;
+      thumb.width = 42;
+      thumb.height = 42;
+      thumb.src = isMobile ? tr.thumbnail : (hiResThumb ? hiResThumb(tr.thumbnail, 160) : tr.thumbnail);
     } else {
       thumb = el('div', 'stats-rank-art stats-rank-fallback', '♪');
     }
@@ -241,7 +256,9 @@ export function renderStatsPage(deps) {
       thumb.alt = '';
       thumb.loading = 'lazy';
       thumb.decoding = 'async';
-      thumb.src = hiResThumb ? hiResThumb(ar.thumbnail, 160) : ar.thumbnail;
+      thumb.width = 42;
+      thumb.height = 42;
+      thumb.src = isMobile ? ar.thumbnail : (hiResThumb ? hiResThumb(ar.thumbnail, 160) : ar.thumbnail);
       thumb.addEventListener('error', () => {
         if (thumb.parentNode) thumb.replaceWith(makeFallback());
       }, { once: true });
@@ -271,4 +288,5 @@ export function renderStatsPage(deps) {
 
   rankGrid.append(tracksCard, artistsCard);
   root.appendChild(rankGrid);
+  appendMobileClearFooter();
 }

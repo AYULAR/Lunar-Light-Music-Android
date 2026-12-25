@@ -44,17 +44,17 @@ const MEDIA_KEYS: [&str; 4] = [
 /// Linux uses MPRIS on the session D-Bus (Wayland routes media keys to the
 /// MPRIS player; the global-hotkey backend is X11-only and would silently
 /// do nothing there). Windows/macOS use global shortcut grabs.
-pub fn sync_media_key_registration(app: &AppHandle, enabled: bool) {
+pub fn sync_media_key_registration(_app: &AppHandle, _enabled: bool) {
     #[cfg(target_os = "linux")]
     {
-        sync_mpris_registration(app, enabled);
+        sync_mpris_registration(_app, _enabled);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(desktop, not(target_os = "linux")))]
     {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-        let gs = app.global_shortcut();
-        if enabled {
+        let gs = _app.global_shortcut();
+        if _enabled {
             for key in MEDIA_KEYS {
                 if !gs.is_registered(key) {
                     if let Err(e) = gs.register(key) {
@@ -427,11 +427,14 @@ pub fn set_settings(app: AppHandle, state: State<'_, Arc<TauriAppState>>, patch:
     if bg_changed {
         apply_window_background(&app, theme, window_opacity);
     }
+    #[cfg(desktop)]
     if let Some(vis) = tray_visibility_changed {
         if let Err(e) = crate::tray::set_tray_visible(&app, Arc::clone(state.inner()), vis) {
             eprintln!("[llm] Failed to update system tray visibility: {}", e);
         }
     }
+    #[cfg(not(desktop))]
+    let _ = tray_visibility_changed;
     sync_media_key_registration(&app, media_keys_enabled);
     get_settings(state)
 }
@@ -441,46 +444,54 @@ pub async fn pick_download_dir(
     app: AppHandle,
     state: State<'_, Arc<TauriAppState>>,
 ) -> Result<Value, String> {
-    use tauri_plugin_dialog::DialogExt;
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
 
-    let current = state.inner.lock().unwrap().settings.download_dir.clone();
-    let start_dir = if current.trim().is_empty() {
-        default_download_dir()
-    } else {
-        PathBuf::from(&current)
-    };
-    let initial_dir = if start_dir.is_dir() {
-        Some(start_dir)
-    } else {
-        start_dir.parent().filter(|p| p.is_dir()).map(PathBuf::from)
-    };
-    let app_for_dialog = app.clone();
-    let picked = tokio::task::spawn_blocking(move || {
-        let mut dialog = app_for_dialog
-            .dialog()
-            .file()
-            .set_title("ダウンロード先フォルダを選択");
-        if let Some(dir) = initial_dir {
-            dialog = dialog.set_directory(dir);
-        }
-        dialog.blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| format!("フォルダ選択ダイアログエラー: {}", e))?;
-    match picked {
-        None => Ok(json!({ "ok": true, "dir": current, "cancelled": true })),
-        Some(fp) => match fp.into_path() {
-            Ok(p) => {
-                let dir = p.to_string_lossy().to_string();
-                {
-                    let mut g = state.inner.lock().unwrap();
-                    g.settings.download_dir = dir.clone();
-                }
-                save_settings_and_apply(&state);
-                Ok(json!({ "ok": true, "dir": dir }))
+        let current = state.inner.lock().unwrap().settings.download_dir.clone();
+        let start_dir = if current.trim().is_empty() {
+            default_download_dir()
+        } else {
+            PathBuf::from(&current)
+        };
+        let initial_dir = if start_dir.is_dir() {
+            Some(start_dir)
+        } else {
+            start_dir.parent().filter(|p| p.is_dir()).map(PathBuf::from)
+        };
+        let app_for_dialog = app.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            let mut dialog = app_for_dialog
+                .dialog()
+                .file()
+                .set_title("ダウンロード先フォルダを選択");
+            if let Some(dir) = initial_dir {
+                dialog = dialog.set_directory(dir);
             }
-            Err(e) => Err(e.to_string()),
-        },
+            dialog.blocking_pick_folder()
+        })
+        .await
+        .map_err(|e| format!("フォルダ選択ダイアログエラー: {}", e))?;
+        match picked {
+            None => Ok(json!({ "ok": true, "dir": current, "cancelled": true })),
+            Some(fp) => match fp.into_path() {
+                Ok(p) => {
+                    let dir = p.to_string_lossy().to_string();
+                    {
+                        let mut g = state.inner.lock().unwrap();
+                        g.settings.download_dir = dir.clone();
+                    }
+                    save_settings_and_apply(&state);
+                    Ok(json!({ "ok": true, "dir": dir }))
+                }
+                Err(e) => Err(e.to_string()),
+            },
+        }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        Err("モバイル版ではこのファイル操作は未対応です".to_string())
     }
 }
 
@@ -489,11 +500,19 @@ pub async fn download_current(
     app: AppHandle,
     state: State<'_, Arc<TauriAppState>>,
 ) -> Result<Value, String> {
-    let cur = state.engine.snapshot().current_track;
-    let Some(t) = cur else {
-        return Ok(json!({ "ok": false, "error": "再生中の曲がありません" }));
-    };
-    download_track(app, state, t.id).await
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        return Ok(json!({ "ok": false, "error": "モバイル版ではダウンロード機能は未対応です" }));
+    }
+    #[cfg(desktop)]
+    {
+        let cur = state.engine.snapshot().current_track;
+        let Some(t) = cur else {
+            return Ok(json!({ "ok": false, "error": "再生中の曲がありません" }));
+        };
+        download_track(app, state, t.id).await
+    }
 }
 
 #[tauri::command]
@@ -502,52 +521,60 @@ pub async fn download_track(
     state: State<'_, Arc<TauriAppState>>,
     id: String,
 ) -> Result<Value, String> {
-    let (dir, title) = {
-        let g = state.inner.lock().unwrap();
-        let title = state
-            .engine
-            .snapshot()
-            .current_track
-            .filter(|t| t.id == id)
-            .map(|t| t.title)
-            .unwrap_or_else(|| id.clone());
-        let resolved = resolve_download_dir(&g.settings.download_dir)
-            .to_string_lossy()
-            .to_string();
-        (resolved, title)
-    };
-    let cookie_file = state
-        .auth_store
-        .materialize_temp_cookie_file()
-        .ok()
-        .flatten();
-    let st_arc = Arc::clone(&*state);
-    let app_prog = app.clone();
-    let dir_clone = dir.clone();
-    let res = state
-        .rt
-        .spawn_blocking(move || {
-            st_arc
-                .download_mgr
-                .download_blocking(id, title, &dir_clone, cookie_file, move |pct| {
-                    let _ = app_prog.emit_to("main", "download-progress", pct);
-                })
-        })
-        .await
-        .map_err(|e| format!("download task join error: {}", e))?;
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, id);
+        return Ok(json!({ "ok": false, "error": "モバイル版ではダウンロード機能は未対応です" }));
+    }
+    #[cfg(desktop)]
+    {
+        let (dir, title) = {
+            let g = state.inner.lock().unwrap();
+            let title = state
+                .engine
+                .snapshot()
+                .current_track
+                .filter(|t| t.id == id)
+                .map(|t| t.title)
+                .unwrap_or_else(|| id.clone());
+            let resolved = resolve_download_dir(&g.settings.download_dir)
+                .to_string_lossy()
+                .to_string();
+            (resolved, title)
+        };
+        let cookie_file = state
+            .auth_store
+            .materialize_temp_cookie_file()
+            .ok()
+            .flatten();
+        let st_arc = Arc::clone(&*state);
+        let app_prog = app.clone();
+        let dir_clone = dir.clone();
+        let res = state
+            .rt
+            .spawn_blocking(move || {
+                st_arc
+                    .download_mgr
+                    .download_blocking(id, title, &dir_clone, cookie_file, move |pct| {
+                        let _ = app_prog.emit_to("main", "download-progress", pct);
+                    })
+            })
+            .await
+            .map_err(|e| format!("download task join error: {}", e))?;
 
-    match res {
-        Ok(dr) => {
-            let _ = app.emit_to("main", "download-progress", 100.0);
-            let dir_str = dr.dir.to_string_lossy().to_string();
-            let path_str = dr
-                .file_path
-                .as_ref()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| dir_str.clone());
-            Ok(json!({ "ok": true, "dir": dir_str, "path": path_str }))
+        match res {
+            Ok(dr) => {
+                let _ = app.emit_to("main", "download-progress", 100.0);
+                let dir_str = dr.dir.to_string_lossy().to_string();
+                let path_str = dr
+                    .file_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| dir_str.clone());
+                Ok(json!({ "ok": true, "dir": dir_str, "path": path_str }))
+            }
+            Err(e) => Ok(json!({ "ok": false, "error": e })),
         }
-        Err(e) => Ok(json!({ "ok": false, "error": e })),
     }
 }
 
@@ -692,41 +719,49 @@ pub async fn settings_export(
     app: AppHandle,
     state: State<'_, Arc<TauriAppState>>,
 ) -> Result<Value, String> {
-    use tauri_plugin_dialog::DialogExt;
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
 
-    let safe = {
-        let g = state.inner.lock().unwrap();
-        sanitize_settings_for_export(&g.settings)
-    };
-    let payload = json!({
-        "format": SETTINGS_EXPORT_FORMAT,
-        "version": 1,
-        "settings": safe,
-    });
-    let bytes = serde_json::to_vec_pretty(&payload)
-        .map_err(|e| format!("設定のシリアライズに失敗しました: {}", e))?;
+        let safe = {
+            let g = state.inner.lock().unwrap();
+            sanitize_settings_for_export(&g.settings)
+        };
+        let payload = json!({
+            "format": SETTINGS_EXPORT_FORMAT,
+            "version": 1,
+            "settings": safe,
+        });
+        let bytes = serde_json::to_vec_pretty(&payload)
+            .map_err(|e| format!("設定のシリアライズに失敗しました: {}", e))?;
 
-    let app_for_dialog = app.clone();
-    let picked = tokio::task::spawn_blocking(move || {
-        app_for_dialog
-            .dialog()
-            .file()
-            .set_title("設定をエクスポート")
-            .set_file_name("lunar-light-music-settings.json")
-            .add_filter("JSON", &["json"])
-            .blocking_save_file()
-    })
-    .await
-    .map_err(|e| format!("保存ダイアログエラー: {}", e))?;
+        let app_for_dialog = app.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            app_for_dialog
+                .dialog()
+                .file()
+                .set_title("設定をエクスポート")
+                .set_file_name("lunar-light-music-settings.json")
+                .add_filter("JSON", &["json"])
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|e| format!("保存ダイアログエラー: {}", e))?;
 
-    match picked {
-        None => Ok(json!({ "ok": true, "cancelled": true })),
-        Some(fp) => {
-            let path = fp.into_path().map_err(|e| e.to_string())?;
-            std::fs::write(&path, bytes)
-                .map_err(|e| format!("ファイルの書き込みに失敗しました: {}", e))?;
-            Ok(json!({ "ok": true, "path": path.to_string_lossy().to_string() }))
+        match picked {
+            None => Ok(json!({ "ok": true, "cancelled": true })),
+            Some(fp) => {
+                let path = fp.into_path().map_err(|e| e.to_string())?;
+                std::fs::write(&path, bytes)
+                    .map_err(|e| format!("ファイルの書き込みに失敗しました: {}", e))?;
+                Ok(json!({ "ok": true, "path": path.to_string_lossy().to_string() }))
+            }
         }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        Err("モバイル版ではこのファイル操作は未対応です".to_string())
     }
 }
 
@@ -735,52 +770,60 @@ pub async fn settings_import(
     app: AppHandle,
     state: State<'_, Arc<TauriAppState>>,
 ) -> Result<Value, String> {
-    use tauri_plugin_dialog::DialogExt;
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
 
-    let app_for_dialog = app.clone();
-    let picked = tokio::task::spawn_blocking(move || {
-        app_for_dialog
-            .dialog()
-            .file()
-            .set_title("設定をインポート")
-            .add_filter("JSON", &["json"])
-            .blocking_pick_file()
-    })
-    .await
-    .map_err(|e| format!("ファイル選択ダイアログエラー: {}", e))?;
+        let app_for_dialog = app.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            app_for_dialog
+                .dialog()
+                .file()
+                .set_title("設定をインポート")
+                .add_filter("JSON", &["json"])
+                .blocking_pick_file()
+        })
+        .await
+        .map_err(|e| format!("ファイル選択ダイアログエラー: {}", e))?;
 
-    let Some(fp) = picked else {
-        return Ok(json!({ "ok": true, "cancelled": true }));
-    };
-    let path = fp.into_path().map_err(|e| e.to_string())?;
-    let meta =
-        std::fs::metadata(&path).map_err(|e| format!("ファイルの読み込みに失敗しました: {}", e))?;
-    if meta.len() > SETTINGS_IMPORT_MAX_BYTES {
-        return Err("設定ファイルが大きすぎます（上限 1 MB）".to_string());
+        let Some(fp) = picked else {
+            return Ok(json!({ "ok": true, "cancelled": true }));
+        };
+        let path = fp.into_path().map_err(|e| e.to_string())?;
+        let meta = std::fs::metadata(&path)
+            .map_err(|e| format!("ファイルの読み込みに失敗しました: {}", e))?;
+        if meta.len() > SETTINGS_IMPORT_MAX_BYTES {
+            return Err("設定ファイルが大きすぎます（上限 1 MB）".to_string());
+        }
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("ファイルの読み込みに失敗しました: {}", e))?;
+        let merged = {
+            let mut g = state.inner.lock().unwrap();
+            let next = merge_imported_settings(&g.settings, &raw)?;
+            g.settings = next.clone();
+            next
+        };
+        save_settings_and_apply(&state);
+        if let Some(ref cache) = state.audio_cache {
+            cache.set_max_bytes(merged.audio_cache_max_mb.saturating_mul(1024 * 1024));
+        }
+        let dev_arg = if merged.audio_output_device.trim().is_empty() {
+            None
+        } else {
+            Some(merged.audio_output_device.clone())
+        };
+        let _ = state.engine.set_output_device(dev_arg);
+        apply_window_background(&app, merged.theme, merged.window_opacity);
+        let _ = crate::tray::set_tray_visible(&app, Arc::clone(state.inner()), merged.show_tray_icon);
+        sync_media_key_registration(&app, merged.media_keys);
+        let out = settings_to_js(&merged);
+        Ok(json!({ "ok": true, "settings": out, "path": path.to_string_lossy().to_string() }))
     }
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|e| format!("ファイルの読み込みに失敗しました: {}", e))?;
-    let merged = {
-        let mut g = state.inner.lock().unwrap();
-        let next = merge_imported_settings(&g.settings, &raw)?;
-        g.settings = next.clone();
-        next
-    };
-    save_settings_and_apply(&state);
-    if let Some(ref cache) = state.audio_cache {
-        cache.set_max_bytes(merged.audio_cache_max_mb.saturating_mul(1024 * 1024));
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state);
+        Err("モバイル版ではこのファイル操作は未対応です".to_string())
     }
-    let dev_arg = if merged.audio_output_device.trim().is_empty() {
-        None
-    } else {
-        Some(merged.audio_output_device.clone())
-    };
-    let _ = state.engine.set_output_device(dev_arg);
-    apply_window_background(&app, merged.theme, merged.window_opacity);
-    let _ = crate::tray::set_tray_visible(&app, Arc::clone(state.inner()), merged.show_tray_icon);
-    sync_media_key_registration(&app, merged.media_keys);
-    let out = settings_to_js(&merged);
-    Ok(json!({ "ok": true, "settings": out, "path": path.to_string_lossy().to_string() }))
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
  * Preserves native precision trackpad gestures and reduced-motion preferences.
  */
 export function installSmoothWheelScroll() {
+  if (document.body.classList.contains('is-mobile')) return;
   const SELECTOR = '.page-sections, .search-list, .side-panel-body, .sidebar-playlists';
   const active = new WeakMap();
 

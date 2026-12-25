@@ -650,6 +650,10 @@ pub trait AudioSourceResolver: Send + Sync {
     ) -> Result<ResolvedAudioStream, String> {
         self.resolve(video_id, prefer_aac)
     }
+
+    /// Updates the optional runtime cookie file used by external resolvers.
+    /// Pure-Rust / mobile resolvers without cookie-file support may ignore this.
+    fn set_cookie_path(&self, _path: Option<std::path::PathBuf>) {}
 }
 
 /// Formats seconds as `MM:SS` or `H:MM:SS`.

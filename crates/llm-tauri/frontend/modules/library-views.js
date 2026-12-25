@@ -17,10 +17,43 @@ const PAGE_CACHE_TTL_MS = {
   album: 600_000,
   artist: 600_000
 };
+const MOBILE_PAGE_CACHE_TTL_MS = {
+  home: 180_000,
+  library: 600_000,
+  history: 180_000,
+  stats: 60_000,
+  playlist: 600_000,
+  album: 600_000,
+  artist: 600_000
+};
 const PAGE_CACHE_MAX_AGE_MS = 30 * 60_000;
 const PAGE_CACHE_LS_PREFIX = 'llm_page_cache_v1:';
 const PAGE_CACHE_LS_MAX_BYTES = 1_500_000;
 const PERSIST_CACHE_KINDS = new Set(['home', 'library']);
+const MOBILE_PERSIST_CACHE_KINDS = new Set(['home', 'library', 'history', 'stats']);
+
+function isMobileViewport() {
+  return document.body && document.body.classList.contains('is-mobile');
+}
+
+function shouldPersistCacheKind(kind) {
+  return isMobileViewport()
+    ? MOBILE_PERSIST_CACHE_KINDS.has(kind)
+    : PERSIST_CACHE_KINDS.has(kind);
+}
+
+function pageFingerprint(page) {
+  if (!page) return '';
+  const secs = page.sections || [];
+  let sig = `${page.kind || ''}|${page.title || ''}|${page.subtitle || ''}|${secs.length}`;
+  for (let i = 0; i < secs.length; i++) {
+    const items = secs[i].items || [];
+    const first = items[0] ? items[0].id || items[0].title || '' : '';
+    const last = items.length ? (items[items.length - 1].id || items[items.length - 1].title || '') : '';
+    sig += `;${items.length}:${first}:${last}`;
+  }
+  return sig;
+}
 
 export function createLibraryViews(deps) {
   const {
@@ -86,7 +119,7 @@ export function createLibraryViews(deps) {
   }
 
   function persistCacheEntry(kind, key, entry) {
-    if (!PERSIST_CACHE_KINDS.has(kind)) return;
+    if (!shouldPersistCacheKind(kind)) return;
     try {
       const raw = JSON.stringify({ at: entry.at, res: entry.res });
       if (raw.length > PAGE_CACHE_LS_MAX_BYTES) return;
@@ -167,12 +200,15 @@ export function createLibraryViews(deps) {
       el.textContent = item.kind || '';
       return;
     }
+    const disableRowLinks = document.body.classList.contains('is-mobile') && (item.kind === 'song' || item.kind === 'video');
     segments.forEach((text, idx) => {
       let target = null;
-      if (item.artistId && item.artistName && text === item.artistName) {
-        target = { kind: 'artist', id: item.artistId };
-      } else if (item.albumId && item.albumName && text === item.albumName) {
-        target = { kind: 'album', id: item.albumId };
+      if (!disableRowLinks) {
+        if (item.artistId && item.artistName && text === item.artistName) {
+          target = { kind: 'artist', id: item.artistId };
+        } else if (item.albumId && item.albumName && text === item.albumName) {
+          target = { kind: 'album', id: item.albumId };
+        }
       }
       if (target) {
         const link = document.createElement('span');
@@ -205,8 +241,12 @@ export function createLibraryViews(deps) {
       img.src = item.thumbnail;
       const play = document.createElement('span');
       play.className = 'thumb-play';
-      play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
-      wrap.append(img, play);
+      if (!isMobileViewport()) {
+        play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+        wrap.append(img, play);
+      } else {
+        wrap.append(img);
+      }
       btn.appendChild(wrap);
     } else {
       const idx = document.createElement('span');
@@ -239,7 +279,7 @@ export function createLibraryViews(deps) {
     eq.className = 'eq';
     eq.innerHTML = '<i></i><i></i><i></i>';
     btn.appendChild(eq);
-    if (opts.onDeleteItem) {
+    if (opts.onDeleteItem && !isMobileViewport()) {
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'row-delete';
@@ -252,11 +292,12 @@ export function createLibraryViews(deps) {
       });
       btn.appendChild(del);
     }
-    btn.appendChild(makeMenuButton(item));
+    const menuExtra = opts && opts.onDeleteItem ? { onDeleteItem: opts.onDeleteItem, rowEl: btn } : null;
+    btn.appendChild(makeMenuButton(item, menuExtra));
     btn.addEventListener('click', () => openItem(item));
     btn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
+      openContextMenu(item, btn, { x: e.clientX, y: e.clientY }, menuExtra);
     });
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
@@ -264,7 +305,7 @@ export function createLibraryViews(deps) {
     return btn;
   }
 
-  function makeCard(item, index) {
+  function makeCard(item, index, opts = {}) {
     const btn = document.createElement('div');
     btn.className = 'card-item';
     btn.setAttribute('role', 'button');
@@ -292,11 +333,12 @@ export function createLibraryViews(deps) {
     sub.className = 'card-sub';
     sub.textContent = item.subtitle || item.kind || '';
     btn.append(title, sub);
-    btn.appendChild(makeMenuButton(item));
+    const menuExtra = opts && opts.onDeleteItem ? { onDeleteItem: opts.onDeleteItem, rowEl: btn } : null;
+    btn.appendChild(makeMenuButton(item, menuExtra));
     btn.addEventListener('click', () => openItem(item));
     btn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      openContextMenu(item, btn, { x: e.clientX, y: e.clientY });
+      openContextMenu(item, btn, { x: e.clientX, y: e.clientY }, menuExtra);
     });
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
@@ -362,9 +404,12 @@ export function createLibraryViews(deps) {
     chunkObservers = [];
   }
 
-  function renderChunked(parent, items, makeEl, initialCount = 36, chunkSize = 40) {
+  function renderChunked(parent, items, makeEl, initialCount, chunkSize) {
+    const mobile = isMobileViewport();
+    const initN = initialCount ?? (mobile ? 16 : 36);
+    const stepN = chunkSize ?? (mobile ? 24 : 40);
     if (!items || !items.length) return;
-    const firstEnd = Math.min(items.length, initialCount);
+    const firstEnd = Math.min(items.length, initN);
     const frag = document.createDocumentFragment();
     for (let i = 0; i < firstEnd; i++) {
       frag.appendChild(makeEl(items[i], i));
@@ -384,7 +429,7 @@ export function createLibraryViews(deps) {
         obs.disconnect();
         return;
       }
-      const nextEnd = Math.min(items.length, offset + chunkSize);
+      const nextEnd = Math.min(items.length, offset + stepN);
       const batch = document.createDocumentFragment();
       for (let i = offset; i < nextEnd; i++) {
         batch.appendChild(makeEl(items[i], i));
@@ -541,6 +586,7 @@ export function createLibraryViews(deps) {
   }
 
   function renderPage(page) {
+    if (els.pageView) els.pageView.dataset.kind = page.kind || '';
     setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'stats' ? 'stats' : page.kind === 'settings' ? 'settings' : '');
     els.pageHero.classList.toggle('artist-hero', page.kind === 'artist');
     els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'stats', 'settings'].includes(page.kind));
@@ -551,7 +597,7 @@ export function createLibraryViews(deps) {
     els.pageDescription.textContent = desc;
     els.pageDescription.hidden = !desc;
     if (page.thumbnail) {
-      els.pageThumb.src = hiResThumb(page.thumbnail, 1600);
+      els.pageThumb.src = hiResThumb(page.thumbnail, isMobileViewport() ? 480 : 1600);
       els.pageThumb.style.display = '';
       els.pageThumb.style.borderRadius = page.kind === 'artist' ? '' : '16px';
     } else {
@@ -599,9 +645,15 @@ export function createLibraryViews(deps) {
         ? page.quickPicks
         : (page.sections || []).flatMap((s) => s.items || []).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 6);
       els.quickPicks.textContent = '';
+      const isMobile = document.body.classList.contains('is-mobile');
       picks.forEach((item, i) => {
-        const tile = document.createElement('button');
-        tile.type = 'button';
+        const tile = document.createElement(isMobile ? 'div' : 'button');
+        if (isMobile) {
+          tile.setAttribute('role', 'button');
+          tile.tabIndex = 0;
+        } else {
+          tile.type = 'button';
+        }
         tile.className = 'quick-tile';
         tile.dataset.vid = item.id || '';
         tile.style.animationDelay = `${Math.min(i * 45, 400)}ms`;
@@ -623,7 +675,22 @@ export function createLibraryViews(deps) {
         sub.textContent = item.subtitle || '';
         meta.append(t, sub);
         tile.appendChild(meta);
-        tile.addEventListener('click', () => openItem(item));
+        if (isMobile) {
+          tile.appendChild(makeMenuButton(item));
+          tile.addEventListener('click', (e) => {
+            if (e.target.closest && e.target.closest('.row-menu-btn')) return;
+            openItem(item);
+          });
+          tile.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            openContextMenu(item, tile, { x: e.clientX, y: e.clientY });
+          });
+          tile.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
+          });
+        } else {
+          tile.addEventListener('click', () => openItem(item));
+        }
         els.quickPicks.appendChild(tile);
       });
       const sections = [...(page.sections || [])];
@@ -696,7 +763,8 @@ export function createLibraryViews(deps) {
     const kind = opts.kind || '';
     const cacheable = Object.prototype.hasOwnProperty.call(PAGE_CACHE_TTL_MS, kind);
     const cacheKey = cacheable ? (opts.cacheKey || `${kind}:${opts.id || ''}`) : '';
-    const ttlMs = cacheable ? PAGE_CACHE_TTL_MS[kind] : 0;
+    const ttlMap = isMobileViewport() ? MOBILE_PAGE_CACHE_TTL_MS : PAGE_CACHE_TTL_MS;
+    const ttlMs = cacheable ? ttlMap[kind] : 0;
 
     setCurrentNav({ type: 'page', kind, id: opts.id || '', title });
     setView('page');
@@ -716,12 +784,12 @@ export function createLibraryViews(deps) {
     els.pageSections.textContent = '';
     els.pageStatus.textContent = '';
     els.pageHero.classList.remove('artist-hero');
-    els.pageHero.classList.remove('root-hero');
+    els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'stats', 'settings'].includes(kind));
 
     let entry = null;
     if (cacheable && !opts.force) {
       entry = pageCache.get(cacheKey) || null;
-      if (!entry && PERSIST_CACHE_KINDS.has(kind)) {
+      if (!entry && shouldPersistCacheKind(kind)) {
         entry = loadPersistedCache(cacheKey);
         if (entry) pageCache.set(cacheKey, entry);
       }
@@ -789,9 +857,12 @@ export function createLibraryViews(deps) {
     };
 
     if (entry && entry.res && entry.res.ok) {
-      const renderedJson = (() => {
-        try { return JSON.stringify(entry.res.page); } catch { return ''; }
-      })();
+      const mobileDiff = isMobileViewport();
+      const renderedSig = mobileDiff
+        ? pageFingerprint(entry.res.page)
+        : (() => {
+            try { return JSON.stringify(entry.res.page); } catch { return ''; }
+          })();
       if (opts.afterSplash && typeof waitForSplash === 'function') {
         renderSkeletons(els.pageSections, 6);
         await waitForSplash();
@@ -808,10 +879,12 @@ export function createLibraryViews(deps) {
           if (seq !== getNavSeq()) return;
           if (isOverlayOpen()) return;
           if (kind === 'home' && homeMoreAppended) return;
-          const freshJson = (() => {
-            try { return JSON.stringify(res.page); } catch { return ''; }
-          })();
-          if (freshJson && freshJson === renderedJson) return;
+          const freshSig = mobileDiff
+            ? pageFingerprint(res.page)
+            : (() => {
+                try { return JSON.stringify(res.page); } catch { return ''; }
+              })();
+          if (freshSig && freshSig === renderedSig) return;
           const prevScroll = els.pageSections.scrollTop;
           renderPage(res.page);
           els.pageSections.scrollTop = prevScroll;
@@ -881,12 +954,12 @@ export function createLibraryViews(deps) {
     if (!res || !res.ok) {
       els.searchList.textContent = '';
       els.searchStatus.textContent = '';
-      els.searchList.appendChild(renderEmptyCard(
+      renderEmptyCard(
+        els.searchList,
         '検索に失敗しました',
         (res && res.error) || '不明なエラー',
-        '再試行',
-        () => doSearch(q, filter)
-      ));
+        [{ label: '再試行', primary: true, onClick: () => doSearch(q, filter) }]
+      );
       return;
     }
     const total = renderSearchAll(res.data);
@@ -1046,7 +1119,12 @@ export function createLibraryViews(deps) {
       }
       try {
         if (!(currentSettings && currentSettings.showRecentPlays === false)) {
-          const h = await window.lunar.getHistory();
+          let h = null;
+          if (isMobileViewport()) {
+            const cached = pageCache.get('history:') || loadPersistedCache('history:');
+            if (cached && cached.res && cached.res.ok) h = cached.res;
+          }
+          if (!h) h = await window.lunar.getHistory();
           if (seq !== suggestSeq || document.activeElement !== els.searchInput) return;
           const items = ((h.page && h.page.sections && h.page.sections[0] && h.page.sections[0].items) || []).slice(0, 5);
           if (items.length) {
@@ -1094,6 +1172,11 @@ export function createLibraryViews(deps) {
       els.searchClearBtn.addEventListener('click', () => {
         els.searchInput.value = '';
         syncSearchClearBtn();
+        if (document.body.classList.contains('is-mobile')) {
+          hideSuggestions();
+          els.searchInput.blur();
+          return;
+        }
         els.searchInput.focus();
         showSuggestions();
       });

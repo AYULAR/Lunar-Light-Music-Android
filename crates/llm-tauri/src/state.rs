@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use llm_api::{ApiCommand, ApiSnapshot, LastfmController, UpdateController};
 use llm_audio::AudioEngine;
 use llm_core::{
-    AlbumSummary, AppSettings, ArtistSummary, PlaybackStatus, PlaylistSummary, QueueState,
-    RepeatMode, SearchResultItem, Track,
+    AlbumSummary, AppSettings, AudioSourceResolver, ArtistSummary, PlaybackStatus,
+    PlaylistSummary, QueueState, RepeatMode, SearchResultItem, Track,
 };
 use llm_storage::{
     AuthMeta, AuthStore, DiskLruCache, HomeCacheStore, PlaybackStateStore, SavedPlaybackState,
@@ -17,7 +17,7 @@ use llm_storage::{
 use llm_ytm::cookies::{fetch_up_next_public, AuthenticatedYtmClient, CookieDiagnostic, CookieJar};
 use llm_ytm::download::DownloadManager;
 use llm_ytm::sponsorblock::SponsorBlockClient;
-use llm_ytm::{YtDlpResolver, YtmClient};
+use llm_ytm::YtmClient;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -52,12 +52,14 @@ pub struct InnerState {
     pub radio_seq: u64,
     pub queue_playlist_id: Option<String>,
     pub artist_avatar_misses: HashMap<String, Instant>,
+    #[cfg(mobile)]
+    pub mobile_page_cache: HashMap<String, (Instant, Value)>,
 }
 
 pub struct TauriAppState {
     pub rt: tokio::runtime::Handle,
     pub ytm: YtmClient,
-    pub resolver: Arc<YtDlpResolver>,
+    pub resolver: Arc<dyn AudioSourceResolver>,
     pub engine: AudioEngine,
     pub auth_store: AuthStore,
     pub auth_ready: tokio::sync::watch::Sender<bool>,
@@ -115,6 +117,32 @@ impl TauriAppState {
         while cache.len() > SEARCH_CACHE_MAX {
             cache.remove(0);
         }
+    }
+
+    #[cfg(mobile)]
+    pub fn mobile_page_cache_get(&self, key: &str, ttl: Duration) -> Option<Value> {
+        let mut g = self.inner.lock().unwrap();
+        g.mobile_page_cache
+            .get(key)
+            .filter(|(at, _)| at.elapsed() < ttl)
+            .map(|(_, v)| v.clone())
+            .or_else(|| {
+                g.mobile_page_cache.remove(key);
+                None
+            })
+    }
+
+    #[cfg(mobile)]
+    pub fn mobile_page_cache_put(&self, key: &str, value: Value) {
+        let mut g = self.inner.lock().unwrap();
+        g.mobile_page_cache
+            .insert(key.to_string(), (Instant::now(), value));
+    }
+
+    #[cfg(mobile)]
+    pub fn mobile_page_cache_invalidate(&self, key: &str) {
+        let mut g = self.inner.lock().unwrap();
+        g.mobile_page_cache.remove(key);
     }
 }
 
@@ -505,6 +533,7 @@ impl TauriAppState {
         }
     }
 
+    #[cfg(desktop)]
     pub fn webview_profile_dir() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(std::env::temp_dir)

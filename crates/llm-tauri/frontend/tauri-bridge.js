@@ -13,10 +13,12 @@
       if (unlistenFn) unlistenFn();
     };
   };
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   // Enable window dragging on #toolbar background and suppress browser default context menu
   window.addEventListener('DOMContentLoaded', () => {
     const toolbar = document.getElementById('toolbar');
-    if (toolbar && tauri?.window?.getCurrentWindow) {
+    const isCoarsePointer = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (toolbar && tauri?.window?.getCurrentWindow && !document.body.classList.contains('is-mobile') && !isCoarsePointer) {
       toolbar.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         if (e.target.closest('button, input, form, a, select, .glass-select, .search-suggest')) return;
@@ -34,6 +36,7 @@
   });
 
   window.lunar = {
+    isMobile,
     toggle: () => invoke('player_toggle'),
     setPaused: (paused) => invoke('player_set_paused', { paused }),
     next: () => invoke('player_next'),
@@ -102,6 +105,7 @@
     miniMode: () => invoke('window_mini_mode'),
     onMiniMode: (cb) => listenEvent('mini-mode-changed', cb),
     setAlwaysOnTop: (on) => invoke('window_set_always_on_top', { on: !!on }),
+    setSystemBarTheme: (light) => invoke('window_set_system_bar_theme', { light: !!light }),
     onMiniAlwaysOnTop: (cb) => listenEvent('mini-always-on-top-changed', cb),
     minimize: () => tauri.window.getCurrentWindow().minimize(),
     toggleMaximize: () => tauri.window.getCurrentWindow().toggleMaximize(),

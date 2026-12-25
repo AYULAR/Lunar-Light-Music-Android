@@ -64,7 +64,7 @@ export function updateSettingsUpdaterUI(updState) {
   return true;
 }
 
-export function renderSettingsPage(deps) {
+export function renderSettingsPage(deps, preservedOpenGroups = null) {
   const {
     container,
     getCurrentSettings,
@@ -108,7 +108,9 @@ export function renderSettingsPage(deps) {
   closeActiveGlassSelect();
   container.textContent = '';
 
-  const rerender = () => renderSettingsPage(deps);
+  const isMobile = document.body.classList.contains('is-mobile');
+  const openGroups = preservedOpenGroups ? new Set(preservedOpenGroups) : new Set();
+  const rerender = () => renderSettingsPage(deps, openGroups);
 
   const group = (title) => {
     const g = document.createElement('div');
@@ -116,6 +118,26 @@ export function renderSettingsPage(deps) {
     const h = document.createElement('h3');
     h.className = 'section-title';
     h.textContent = title;
+    if (isMobile) {
+      const startOpen = openGroups.has(title);
+      g.classList.toggle('is-collapsed', !startOpen);
+      h.setAttribute('role', 'button');
+      h.tabIndex = 0;
+      h.setAttribute('aria-expanded', String(startOpen));
+      const toggleCollapse = () => {
+        const collapsed = g.classList.toggle('is-collapsed');
+        if (collapsed) openGroups.delete(title);
+        else openGroups.add(title);
+        h.setAttribute('aria-expanded', String(!collapsed));
+      };
+      h.addEventListener('click', toggleCollapse);
+      h.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleCollapse();
+        }
+      });
+    }
     g.appendChild(h);
     container.appendChild(g);
     return g;
@@ -132,6 +154,7 @@ export function renderSettingsPage(deps) {
   };
   const toggle = (parent, label, val, onChange) => {
     const r = row(parent, label);
+    r.classList.add('setting-row--toggle');
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'chip' + (val ? ' active' : '');
@@ -246,6 +269,7 @@ export function renderSettingsPage(deps) {
     for (const [m, btn] of vizStyleBtns) btn.classList.toggle('active', m === styleMode);
     const bandCount = st.vizBarCount || 64;
     for (const [n, btn] of vizCountBtns) btn.classList.toggle('active', n === bandCount);
+    updateRef(vizSliderRefs.barCount, Math.max(8, Math.min(32, Math.round(st.vizBarCount || 32))));
     const updateRef = (ref, v) => {
       if (!ref || v == null) return;
       ref.inp.value = String(v);
@@ -331,21 +355,32 @@ export function renderSettingsPage(deps) {
   vizSliderRefs.ceiling = slider(viz, '上限', 0.5, 3.0, 0.05, st.vizCeiling != null ? st.vizCeiling : 1.0, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizCeiling = v; vizManual(); saveSettingsPatch({ vizCeiling: v, vizPreset: 'custom' }); applyVizParams(st); });
   vizSliderRefs.barHeight = slider(viz, 'バーの高さ', 0.1, 0.45, 0.01, st.vizBarHeight != null ? st.vizBarHeight : 0.26, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarHeight = v; vizManual(); saveSettingsPatch({ vizBarHeight: v, vizPreset: 'custom' }); applyVizBars(st.vizBarWidth, v); });
   vizSliderRefs.barWidth = slider(viz, 'バーの太さ', 0.3, 1.0, 0.02, st.vizBarWidth != null ? st.vizBarWidth : 0.66, (v) => `${Math.round(v * 100)}%`, (v) => { st.vizBarWidth = v; vizManual(); saveSettingsPatch({ vizBarWidth: v, vizPreset: 'custom' }); applyVizBars(v, st.vizBarHeight); });
-  const countRow = row(viz, 'バンド数');
-  for (const n of [64, 32, 16]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'chip' + ((st.vizBarCount || 64) === n ? ' active' : '');
-    b.textContent = `${n}本`;
-    b.addEventListener('click', () => {
+  if (isMobile) {
+    const initBarCount = Math.max(8, Math.min(32, Math.round(st.vizBarCount || 32)));
+    vizSliderRefs.barCount = slider(viz, 'バンド数', 8, 32, 1, initBarCount, (v) => `${Math.round(v)}本`, (v) => {
+      const n = Math.round(v);
       st.vizBarCount = n;
       vizManual();
       saveSettingsPatch({ vizBarCount: n, vizPreset: 'custom' });
       applyVizBars(st.vizBarWidth, st.vizBarHeight, n);
-      syncVizControls();
     });
-    vizCountBtns.set(n, b);
-    countRow.appendChild(b);
+  } else {
+    const countRow = row(viz, 'バンド数');
+    for (const n of [64, 32, 16]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + ((st.vizBarCount || 64) === n ? ' active' : '');
+      b.textContent = `${n}本`;
+      b.addEventListener('click', () => {
+        st.vizBarCount = n;
+        vizManual();
+        saveSettingsPatch({ vizBarCount: n, vizPreset: 'custom' });
+        applyVizBars(st.vizBarWidth, st.vizBarHeight, n);
+        syncVizControls();
+      });
+      vizCountBtns.set(n, b);
+      countRow.appendChild(b);
+    }
   }
   toggle(audio, '無音をスキップ', !!st.skipSilence, (v) => { st.skipSilence = v; saveSettingsPatch({ skipSilence: v }); });
   slider(audio, 'フェードイン', 0, 3, 0.5, st.fadeInSec || 0, (v) => `${v}秒`, (v) => { st.fadeInSec = v; saveSettingsPatch({ fadeInSec: v }); });
@@ -382,17 +417,22 @@ export function renderSettingsPage(deps) {
     });
     themeRow.appendChild(b);
   }
-  slider(general, 'ウィンドウの不透明度（透過）', 25, 100, 5, Math.round((st.windowOpacity ?? 1) * 100), (v) => v >= 100 ? '100%（不透明）' : `${v}%`, (v) => {
+  const opacityCtrl = slider(general, 'ウィンドウの不透明度（透過）', 25, 100, 5, Math.round((st.windowOpacity ?? 1) * 100), (v) => v >= 100 ? '100%（不透明）' : `${v}%`, (v) => {
     const op = Math.max(0.25, Math.min(1, v / 100));
     st.windowOpacity = op;
     applyWindowOpacity(op);
     saveSettingsPatch({ windowOpacity: op });
   });
+  if (opacityCtrl && opacityCtrl.inp && opacityCtrl.inp.parentElement) {
+    opacityCtrl.inp.parentElement.classList.add('desktop-only-setting');
+  }
   toggle(general, '視差を減らす', st.reduceMotion === true, (v) => { st.reduceMotion = v; try { localStorage.setItem('lunar-reduce-motion', v ? '1' : '0'); } catch {} saveSettingsPatch({ reduceMotion: v }); applyReduceMotion(v); });
-  toggle(general, '軽量モード（ゲーム・省電力向け）', st.lowPowerMode === true, (v) => { st.lowPowerMode = v; saveSettingsPatch({ lowPowerMode: v }); applyLowPowerMode(v); });
+  toggle(general, isMobile ? '軽量モード（省電力向け）' : '軽量モード（ゲーム・省電力向け）', st.lowPowerMode === true, (v) => { st.lowPowerMode = v; saveSettingsPatch({ lowPowerMode: v }); applyLowPowerMode(v); });
   const lowPowerNote = document.createElement('p');
   lowPowerNote.className = 'modal-status';
-  lowPowerNote.textContent = 'ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷を大幅に下げます。ゲーム中など描画が重いときに有効にしてください。';
+  lowPowerNote.textContent = document.body.classList.contains('is-mobile')
+    ? 'ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷やバッテリー消費を抑えます。'
+    : 'ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷を大幅に下げます。ゲーム中など描画が重いときに有効にしてください。';
   general.appendChild(lowPowerNote);
   const speedRow = row(general, '再生速度（既定）');
   for (const v of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
@@ -408,6 +448,7 @@ export function renderSettingsPage(deps) {
     speedRow.appendChild(b);
   }
   const engineRow = row(general, '再生エンジン');
+  engineRow.classList.add('desktop-only-setting');
   const engineBadge = document.createElement('span');
   engineBadge.className = 'chip active';
   engineBadge.textContent = 'Rust Native';
@@ -426,10 +467,15 @@ export function renderSettingsPage(deps) {
   });
   codecRow.appendChild(codecSelect.el);
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'システムトレイにアイコンを表示', st.showTrayIcon !== false, (v) => { st.showTrayIcon = v; saveSettingsPatch({ showTrayIcon: v }); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'ウィンドウを閉じたときにトレイに格納', !!st.closeToTray, (v) => { st.closeToTray = v; saveSettingsPatch({ closeToTray: v }); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   const outDevRow = row(general, '出力デバイス');
+  outDevRow.classList.add('desktop-only-setting');
   const outDevWrap = document.createElement('div');
   outDevWrap.style.display = 'flex';
   outDevWrap.style.alignItems = 'center';
@@ -478,13 +524,18 @@ export function renderSettingsPage(deps) {
   outDevWrap.appendChild(outDevSelectEl);
   outDevWrap.appendChild(outDevRefreshBtn);
   outDevRow.appendChild(outDevWrap);
-  refreshOutputDevices();
+  if (!document.body.classList.contains('is-mobile')) {
+    refreshOutputDevices();
+  }
   toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; saveSettingsPatch({ showUnofficialNote: v }); applyUnofficialNote(v); });
-  toggle(general, '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; saveSettingsPatch({ showAmbientClock: v }); applyAmbientClock(v); });
+  toggle(general, isMobile ? '時計表示（拡大プレイヤー）' : '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; saveSettingsPatch({ showAmbientClock: v }); applyAmbientClock(v); });
   toggle(general, '拡大プレイヤーの操作を三点メニューに畳まない', st.expandPlayerActions === true, (v) => { st.expandPlayerActions = v; saveSettingsPatch({ expandPlayerActions: v }); applyExpandPlayerActions(v); });
   toggle(general, '月齢表示（サイドバー）', st.showMoonPhase === true, (v) => { st.showMoonPhase = v; saveSettingsPatch({ showMoonPhase: v }); applyMoonPhase(v); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; saveSettingsPatch({ apiEnabled: v }); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   const apiPortRow = row(general, 'APIポート');
+  apiPortRow.classList.add('desktop-only-setting');
   const presetPorts = [26538, 26539, 8080, 8765, 9000, 10000];
   const portOptions = presetPorts.map((p) => ({
     value: String(p),
@@ -501,6 +552,7 @@ export function renderSettingsPage(deps) {
   });
   apiPortRow.appendChild(apiPortSelect.el);
   const apiTokenRow = row(general, 'APIトークン（任意）');
+  apiTokenRow.classList.add('desktop-only-setting');
   const apiTokenInp = document.createElement('input');
   apiTokenInp.type = 'password';
   apiTokenInp.className = 'settings-select';
@@ -514,6 +566,7 @@ export function renderSettingsPage(deps) {
   });
   apiTokenRow.appendChild(apiTokenInp);
   const shortcutsRow = row(general, 'キーボードショートカット');
+  shortcutsRow.classList.add('desktop-only-setting');
   const shortcutsBtn = document.createElement('button');
   shortcutsBtn.type = 'button';
   shortcutsBtn.className = 'chip';
@@ -548,6 +601,7 @@ export function renderSettingsPage(deps) {
   });
   accentRow.append(colorInp, accentReset);
   const dlRow = row(general, 'ダウンロード先');
+  dlRow.classList.add('desktop-only-setting');
   const dlLabel = document.createElement('span');
   dlLabel.className = 's-val dl-path';
   dlLabel.textContent = st.downloadDir || 'ミュージック / LunarMusic（既定）';
@@ -629,6 +683,7 @@ export function renderSettingsPage(deps) {
   refreshCacheStats();
 
   const backupRow = row(cacheGroup, '設定のバックアップ（JSON）');
+  backupRow.classList.add('desktop-only-setting');
   const backupWrap = document.createElement('div');
   backupWrap.style.display = 'flex';
   backupWrap.style.gap = '8px';
@@ -681,7 +736,9 @@ export function renderSettingsPage(deps) {
     saveSettingsPatch({ discordPresence: v });
     setTimeout(refreshDiscordStatus, 650);
   });
+  privacy.lastElementChild.classList.add('desktop-only-setting');
   const discordRow = row(privacy, 'Discord Client ID');
+  discordRow.classList.add('desktop-only-setting');
   const discordInp = document.createElement('input');
   discordInp.type = 'text';
   discordInp.className = 'settings-select';
@@ -701,7 +758,7 @@ export function renderSettingsPage(deps) {
   });
   discordRow.appendChild(discordInp);
   const discordStatusRow = row(privacy, 'Discord 接続状態');
-  discordStatusRow.classList.add('setting-row--block');
+  discordStatusRow.classList.add('setting-row--block', 'desktop-only-setting');
   const discordStatusText = document.createElement('span');
   discordStatusText.className = 's-block-val';
   discordStatusText.textContent = '確認中...';
@@ -727,6 +784,7 @@ export function renderSettingsPage(deps) {
     refreshDiscordStatus();
   }, 5000);
   const discordDispRow = row(privacy, 'Discordの表示テキスト');
+  discordDispRow.classList.add('desktop-only-setting');
   const discordDispSelect = createGlassSelect({
     options: [
       { value: 'app', label: 'アプリ名 (Lunar Music)' },
@@ -739,7 +797,9 @@ export function renderSettingsPage(deps) {
   });
   discordDispRow.appendChild(discordDispSelect.el);
   toggle(privacy, '一時停止中はDiscord表示を隠す', st.discordHideWhenPaused === true, (v) => { st.discordHideWhenPaused = v; saveSettingsPatch({ discordHideWhenPaused: v }); });
+  privacy.lastElementChild.classList.add('desktop-only-setting');
   toggle(privacy, 'Discordに「YouTube Musicで聴く」ボタンを表示', st.discordShowButtons !== false, (v) => { st.discordShowButtons = v; saveSettingsPatch({ discordShowButtons: v }); });
+  privacy.lastElementChild.classList.add('desktop-only-setting');
   toggle(privacy, '検索履歴を保存', st.recordSearchHistory !== false, (v) => {
     st.recordSearchHistory = v;
     saveSettingsPatch({ recordSearchHistory: v });
@@ -897,6 +957,7 @@ export function renderSettingsPage(deps) {
 
   const updGroup = group('アップデート');
   updGroup.id = 'settings-update-group';
+  updGroup.classList.add('desktop-only-setting');
   const upd = (typeof getUpdateState === 'function' ? getUpdateState() : null) || {};
   const verRow = row(updGroup, '現在のバージョン');
   const verVal = document.createElement('span');
@@ -924,7 +985,7 @@ export function renderSettingsPage(deps) {
   updateSettingsUpdaterUI(upd);
 
   if (window.lunar && typeof window.lunar.authGetStatus === 'function') {
-    const authGroup = group('YouTube Music 認証 (3段ハイブリッド)');
+    const authGroup = group(document.body.classList.contains('is-mobile') ? 'YouTube Music 認証' : 'YouTube Music 認証 (3段ハイブリッド)');
     const authStatusRow = row(authGroup, '認証状態');
     authStatusRow.classList.add('setting-row--block');
     const authStatusHead = document.createElement('div');
@@ -1015,8 +1076,9 @@ export function renderSettingsPage(deps) {
       renderAuthState(res);
     });
 
-    // Tier 1: Browser 1-click import
+    // Tier 1: Browser 1-click import (desktop only)
     const browserRow = row(authGroup, '1. ブラウザから自動読込');
+    browserRow.classList.add('desktop-only-setting');
     const browserSelect = createGlassSelect({
       options: ['firefox', 'chromium', 'chrome', 'brave', 'vivaldi', 'edge'].map((b) => ({ value: b, label: b })),
       value: 'firefox',
@@ -1041,8 +1103,9 @@ export function renderSettingsPage(deps) {
     });
     browserRow.append(browserSelect.el, browserBtn);
 
-    // Tier 2a: cookies.txt file path
+    // Tier 2a: cookies.txt file path (desktop only)
     const fileRow = row(authGroup, '2a. cookies.txt ファイル');
+    fileRow.classList.add('desktop-only-setting');
     const fileInput = document.createElement('input');
     fileInput.type = 'text';
     fileInput.className = 'chip';
@@ -1066,7 +1129,7 @@ export function renderSettingsPage(deps) {
     fileRow.append(fileInput, fileBtn);
 
     // Tier 2b: Cookie header paste
-    const hdrRow = row(authGroup, '2b. Cookie ヘッダー貼付');
+    const hdrRow = row(authGroup, document.body.classList.contains('is-mobile') ? 'Cookie ヘッダー貼付（手動）' : '2b. Cookie ヘッダー貼付');
     const hdrInput = document.createElement('input');
     hdrInput.type = 'password';
     hdrInput.className = 'chip';
@@ -1090,8 +1153,9 @@ export function renderSettingsPage(deps) {
     });
     hdrRow.append(hdrInput, hdrBtn);
 
-    // Tier 3: WebKitGTK login subwindow
-    const wvRow = row(authGroup, '3. アプリ内ログイン (WebKitGTK)');
+    // Tier 3: In-app WebView login subwindow / Android LoginActivity
+    const isMobileAuth = document.body.classList.contains('is-mobile');
+    const wvRow = row(authGroup, isMobileAuth ? 'アプリ内ログイン (YouTube Music)' : '3. アプリ内ログイン (WebKitGTK)');
     const openWvBtn = document.createElement('button');
     openWvBtn.type = 'button';
     openWvBtn.className = 'chip active';

@@ -1,6 +1,7 @@
 pub mod cookies;
 pub mod download;
 pub mod guest;
+mod lyrics;
 pub mod sponsorblock;
 
 use std::collections::{HashMap, HashSet};
@@ -1588,14 +1589,18 @@ impl YtmClient {
     }
 
     /// Fetches synced lyrics from LRCLIB, falling back to YouTube Music plain lyrics.
+    /// With `more_sources`, timed lyrics from YouTube Music and KuGou are tried too,
+    /// and plain text is settled for only when none of them has times.
     pub async fn fetch_lyrics(
         &self,
         video_id: &str,
         title: &str,
         artist: &str,
         duration_secs: Option<u64>,
+        more_sources: bool,
     ) -> Result<LyricsData, String> {
         let mut data = LyricsData::default();
+        let mut ytm_lyrics_id = None;
 
         // 1. Try LRCLIB exact match
         let mut params = vec![("track_name", title.to_string())];
@@ -1620,8 +1625,22 @@ impl YtmClient {
             }
         }
 
-        // 2. If exact match returned nothing, try LRCLIB search
-        if data.synced.is_empty() && data.plain.is_empty() && !title.trim().is_empty() {
+        // 2. YouTube Music's own timed lyrics, which are for this very video
+        if more_sources && data.synced.is_empty() {
+            ytm_lyrics_id = self.ytm_lyrics_id(video_id).await;
+            if let Some(ref id) = ytm_lyrics_id {
+                if let Some(lines) = lyrics::fetch_ytm_timed(&self.http, id).await {
+                    data.synced = lines;
+                    data.source = Some("YouTube Music".to_string());
+                }
+            }
+        }
+
+        // 3. If exact match returned nothing, try LRCLIB search
+        if data.synced.is_empty()
+            && (more_sources || data.plain.is_empty())
+            && !title.trim().is_empty()
+        {
             let search_q = if artist.trim().is_empty() {
                 title.to_string()
             } else {
@@ -1647,27 +1666,43 @@ impl YtmClient {
             }
         }
 
-        // 3. Fallback to YouTube Music plain lyrics if needed
+        // 4. KuGou, checked against the track's length
+        if more_sources && data.synced.is_empty() && !title.trim().is_empty() {
+            if let Some(d) = duration_secs.filter(|&d| d > 0) {
+                if let Some(lines) = lyrics::fetch_kugou(&self.http, title, artist, d).await {
+                    data.synced = lines;
+                    data.source = Some("KuGou".to_string());
+                }
+            }
+        }
+
+        // 5. Fallback to YouTube Music plain lyrics if needed
         if data.synced.is_empty() && data.plain.is_empty() {
-            if let Ok(details) = self.rp.query().music_details(video_id).await {
-                if let Some(lyrics_id) = details.lyrics_id {
-                    if let Ok(ytm_lyrics) = self.rp.query().music_lyrics(lyrics_id).await {
-                        let lines: Vec<String> = ytm_lyrics
-                            .body
-                            .lines()
-                            .map(|l| l.trim().to_string())
-                            .filter(|l| !l.is_empty())
-                            .collect();
-                        if !lines.is_empty() {
-                            data.plain = lines;
-                            data.source = Some("YouTube Music".to_string());
-                        }
+            if ytm_lyrics_id.is_none() && !more_sources {
+                ytm_lyrics_id = self.ytm_lyrics_id(video_id).await;
+            }
+            if let Some(lyrics_id) = ytm_lyrics_id {
+                if let Ok(ytm_lyrics) = self.rp.query().music_lyrics(lyrics_id).await {
+                    let lines: Vec<String> = ytm_lyrics
+                        .body
+                        .lines()
+                        .map(|l| l.trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect();
+                    if !lines.is_empty() {
+                        data.plain = lines;
+                        data.source = Some("YouTube Music".to_string());
                     }
                 }
             }
         }
 
         Ok(data)
+    }
+
+    async fn ytm_lyrics_id(&self, video_id: &str) -> Option<String> {
+        let details = self.rp.query().music_details(video_id).await.ok()?;
+        details.lyrics_id
     }
 
     fn apply_lrclib(data: &mut LyricsData, lrc: LrcLibResponse) {
@@ -1927,5 +1962,29 @@ mod tests {
             select_stream_probe_range(Some(2_263_121)),
             "bytes=1697340-1698363"
         );
+    }
+
+    /// Needs the network: `cargo test -p llm-ytm live_lyrics -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_lyrics_sources() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let ytm = YtmClient::new().unwrap();
+            let id = ytm.ytm_lyrics_id("LgSLygQdHS4").await.unwrap();
+            let timed = lyrics::fetch_ytm_timed(&ytm.http, &id).await.unwrap();
+            println!("ytm {:?}", &timed[..3]);
+            let kugou = lyrics::fetch_kugou(&ytm.http, "夜に駆ける", "YOASOBI", 261)
+                .await
+                .unwrap();
+            println!("kugou {:?}", &kugou[..3]);
+            // LRCLIB may answer first; what matters is that the chain ends with times.
+            let all = ytm
+                .fetch_lyrics("LgSLygQdHS4", "Lemon", "米津玄師", Some(256), true)
+                .await
+                .unwrap();
+            println!("chain {:?} {}", all.source, all.synced.len());
+            assert!(!all.synced.is_empty());
+        });
     }
 }

@@ -2797,6 +2797,7 @@ dependencies = [
 name = "llm-ytm"
 version = "0.2.6"
 dependencies = [
+ "base64 0.22.1",
  "dirs 6.0.0",
  "llm-core",
  "reqwest 0.12.28",

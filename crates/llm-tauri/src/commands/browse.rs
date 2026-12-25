@@ -594,7 +594,11 @@ pub async fn get_lyrics(
     } else {
         None
     };
-    match state.ytm.fetch_lyrics(&id, &title, &artist, dur).await {
+    match state
+        .ytm
+        .fetch_lyrics(&id, &title, &artist, dur, cfg!(mobile))
+        .await
+    {
         Ok(data) if !data.synced.is_empty() => {
             let synced: Vec<Value> = data
                 .synced

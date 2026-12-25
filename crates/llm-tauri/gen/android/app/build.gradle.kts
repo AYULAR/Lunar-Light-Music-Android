@@ -14,10 +14,14 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing. gen/android/keystore.properties is git-ignored: it is created
-// locally or by CI. Without it, release builds stay unsigned.
+// Release signing. ANDROID_KEYSTORE_PROPERTIES points at a properties file kept
+// outside the repository (scripts/build-android.sh sets it). Without it, release
+// builds stay unsigned.
 val keystoreProperties = Properties().apply {
-    val propFile = rootProject.file("keystore.properties")
+    val propFile = file(
+        System.getenv("ANDROID_KEYSTORE_PROPERTIES")
+            ?: "${System.getProperty("user.home")}/.tauri/lunar-light-music-android.properties"
+    )
     if (propFile.exists()) {
         propFile.inputStream().use { load(it) }
     }

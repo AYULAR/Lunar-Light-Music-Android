@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Usage: build-android.sh [--release] [extra tauri args]
 #   default    debug APK
-#   --release  optimized APK; signed when gen/android/keystore.properties exists
+#   --release  optimized APK; signed when the file named by
+#              ANDROID_KEYSTORE_PROPERTIES exists (default: ~/.tauri/lunar-light-music-android.properties)
 BUILD_ARGS=(--debug)
 if [[ "${1:-}" == "--release" ]]; then
   BUILD_ARGS=()
@@ -25,6 +26,7 @@ if [[ -z "${NDK_HOME:-}" ]]; then
   export NDK_HOME="$NDK_DIR"
 fi
 
+export ANDROID_KEYSTORE_PROPERTIES="${ANDROID_KEYSTORE_PROPERTIES:-$HOME/.tauri/lunar-light-music-android.properties}"
 export ANDROID_NDK_HOME="$NDK_HOME"
 export ANDROID_NDK_ROOT="$NDK_HOME"
 export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android="$REPO_ROOT/scripts/cmake/android-arm64.toolchain.cmake"

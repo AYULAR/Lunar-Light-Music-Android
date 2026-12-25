@@ -99,6 +99,7 @@ pub struct AuthMeta {
 #[derive(Debug, Clone)]
 pub struct AuthStore {
     config_dir: PathBuf,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     use_keyring: bool,
 }
 

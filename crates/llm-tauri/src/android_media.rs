@@ -57,8 +57,7 @@ pub extern "system" fn Java_com_ayular_lunar_1light_1music_MediaBridge_nativeLog
 }
 
 pub fn open_android_login_window() -> Result<(), String> {
-    let handles = ANDROID_BRIDGE
-        .get_or_init(|| AndroidMediaController::try_init_jni().expect("JNI unavailable"));
+    let handles = bridge().ok_or("JNI を利用できません")?;
     let mut env = handles
         .vm
         .attach_current_thread()
@@ -78,10 +77,7 @@ pub fn open_android_login_window() -> Result<(), String> {
 }
 
 pub fn set_android_system_bar_theme(is_light: bool) {
-    let Some(handles) = ANDROID_BRIDGE.get().or_else(|| {
-        ANDROID_BRIDGE.set(AndroidMediaController::try_init_jni()?).ok()?;
-        ANDROID_BRIDGE.get()
-    }) else {
+    let Some(handles) = bridge() else {
         return;
     };
     if let Ok(mut env) = handles.vm.attach_current_thread() {
@@ -99,8 +95,7 @@ pub fn set_android_system_bar_theme(is_light: bool) {
 }
 
 pub fn read_android_login_cookies() -> Result<String, String> {
-    let handles = ANDROID_BRIDGE
-        .get_or_init(|| AndroidMediaController::try_init_jni().expect("JNI unavailable"));
+    let handles = bridge().ok_or("JNI を利用できません")?;
     let mut env = handles
         .vm
         .attach_current_thread()
@@ -171,27 +166,8 @@ struct JniHandles {
     bridge_class: GlobalRef,
 }
 
-pub struct AndroidMediaController {
-    jni: Option<JniHandles>,
-    last_track_id: Option<String>,
-    last_status: Option<i32>,
-    last_sync: Instant,
-}
-
-impl AndroidMediaController {
-    pub fn init(app: AppHandle, state: Arc<TauriAppState>) -> Self {
-        let _ = ANDROID_APP.set(app);
-        let _ = ANDROID_STATE.set(state);
-        let jni = Self::try_init_jni();
-        Self {
-            jni,
-            last_track_id: None,
-            last_status: None,
-            last_sync: Instant::now() - Duration::from_secs(10),
-        }
-    }
-
-    fn try_init_jni() -> Option<JniHandles> {
+impl JniHandles {
+    fn load() -> Option<Self> {
         let ctx = ndk_context::android_context();
         let vm_ptr = ctx.vm().cast::<jni::sys::JavaVM>();
         let obj_ptr: jni::sys::jobject = ctx.context().cast();
@@ -227,21 +203,42 @@ impl AndroidMediaController {
         let _ = env.exception_clear();
         drop(env);
 
-        Some(JniHandles {
+        Some(Self {
             vm,
             context,
             bridge_class,
         })
     }
+}
+
+/// The process-wide JNI handles, created on first use and retried until available.
+fn bridge() -> Option<&'static JniHandles> {
+    if ANDROID_BRIDGE.get().is_none() {
+        let _ = ANDROID_BRIDGE.set(JniHandles::load()?);
+    }
+    ANDROID_BRIDGE.get()
+}
+
+pub struct AndroidMediaController {
+    last_track_id: Option<String>,
+    last_status: Option<i32>,
+    last_position_secs: f64,
+    last_sync: Instant,
+}
+
+impl AndroidMediaController {
+    pub fn init(app: AppHandle, state: Arc<TauriAppState>) -> Self {
+        let _ = ANDROID_APP.set(app);
+        let _ = ANDROID_STATE.set(state);
+        Self {
+            last_track_id: None,
+            last_status: None,
+            last_position_secs: 0.0,
+            last_sync: Instant::now() - Duration::from_secs(10),
+        }
+    }
 
     pub fn sync(&mut self, snap: &PlaybackSnapshot) {
-        if self.jni.is_none() {
-            self.jni = Self::try_init_jni();
-        }
-        let Some(ref handles) = self.jni else {
-            return;
-        };
-
         let status_code: i32 = match snap.status {
             PlaybackStatus::Playing => 1,
             PlaybackStatus::Paused => 2,
@@ -253,9 +250,20 @@ impl AndroidMediaController {
         let changed = track_id != self.last_track_id || Some(status_code) != self.last_status;
         let periodic_refresh =
             status_code == 1 && self.last_sync.elapsed() >= Duration::from_secs(5);
-        if !changed && !periodic_refresh {
+        // A seek must reach the lock screen at once, also while paused.
+        let expected_secs = self.last_position_secs
+            + if status_code == 1 {
+                self.last_sync.elapsed().as_secs_f64()
+            } else {
+                0.0
+            };
+        let seeked = (snap.position_secs - expected_secs).abs() > 2.0;
+        if !changed && !periodic_refresh && !seeked {
             return;
         }
+        let Some(handles) = bridge() else {
+            return;
+        };
 
         let (title, artist, album, thumb) = match snap.current_track.as_ref() {
             Some(t) => (
@@ -300,6 +308,7 @@ impl AndroidMediaController {
 
         self.last_track_id = track_id;
         self.last_status = Some(status_code);
+        self.last_position_secs = snap.position_secs;
         self.last_sync = Instant::now();
     }
 }

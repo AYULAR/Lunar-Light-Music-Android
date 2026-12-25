@@ -109,6 +109,7 @@ let currentFilter = 'all';
 let currentSettings = null;
 let libraryItems = [];
 const savedPageScrolls = new Map();
+let shownPageKey = '';
 let savedSearchScroll = 0;
 let savedSearchQuery = '';
 let navSeq = 0;
@@ -304,7 +305,9 @@ const syncBackendUiState = () => {
   syncBackendVizActive();
 };
 document.addEventListener('visibilitychange', syncBackendUiState);
-if (document.hidden) syncBackendUiState();
+// On mobile the backend can outlive the page (playback service running, screen
+// recreated) and still hold the old page's "hidden", so always report the state.
+if (document.hidden || document.body.classList.contains('is-mobile')) syncBackendUiState();
 
 let updateState = null;
 const isMobileDevice = () =>
@@ -783,7 +786,9 @@ function setView(name) {
   if (name === 'player') { openExpanded(); return; }
   closeExpanded();
   if (currentView === 'page') {
-    const key = pageScrollKey(currentNav);
+    // Callers set currentNav before this, so it already names the next page. Mobile
+    // files the scroll position under the page being left; desktop is unchanged.
+    const key = document.body.classList.contains('is-mobile') ? shownPageKey : pageScrollKey(currentNav);
     if (key) savedPageScrolls.set(key, els.pageSections.scrollTop);
   }
   if (currentView === 'search') {
@@ -791,6 +796,7 @@ function setView(name) {
     savedSearchQuery = lastQuery;
   }
   currentView = name;
+  shownPageKey = name === 'page' ? pageScrollKey(currentNav) : '';
   document.body.classList.toggle('browsing', true);
   if (name === 'search') setNav('search');
   for (const [key, el] of Object.entries(VIEWS)) el.hidden = key !== name;
@@ -1542,8 +1548,36 @@ els.newPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
 els.sidebarNewPlaylistBtn.addEventListener('click', () => openPlaylistCreateModal());
 function restorePageScroll() {
   const saved = savedPageScrolls.get(pageScrollKey(currentNav));
-  if (saved) els.pageSections.scrollTop = saved;
+  if (!saved) return;
+  els.pageSections.scrollTop = saved;
+  if (document.body.classList.contains('is-mobile')) continueScrollRestore(saved);
 }
+// Mobile lists grow as they are scrolled, so the saved position may not exist yet:
+// keep moving to the end until enough has been added, the list stops growing, or
+// the user touches it.
+function continueScrollRestore(target) {
+  const el = els.pageSections;
+  const seq = navSeq;
+  const MAX_IDLE_FRAMES = 12;
+  let idleFrames = 0;
+  let lastHeight = el.scrollHeight;
+  let touched = false;
+  const onTouch = () => { touched = true; };
+  el.addEventListener('touchstart', onTouch, { passive: true, once: true });
+  const step = () => {
+    const reached = Math.abs(el.scrollTop - target) <= 2;
+    idleFrames = el.scrollHeight > lastHeight ? 0 : idleFrames + 1;
+    if (touched || seq !== navSeq || reached || idleFrames > MAX_IDLE_FRAMES) {
+      el.removeEventListener('touchstart', onTouch);
+      return;
+    }
+    lastHeight = el.scrollHeight;
+    el.scrollTop = target;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const hasSavedPageScroll = () => !!savedPageScrolls.get(pageScrollKey(currentNav));
 let currentStatsRange = '30d';
 async function fetchStatsPage(range) {
   const res = await window.lunar.getStats(range || currentStatsRange);
@@ -1814,6 +1848,7 @@ const libraryViews = createLibraryViews({
   setView,
   pushCurrentNav,
   restorePageScroll,
+  hasSavedPageScroll,
   updateManageBtn,
   refreshMyPlaylists,
   renderSettingsPage,

@@ -94,7 +94,7 @@ object MediaBridge {
       return
     }
 
-    if ((statusCode == 1 || statusCode == 2) && title.isNotEmpty()) {
+    if ((statusCode == MediaPlaybackService.STATUS_PLAYING || statusCode == MediaPlaybackService.STATUS_PAUSED) && title.isNotEmpty()) {
       val appCtx = context.applicationContext ?: context
       val intent = Intent(appCtx, MediaPlaybackService::class.java).apply {
         putExtra(MediaPlaybackService.EXTRA_TITLE, title)
@@ -106,7 +106,7 @@ object MediaBridge {
         putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs)
       }
       try {
-        if (statusCode == 1) {
+        if (statusCode == MediaPlaybackService.STATUS_PLAYING) {
           ContextCompat.startForegroundService(appCtx, intent)
         } else {
           appCtx.startService(intent)

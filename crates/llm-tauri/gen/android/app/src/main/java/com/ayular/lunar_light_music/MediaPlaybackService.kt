@@ -42,6 +42,7 @@ class MediaPlaybackService : Service() {
   private var resumeOnFocusGain = false
   private var noisyReceiverRegistered = false
   private var isForeground = false
+  private var isPublished = false
 
   private var currentTitle = ""
   private var currentArtist = ""
@@ -59,14 +60,14 @@ class MediaPlaybackService : Service() {
       AudioManager.AUDIOFOCUS_LOSS -> {
         hasAudioFocus = false
         resumeOnFocusGain = false
-        if (currentStatusCode == 1) {
+        if (isPlayingOrLoading()) {
           MediaBridge.safeAction("pause")
         }
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
         hasAudioFocus = false
-        resumeOnFocusGain = (currentStatusCode == 1)
-        if (currentStatusCode == 1) {
+        resumeOnFocusGain = isPlayingOrLoading()
+        if (resumeOnFocusGain) {
           MediaBridge.safeAction("pause")
         }
       }
@@ -82,12 +83,16 @@ class MediaPlaybackService : Service() {
 
   private val becomingNoisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && currentStatusCode == 1) {
+      if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && currentStatusCode == STATUS_PLAYING) {
         resumeOnFocusGain = false
         MediaBridge.safeAction("pause")
       }
     }
   }
+
+  /** A track that is still loading would start over the call that took the focus. */
+  private fun isPlayingOrLoading() =
+    currentStatusCode == STATUS_PLAYING || currentStatusCode == STATUS_LOADING
 
   override fun onCreate() {
     super.onCreate()
@@ -137,7 +142,7 @@ class MediaPlaybackService : Service() {
         return START_NOT_STICKY
       }
       ACTION_TOGGLE -> {
-        if (currentStatusCode == 1) {
+        if (currentStatusCode == STATUS_PLAYING) {
           resumeOnFocusGain = false
           MediaBridge.safeAction("pause")
         } else {
@@ -192,6 +197,10 @@ class MediaPlaybackService : Service() {
   ) {
     mainHandler.post {
       val previousUrl = currentThumbnailUrl
+      val onlyPositionChanged = isPublished &&
+        title == currentTitle && artist == currentArtist && album == currentAlbum &&
+        thumbnailUrl == previousUrl && statusCode == currentStatusCode &&
+        durationMs.coerceAtLeast(0L) == currentDurationMs
       currentTitle = title
       currentArtist = artist
       currentAlbum = album
@@ -200,7 +209,12 @@ class MediaPlaybackService : Service() {
       currentPositionMs = positionMs.coerceAtLeast(0L)
       currentDurationMs = durationMs.coerceAtLeast(0L)
 
-      if (statusCode == 1) {
+      if (onlyPositionChanged) {
+        publishPlaybackState()
+        return@post
+      }
+
+      if (statusCode == STATUS_PLAYING) {
         requestAudioFocusIfNeeded()
         registerNoisyReceiver()
       } else {
@@ -231,14 +245,15 @@ class MediaPlaybackService : Service() {
     }
   }
 
-  private fun publishSessionAndNotification() {
+  /** Position and play state alone: no artwork copy and no notification rebuild. */
+  private fun publishPlaybackState() {
     val pbState = when (currentStatusCode) {
-      1 -> PlaybackStateCompat.STATE_PLAYING
-      2 -> PlaybackStateCompat.STATE_PAUSED
-      3 -> PlaybackStateCompat.STATE_BUFFERING
+      STATUS_PLAYING -> PlaybackStateCompat.STATE_PLAYING
+      STATUS_PAUSED -> PlaybackStateCompat.STATE_PAUSED
+      STATUS_LOADING -> PlaybackStateCompat.STATE_BUFFERING
       else -> PlaybackStateCompat.STATE_STOPPED
     }
-    val playbackSpeed = if (currentStatusCode == 1) 1.0f else 0.0f
+    val playbackSpeed = if (currentStatusCode == STATUS_PLAYING) 1.0f else 0.0f
     val actions = PlaybackStateCompat.ACTION_PLAY or
       PlaybackStateCompat.ACTION_PAUSE or
       PlaybackStateCompat.ACTION_PLAY_PAUSE or
@@ -253,6 +268,11 @@ class MediaPlaybackService : Service() {
         .setState(pbState, currentPositionMs, playbackSpeed)
         .build()
     )
+  }
+
+  private fun publishSessionAndNotification() {
+    isPublished = true
+    publishPlaybackState()
 
     val metadataBuilder = MediaMetadataCompat.Builder()
       .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
@@ -266,7 +286,7 @@ class MediaPlaybackService : Service() {
     mediaSession.setMetadata(metadataBuilder.build())
 
     val notification = buildNotification()
-    if (currentStatusCode == 1) {
+    if (currentStatusCode == STATUS_PLAYING) {
       val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
       } else {
@@ -274,7 +294,7 @@ class MediaPlaybackService : Service() {
       }
       ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
       isForeground = true
-    } else if (currentStatusCode == 2) {
+    } else if (currentStatusCode == STATUS_PAUSED) {
       notificationManager.notify(NOTIFICATION_ID, notification)
       if (isForeground) {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
@@ -300,7 +320,7 @@ class MediaPlaybackService : Service() {
     val toggleIntent = servicePendingIntent(ACTION_TOGGLE, 2)
     val nextIntent = servicePendingIntent(ACTION_NEXT, 3)
 
-    val isPlaying = currentStatusCode == 1
+    val isPlaying = currentStatusCode == STATUS_PLAYING
     val toggleIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
     val toggleLabel = if (isPlaying) "Pause" else "Play"
 
@@ -427,12 +447,12 @@ class MediaPlaybackService : Service() {
       } catch (_: Throwable) {
         null
       }
-      if (bitmap != null) {
-        mainHandler.post {
-          if (currentThumbnailUrl == urlString) {
-            cachedArtwork = bitmap
-            publishSessionAndNotification()
-          }
+      mainHandler.post {
+        if (currentThumbnailUrl == urlString) {
+          // On failure drop the previous track's artwork instead of keeping it.
+          cachedArtwork = bitmap
+          if (bitmap == null) cachedArtworkUrl = null
+          publishSessionAndNotification()
         }
       }
     }
@@ -441,6 +461,11 @@ class MediaPlaybackService : Service() {
   companion object {
     const val CHANNEL_ID = "lunar_playback"
     const val NOTIFICATION_ID = 4101
+
+    // Status codes sent by android_media.rs; 0 means stopped.
+    const val STATUS_PLAYING = 1
+    const val STATUS_PAUSED = 2
+    const val STATUS_LOADING = 3
 
     const val ACTION_PREV = "com.ayular.lunar_light_music.ACTION_PREV"
     const val ACTION_TOGGLE = "com.ayular.lunar_light_music.ACTION_TOGGLE"

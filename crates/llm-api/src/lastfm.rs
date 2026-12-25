@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};

@@ -3274,6 +3274,28 @@ body.is-mobile #sidePanelBody .search-row img {
 body.is-mobile.light #sidePanelBody .search-row img {
   border-color: rgba(24, 20, 40, .08);
 }
+/* The desktop queue reveals row buttons on hover; touch has no hover, so keep the menu visible. */
+body.is-mobile #sidePanelBody .search-row .row-menu-btn {
+  display: grid;
+  margin-left: 0;
+  opacity: .72;
+}
+/* rowIn fills forwards and would override the inline drag transform, freezing the row in place;
+   it must also not replay once the row is dropped. */
+body.is-mobile .queue-row-dragging,
+body.is-mobile .queue-row-settled:not(.queue-flash) {
+  animation: none;
+}
+body.is-mobile .queue-row-dragging {
+  transition: none;
+}
+/* The current row is translucent: give it an opaque base so rows below do not show through. */
+body.is-mobile #sidePanelBody .search-row.current.queue-row-dragging {
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), .22), rgba(var(--accent-rgb), .07)), #1d1b2c;
+}
+body.is-mobile.light #sidePanelBody .search-row.current.queue-row-dragging {
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), .22), rgba(var(--accent-rgb), .07)), #ffffff;
+}
 body.is-mobile .queue-row-dragging {
   will-change: transform;
   box-shadow: 0 8px 20px rgba(0, 0, 0, .42);

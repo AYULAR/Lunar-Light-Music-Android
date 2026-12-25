@@ -309,49 +309,47 @@ if (document.hidden) syncBackendUiState();
 let updateState = null;
 const isMobileDevice = () =>
   document.body.classList.contains('is-mobile') || !!(window.lunar && window.lunar.isMobile);
-if (!isMobileDevice()) {
-  setTimeout(() => {
-    window.lunar.getUpdateState().then((s) => {
-      if (!s) return;
-      updateState = s;
-      if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
-        if (!updateSettingsUpdaterUI(s)) renderSettingsPage();
-      }
-    }).catch(() => {});
-  }, 150);
-  window.lunar.onUpdateState((s) => {
+setTimeout(() => {
+  window.lunar.getUpdateState().then((s) => {
     if (!s) return;
-    const prevStatus = updateState && updateState.status;
     updateState = s;
     if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
-      if (!updateSettingsUpdaterUI(s) && prevStatus !== s.status) {
-        renderSettingsPage();
+      if (!updateSettingsUpdaterUI(s)) renderSettingsPage();
+    }
+  }).catch(() => {});
+}, 150);
+window.lunar.onUpdateState((s) => {
+  if (!s) return;
+  const prevStatus = updateState && updateState.status;
+  updateState = s;
+  if (currentView === 'page' && currentNav && currentNav.kind === 'settings') {
+    if (!updateSettingsUpdaterUI(s) && prevStatus !== s.status) {
+      renderSettingsPage();
+    }
+  }
+  if (s.status === 'available' && s.availableVersion && prevStatus !== 'available') {
+    showToast({
+      title: `新しいバージョン v${s.availableVersion} が利用可能です`,
+      artist: 'クリックで設定 → アップデートを開きます',
+      artwork: '',
+      important: true,
+      onClick: () => {
+        els.settingsBtn.click();
+        setTimeout(() => {
+          document.getElementById('settings-update-group')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 80);
       }
-    }
-    if (s.status === 'available' && s.availableVersion && prevStatus !== 'available') {
-      showToast({
-        title: `新しいバージョン v${s.availableVersion} が利用可能です`,
-        artist: 'クリックで設定 → アップデートを開きます',
-        artwork: '',
-        important: true,
-        onClick: () => {
-          els.settingsBtn.click();
-          setTimeout(() => {
-            document.getElementById('settings-update-group')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 80);
-        }
-      });
-    } else if (s.status === 'downloaded' && s.availableVersion && prevStatus !== 'downloaded') {
-      showToast({
-        title: `v${s.availableVersion} のダウンロードが完了しました`,
-        artist: 'クリックで再起動してインストールします',
-        artwork: '',
-        important: true,
-        onClick: () => window.lunar.installUpdate().catch(() => {})
-      });
-    }
-  });
-}
+    });
+  } else if (s.status === 'downloaded' && s.availableVersion && prevStatus !== 'downloaded') {
+    showToast({
+      title: `v${s.availableVersion} のダウンロードが完了しました`,
+      artist: 'クリックで再起動してインストールします',
+      artwork: '',
+      important: true,
+      onClick: () => window.lunar.installUpdate().catch(() => {})
+    });
+  }
+});
 
 // Reduced motion / low-power mode are app settings (default off).
 let reduceMotionSetting = false;

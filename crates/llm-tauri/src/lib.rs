@@ -982,9 +982,8 @@ pub fn run() {
                         snap.duration_secs,
                     );
 
-                    // Forward updater state changes (desktop only; deduplicated with commands.rs
+                    // Forward updater state changes (deduplicated with commands.rs
                     // via state_arc.last_updater_sig).
-                    #[cfg(desktop)]
                     commands::emit_updater_state(&app_handle, &state_arc);
 
                     // SponsorBlock: fetch segments in the background and seek

@@ -46,6 +46,11 @@ export function createQueuePanel(deps) {
     }
   }
 
+  // Keep the placeholder ahead of the chunk sentinel: later rows are inserted before it.
+  function placeAtEnd(st) {
+    st.wrap.insertBefore(st.placeholder, st.wrap.querySelector('.chunk-sentinel'));
+  }
+
   function stepAutoScroll() {
     const st = queueDragState;
     if (!st || !st.dragging) { autoScrollRaf = 0; return; }
@@ -71,7 +76,7 @@ export function createQueuePanel(deps) {
             break;
           }
         }
-        if (!inserted) st.wrap.appendChild(st.placeholder);
+        if (!inserted) placeAtEnd(st);
       }
       autoScrollRaf = requestAnimationFrame(stepAutoScroll);
     } else {
@@ -271,7 +276,7 @@ export function createQueuePanel(deps) {
     if (beforeEl !== st.lastBeforeEl) {
       st.lastBeforeEl = beforeEl;
       if (beforeEl) st.wrap.insertBefore(st.placeholder, beforeEl);
-      else st.wrap.appendChild(st.placeholder);
+      else placeAtEnd(st);
     }
   }
 
@@ -345,7 +350,11 @@ export function createQueuePanel(deps) {
     if (placeholder && placeholder.parentNode === wrap) placeholder.replaceWith(row);
     else wrap.appendChild(row);
     row.classList.remove('queue-row-dragging');
+    row.classList.add('queue-row-settled');
     row.style.cssText = '';
+    // Rows are not rebuilt here, so the state later partial updates read must follow the move.
+    lastQueueRows = items;
+    panelCurrentIndex = newIndex;
     let pos = 0;
     for (const el of wrap.querySelectorAll('.search-row')) {
       el.dataset.cidx = String(pos);
@@ -489,8 +498,8 @@ export function createQueuePanel(deps) {
       jumpBtn.className = 'suggest-clear';
       jumpBtn.textContent = '現在位置へ';
       jumpBtn.addEventListener('click', () => {
-        if (typeof flushQueueUpTo === 'function') flushQueueUpTo(currentIndex);
-        const curRow = wrap.querySelector(`.search-row[data-cidx="${currentIndex}"]`);
+        if (typeof flushQueueUpTo === 'function') flushQueueUpTo(panelCurrentIndex);
+        const curRow = wrap.querySelector(`.search-row[data-cidx="${panelCurrentIndex}"]`);
         if (!curRow) return;
         const body = els.sidePanelBody;
         const target = body.scrollTop + curRow.getBoundingClientRect().top - body.getBoundingClientRect().top - 90;
@@ -540,7 +549,7 @@ export function createQueuePanel(deps) {
         if (nextEnd <= offset) return;
         const batch = document.createDocumentFragment();
         for (let i = offset; i < nextEnd; i++) {
-          const { row } = buildQueueRow(rows[i], i, panelCurrentIndex, lastQueueCustomActive);
+          const { row } = buildQueueRow(lastQueueRows[i], i, panelCurrentIndex, lastQueueCustomActive);
           batch.appendChild(row);
         }
         offset = nextEnd;

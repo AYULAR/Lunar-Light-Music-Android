@@ -3458,7 +3458,8 @@ body.is-mobile.viz-wave.expanded.viz-on:not(.closing) #vizCanvas {
 
 /* Song row swipe: right plays next, left adds to the queue */
 body.is-mobile #pageSections .search-row,
-body.is-mobile #searchList .search-row {
+body.is-mobile #searchList .search-row,
+body.is-mobile .quick-tile {
   touch-action: pan-y;
 }
 .row-swipe-hint {

@@ -704,6 +704,7 @@ export function createLibraryViews(deps) {
           tile.type = 'button';
         }
         tile.className = 'quick-tile';
+        rowItems.set(tile, item);
         tile.dataset.vid = item.id || '';
         tile.style.animationDelay = `${Math.min(i * 45, 400)}ms`;
         if (item.thumbnail) {

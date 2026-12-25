@@ -4,7 +4,7 @@
  * itself and only sideways moves reach this code; nothing here can hold up a scroll.
  */
 const LOCK_PX = 10;
-const HINT_TEXT = { next: '次に再生', queue: 'キューに追加' };
+const HINT_TEXT = { next: '次に再生', queue: 'キューへ' };
 const HINT_ICON = {
   next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l9 6-9 6V6Zm11 0h3v12h-3V6Z"/></svg>',
   queue: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-1v-3h2v3h3v2h-3v3h-2v-3h-3v-2h3Z"/></svg>',
@@ -100,7 +100,7 @@ export function installRowSwipe({ containers, getItem, playNext, enqueue }) {
         return;
       }
       if (e.pointerType !== 'touch' || !e.isPrimary || !document.body.classList.contains('is-mobile')) return;
-      const row = e.target.closest('.search-row');
+      const row = e.target.closest('.search-row, .quick-tile');
       const item = row && getItem(row);
       if (!item || !item.id || (item.kind !== 'song' && item.kind !== 'video')) return;
       active = { id: e.pointerId, container, row, item, startX: e.clientX, startY: e.clientY, dx: 0, locked: false };

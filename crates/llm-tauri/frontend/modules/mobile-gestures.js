@@ -72,6 +72,58 @@ export function installMobileGestures({
       }
     };
 
+    // Swiping up drags the player sheet itself, so it follows the finger from the
+    // first pixel and can be let go halfway.
+    const sheet = document.getElementById('mobilePlayerSheet');
+    const browseEls = () => ['sidebar', 'toolbar', 'playerView', 'miniPlayer']
+      .map((id) => document.getElementById(id)).filter(Boolean);
+    let openRaf = 0;
+    let settleTimer = null;
+    const applyOpenFrame = () => {
+      openRaf = 0;
+      if (mode !== 'open' || !sheet) return;
+      const vh = Math.max(1, window.innerHeight);
+      const progress = Math.min(1, Math.max(0, -curDy / (vh * 0.72)));
+      sheet.style.transform = `translate3d(0, ${Math.max(0, vh * (1 - progress))}px, 0)`;
+      sheet.style.opacity = String(Math.min(1, 0.25 + progress * 1.5));
+      for (const el of browseEls()) el.style.opacity = String(Math.max(0, 1 - progress * 1.3));
+    };
+    const finishSettle = () => {
+      if (!settleTimer) return;
+      clearTimeout(settleTimer.id);
+      const { opened } = settleTimer;
+      settleTimer = null;
+      for (const el of [sheet, ...browseEls()]) {
+        el.style.transition = '';
+        el.style.transform = '';
+        el.style.opacity = '';
+      }
+      document.body.classList.remove('dragging-player');
+      if (!opened) closeExpanded({ instant: true });
+    };
+    const beginOpenDrag = () => {
+      if (!sheet) return;
+      sheet.style.transform = 'translate3d(0, 100%, 0)';
+      for (const el of browseEls()) el.style.transition = '';
+      document.body.classList.add('dragging-player');
+      openExpanded({ dragging: true });
+    };
+    const settleOpenDrag = (opened) => {
+      if (openRaf) { cancelAnimationFrame(openRaf); openRaf = 0; }
+      if (!sheet) { if (opened) openExpanded(); return; }
+      const ease = '.26s cubic-bezier(.22, 1, .36, 1)';
+      sheet.style.transition = `transform ${ease}, opacity ${ease}`;
+      sheet.style.transform = opened ? 'translate3d(0, 0, 0)' : 'translate3d(0, 100%, 0)';
+      sheet.style.opacity = opened ? '1' : '0';
+      for (const el of browseEls()) {
+        el.style.transition = 'opacity .2s ease';
+        el.style.opacity = opened ? '0' : '1';
+      }
+      settleTimer = { opened, id: setTimeout(finishSettle, 270) };
+    };
+    // A new touch during the settle lands on the finished state.
+    document.addEventListener('touchstart', finishSettle, { passive: true, capture: true });
+
     miniPlayer.addEventListener('touchstart', (e) => {
       if (!isMobileLike() || !document.body.classList.contains('browsing')) return;
       if (e.touches.length !== 1) return;
@@ -100,6 +152,7 @@ export function installMobileGestures({
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         if (dy < -8 && Math.abs(dy) > Math.abs(dx) * 1.15 && typeof openExpanded === 'function') {
           mode = 'open';
+          beginOpenDrag();
         } else if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3 && (typeof nextTrack === 'function' || typeof prevTrack === 'function')) {
           mode = 'skip';
         } else {
@@ -115,8 +168,7 @@ export function installMobileGestures({
         prevDy = dy;
         prevAt = now;
         curDy = dy;
-        const lift = Math.max(-44, Math.min(0, dy * 0.45));
-        miniPlayer.style.transform = `translate3d(0, ${lift}px, 0)`;
+        if (!openRaf) openRaf = requestAnimationFrame(applyOpenFrame);
       } else if (mode === 'skip') {
         e.preventDefault();
         curDx = dx;
@@ -136,11 +188,10 @@ export function installMobileGestures({
       velocityY = 0;
       if (m === 'open') {
         if ((dy < -32 || (dy < -16 && vy > 0.35)) && typeof openExpanded === 'function') {
-          resetMini(false);
           suppressNextClick();
-          openExpanded();
+          settleOpenDrag(true);
         } else {
-          resetMini(true);
+          settleOpenDrag(false);
         }
       } else if (m === 'skip') {
         resetMini(true);
@@ -156,7 +207,8 @@ export function installMobileGestures({
 
     miniPlayer.addEventListener('touchend', finishMini, { passive: true });
     miniPlayer.addEventListener('touchcancel', () => {
-      if (mode === 'open' || mode === 'skip') resetMini(true);
+      if (mode === 'open') settleOpenDrag(false);
+      else if (mode === 'skip') resetMini(true);
       mode = null;
       curDx = 0;
       curDy = 0;

@@ -1,6 +1,6 @@
 import {
   pageScrollKey, fmt, fmtSpeed, barePlId,
-  hiResThumb, ytimgDowngrade, blurArtUrl, parseHexRgb, greeting
+  hiResThumb, ytimgDowngrade, blurArtUrl, findBlackBars, parseHexRgb, greeting
 } from './modules/utils.js';
 import {
   KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor, isTextEntryTarget
@@ -382,6 +382,8 @@ function applyMoonPhase(on) {
   document.body.classList.toggle('hide-moon', !on);
 }
 function applyExpandPlayerActions(on) {
+  // The mobile player has its own fixed arrangement.
+  if (document.body.classList.contains('is-mobile')) on = false;
   document.body.classList.toggle('expand-player-actions', !!on);
   if (on && typeof playerControls !== 'undefined' && playerControls) {
     playerControls.togglePlayerMoreMenu(false);
@@ -463,12 +465,82 @@ function rejectArtwork(bad) {
   els.art.removeAttribute('src');
   document.body.classList.remove('has-art');
 }
+// Mobile trims the black bars YouTube bakes into thumbnails. Each picture is
+// measured once: exact bars are cut, anything without bars stays whole.
+const artTrims = new Map(); // url -> inset fractions, or null when there are no bars
+function measureArtTrim(url) {
+  if (artTrims.has(url)) return Promise.resolve(artTrims.get(url));
+  if (!/^https?:\/\/i\.ytimg\.com\//.test(url)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onerror = () => resolve(null);
+    img.onload = () => {
+      let trim = null;
+      try {
+        const w = img.naturalWidth, h = img.naturalHeight, N = 96;
+        const canvas = document.createElement('canvas');
+        const scan = (cw, ch, sy, sh) => {
+          canvas.width = cw; canvas.height = ch;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(img, 0, sy, w, sh, 0, 0, cw, ch);
+          const d = ctx.getImageData(0, 0, cw, ch).data;
+          return (x, y) => { const i = (y * cw + x) * 4; return d[i] + d[i + 1] + d[i + 2] > 84; };
+        };
+        const share = (test) => { let n = 0; for (let i = 0; i < N; i++) if (test(i)) n++; return n / N; };
+        const rows = scan(N, h, 0, h);
+        const rowLit = (y) => share((x) => rows(x, y));
+        let [top, bottom] = findBlackBars(h, rowLit);
+        // YouTube pads 16:9 pictures to 4:3 with bars of exactly 1/8. Cut those even when
+        // the picture itself has dark edges (a logo in its own bar, a black cover).
+        const pad = Math.round(h / 8);
+        if (!top && Math.abs(w / h - 4 / 3) < 0.02) {
+          let padded = true;
+          for (let y = 0; y < pad - 2 && padded; y++) padded = rowLit(y) <= 0.02 && rowLit(h - 1 - y) <= 0.02;
+          if (padded) top = bottom = pad;
+        }
+        const cols = scan(w, N, top, h - top - bottom);
+        const [left, right] = findBlackBars(w, (x) => share((y) => cols(x, y)));
+        if (top || left) trim = { top: top / h, right: right / w, bottom: bottom / h, left: left / w };
+      } catch { /* unreadable image: show it whole */ }
+      if (artTrims.size > 200) artTrims.clear();
+      artTrims.set(url, trim);
+      resolve(trim);
+    };
+    img.src = url;
+  });
+}
+function applyArtTrim(img, trim) {
+  const pct = (v) => `${(v * 100).toFixed(3)}%`;
+  img.style.objectViewBox = trim ? `inset(${pct(trim.top)} ${pct(trim.right)} ${pct(trim.bottom)} ${pct(trim.left)})` : '';
+}
+function applyArtShape(width, height, trim) {
+  const w = width * (trim ? 1 - trim.left - trim.right : 1);
+  const h = height * (trim ? 1 - trim.top - trim.bottom : 1);
+  els.artStage.style.setProperty('--art-aspect', `${+w.toFixed(2)} / ${+h.toFixed(2)}`);
+  document.body.classList.toggle('video-track', w / h > 1.2);
+}
+if (document.body.classList.contains('is-mobile')) {
+  els.miniArt.addEventListener('load', () => {
+    const url = els.miniArt.src;
+    measureArtTrim(url).then((trim) => { if (els.miniArt.src === url) applyArtTrim(els.miniArt, trim); });
+  });
+}
 els.art.addEventListener('load', () => {
   // i.ytimg.com serves a 120x90 "three dots" placeholder for missing
   // thumbnail sizes; never let it stand in for real artwork.
   const img = els.art;
   if (img.naturalWidth === 120 && img.naturalHeight === 90) {
     rejectArtwork(img.src);
+    return;
+  }
+  if (document.body.classList.contains('is-mobile')) {
+    const url = img.src;
+    measureArtTrim(url).then((trim) => {
+      if (img.src !== url || !img.naturalWidth) return;
+      applyArtTrim(img, trim);
+      applyArtShape(img.naturalWidth, img.naturalHeight, trim);
+    });
     return;
   }
   if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -664,12 +736,12 @@ function toggleTheater(force) {
   syncTheaterBtn();
   requestAnimationFrame(updateTheaterTitleScroll);
 }
-function openExpanded() {
+function openExpanded({ dragging = false } = {}) {
   if (expandedCloseTimer) { clearTimeout(expandedCloseTimer); expandedCloseTimer = null; }
   const wasExpanded = document.body.classList.contains('expanded');
   document.body.classList.remove('closing');
   document.body.classList.add('expanded');
-  if (document.body.classList.contains('is-mobile') && !reduceMotionSetting && !wasExpanded) {
+  if (document.body.classList.contains('is-mobile') && !reduceMotionSetting && !wasExpanded && !dragging) {
     if (expandedOpenAnimTimer) { clearTimeout(expandedOpenAnimTimer); expandedOpenAnimTimer = null; }
     document.body.classList.add('opening-player');
     const sheet = document.getElementById('mobilePlayerSheet');
@@ -1502,7 +1574,7 @@ function refreshShortcutTooltips() {
   setTip(els.lyricsBtn, '歌詞', 'lyrics');
   setTip(els.barLyrics, '歌詞', 'lyrics');
   setTip(els.theaterBtn, 'シアターモード', 'theater');
-  setTip(els.shareBtn, 'リンクをコピー', 'share');
+  setTip(els.shareBtn, isMobileDevice() ? '共有' : 'リンクをコピー', 'share');
 }
 window.addEventListener('keydown', (e) => {
   if (!capturingKeyAction) return;
@@ -2068,8 +2140,9 @@ window.lunar.onState((s) => {
                 return;
               }
               if (pre.naturalWidth > 0 && pre.naturalHeight > 0) {
-                els.artStage.style.setProperty('--art-aspect', `${pre.naturalWidth} / ${pre.naturalHeight}`);
-                document.body.classList.toggle('video-track', pre.naturalWidth / pre.naturalHeight > 1.2);
+                const trim = artTrims.get(displayArt) || null;
+                applyArtTrim(els.art, trim);
+                applyArtShape(pre.naturalWidth, pre.naturalHeight, trim);
               }
               els.art.src = displayArt;
               if (!reduceMotionSetting && !lowPowerSetting) {
@@ -2079,8 +2152,7 @@ window.lunar.onState((s) => {
               }
             };
             pre.onload = () => {
-              if (typeof pre.decode === 'function') pre.decode().then(commit).catch(commit);
-              else commit();
+              Promise.allSettled([pre.decode(), measureArtTrim(displayArt)]).then(commit);
             };
             pre.onerror = () => {
               if (applied || seq !== window.__mobileArtSwapSeq) return;
@@ -2637,7 +2709,7 @@ window.addEventListener('keydown', (e) => {
     case 'expanded': toggleExpanded(); break;
     case 'theater': toggleTheater(); break;
     case 'abLoop': playerControls.onABLoopClicked(); break;
-    case 'share': playerControls.copyCurrentLink(); break;
+    case 'share': playerControls.shareCurrentLink(); break;
     case 'search': els.searchInput.focus(); els.searchInput.select(); break;
     case 'shortcuts': openShortcutsModal(); break;
   }

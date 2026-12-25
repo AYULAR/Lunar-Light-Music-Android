@@ -51,6 +51,26 @@ object MediaBridge {
     context.startActivity(intent)
   }
 
+  /** Opens the system share sheet for a link. */
+  @JvmStatic
+  fun shareLink(context: Context, url: String, title: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_TEXT, url)
+      if (title.isNotEmpty()) {
+        putExtra(Intent.EXTRA_TITLE, title)
+        putExtra(Intent.EXTRA_SUBJECT, title)
+      }
+    }
+    val chooser = Intent.createChooser(send, null)
+    val activity = activeActivity?.get()
+    if (activity != null) {
+      activity.startActivity(chooser)
+    } else {
+      context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
   @JvmStatic
   fun readLoginCookies(): String {
     val cm = CookieManager.getInstance()

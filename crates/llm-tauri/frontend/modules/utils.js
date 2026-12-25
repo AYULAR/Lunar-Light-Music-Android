@@ -49,6 +49,29 @@ export function blurArtUrl(url) {
   return url;
 }
 
+/// Black bars baked into a picture along one axis. `lit(line)` gives the share
+/// (0-1) of clearly non-black pixels in a line. Returns [before, after] in lines,
+/// or [0, 0] unless there are matching bars with a picture edge between them, so
+/// that covers which are simply dark stay whole.
+export function findBlackBars(lines, lit) {
+  const isBlack = (i) => lit(i) <= 0.02;
+  let start = 0;
+  while (start < lines && isBlack(start)) start++;
+  let end = lines - 1;
+  while (end > start && isBlack(end)) end--;
+  const before = start, after = lines - 1 - end;
+  const picture = lines - before - after;
+  if (Math.min(before, after) < lines * 0.02 || picture < lines * 0.4) return [0, 0];
+  if (Math.abs(before - after) > Math.max(2, lines * 0.02)) return [0, 0];
+  const edge = Math.max(2, Math.round(lines * 0.01));
+  const sharp = (from, dir) => {
+    for (let i = 0; i <= edge; i++) if (lit(from + i * dir) >= 0.3) return true;
+    return false;
+  };
+  if (!sharp(start, 1) && !sharp(end, -1)) return [0, 0];
+  return [before, after];
+}
+
 export function parseHexRgb(hex) {
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

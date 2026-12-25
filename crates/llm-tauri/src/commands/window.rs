@@ -94,6 +94,18 @@ pub fn window_set_always_on_top(
     }
 }
 
+/// Opens the system share sheet. Only Android has one here.
+#[tauri::command]
+pub fn share_link(url: String, title: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android_media::share_android_link(&url, &title);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (url, title);
+        Err("この環境では共有画面を利用できません".into())
+    }
+}
+
 #[tauri::command]
 pub fn window_set_system_bar_theme(light: bool) {
     #[cfg(target_os = "android")]

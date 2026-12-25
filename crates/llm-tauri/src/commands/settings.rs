@@ -253,6 +253,11 @@ pub fn set_settings(app: AppHandle, state: State<'_, Arc<TauriAppState>>, patch:
             if let Some(v) = obj.get("vizBarCount").and_then(|v| v.as_u64()) {
                 g.settings.viz_bar_count = (v as usize).clamp(8, 128);
             }
+            if let Some(v) = obj.get("vizFps").and_then(|v| v.as_u64()) {
+                if matches!(v, 15 | 30 | 60) {
+                    g.settings.viz_fps = v as u32;
+                }
+            }
             if let Some(b) = obj.get("notifyOnTrackChange").and_then(|v| v.as_bool()) {
                 g.settings.notify_on_track_change = b;
             }

@@ -133,19 +133,13 @@ export function createContextMenuController(deps) {
       add('履歴から削除', () => extraOpts.onDeleteItem(item, extraOpts.rowEl));
     }
 
-    add('リンクをコピー', async () => {
+    add(document.body.classList.contains('is-mobile') ? '共有' : 'リンクをコピー', () => {
       const url = playable
         ? `https://music.youtube.com/watch?v=${item.id}`
         : item.kind === 'playlist'
           ? `https://music.youtube.com/playlist?list=${item.id}`
           : `https://music.youtube.com/channel/${item.id}`;
-      const copied = await playerControls.copyTextToClipboard(url);
-      playerControls.setDownloadStatus(copied ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: copied });
-      showToast({
-        title: copied ? 'リンクをコピーしました' : 'コピーできませんでした',
-        artist: item.title || '',
-        artwork: item.thumbnail || '',
-      });
+      return playerControls.shareLink({ url, title: item.title, artwork: item.thumbnail });
     });
 
     if (window.innerWidth <= 640) {

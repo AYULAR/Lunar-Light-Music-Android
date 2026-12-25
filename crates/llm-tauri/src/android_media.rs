@@ -76,6 +76,34 @@ pub fn open_android_login_window() -> Result<(), String> {
     Ok(())
 }
 
+pub fn share_android_link(url: &str, title: &str) -> Result<(), String> {
+    let handles = bridge().ok_or("JNI を利用できません")?;
+    let mut env = handles
+        .vm
+        .attach_current_thread()
+        .map_err(|e| format!("JNI attach 失敗: {}", e))?;
+    let result = (|| {
+        let url = JObject::from(env.new_string(url)?);
+        let title = JObject::from(env.new_string(title)?);
+        let cls: &JClass = handles.bridge_class.as_obj().into();
+        env.call_static_method(
+            cls,
+            "shareLink",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(handles.context.as_obj()),
+                JValue::Object(&url),
+                JValue::Object(&title),
+            ],
+        )?;
+        Ok::<(), jni::errors::Error>(())
+    })();
+    result.map_err(|e| {
+        let _ = env.exception_clear();
+        format!("共有画面の起動失敗: {}", e)
+    })
+}
+
 pub fn set_android_system_bar_theme(is_light: bool) {
     let Some(handles) = bridge() else {
         return;

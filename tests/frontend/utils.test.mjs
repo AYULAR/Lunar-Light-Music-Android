@@ -155,3 +155,13 @@ test('computeLyricsActiveIndex', () => {
   assert.equal(computeLyricsActiveIndex([], 25), -1);
   assert.equal(computeLyricsActiveIndex(null, 25), -1);
 });
+
+test('findBlackBars cuts exact matching bars and leaves dark covers whole', async () => {
+  const { findBlackBars } = await import('../../crates/llm-tauri/frontend/modules/utils.js');
+  const bars = (before, after, inside = 0.9) => (i) => (i < before || i >= 480 - after ? 0 : inside);
+  assert.deepEqual(findBlackBars(480, bars(60, 60)), [60, 60]);
+  assert.deepEqual(findBlackBars(480, bars(0, 0)), [0, 0]);
+  assert.deepEqual(findBlackBars(480, bars(100, 20)), [0, 0]); // lopsided: part of the picture
+  assert.deepEqual(findBlackBars(480, bars(60, 60, 0.1)), [0, 0]); // small logo on black
+  assert.deepEqual(findBlackBars(480, () => 0), [0, 0]);
+});

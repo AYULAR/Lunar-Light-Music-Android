@@ -72,6 +72,8 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   const vizSamples = [];
   let vizCurrent = { bass: 0, level: 0 };
   let vizRaf = null;
+  let vizTimer = 0;
+  let vizFps = 60; // Only the mobile setting lowers this; desktop paces itself in vizLoop.
   let vizLastT = 0;
   const vizBandCurrent = new Float32Array(VIZ_BANDS);
   const vizSmooth = new Float32Array(VIZ_BANDS);
@@ -86,6 +88,10 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   const vizParticles = [];
   let vizCanvasW = 0;
   let vizCanvasH = 0;
+  let wavePresence = 0;
+  let cachedWaveGrads = null;
+  let cachedWaveKey = '';
+  const isMobileUi = () => typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
 
   function setVizVars(bass, level) {
     if (!artGlowEl) return;
@@ -110,6 +116,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     vizSamples.length = 0;
     vizTarget = { bass: 0, level: 0 };
     vizCurrent = { bass: 0, level: 0 };
+    wavePresence = 0;
     setVizVars(0, 0);
   }
 
@@ -127,6 +134,10 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       top = Math.max(0, Math.round(toolbarEl ? toolbarEl.getBoundingClientRect().bottom : 0));
       cssW = Math.max(1, Math.round(window.innerWidth - left));
       cssH = Math.max(1, Math.round(window.innerHeight - top));
+    } else if (vizStyle === 'wave') {
+      // The mobile wave only lives along the bottom edge; don't clear and composite the rest.
+      top = Math.round(cssH * 0.72);
+      cssH -= top;
     }
     if (canvas.style) {
       canvas.style.left = `${left}px`;
@@ -199,10 +210,67 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     cachedGradKey = gradKey;
   }
 
-  function drawVizCanvas(dtMs) {
-    if (!ctx || !vizCanvasW) return false;
-    const dt = Math.max(8, Math.min(50, dtMs || 16.667));
-    const now = performance.now();
+  // Mobile wave: three calm swells for treble (back), mids and bass (front). Each is
+  // mirrored around the center, so the energy sits mid-screen instead of piling up on
+  // the left, and each one visibly follows its own part of the music.
+  const WAVE_LAYERS = [
+    { lo: 26, hi: 47, base: 0.31, amp: 0.46, alpha: 0.20, hue: 34, speed: 0.00042 },
+    { lo: 9, hi: 25, base: 0.24, amp: 0.42, alpha: 0.30, hue: 17, speed: -0.00055 },
+    { lo: 0, hi: 8, base: 0.16, amp: 0.38, alpha: 0.46, hue: 0, speed: 0.0007 }
+  ];
+  const WAVE_POINTS = 13;
+  const waveY = new Float32Array(WAVE_POINTS);
+  const waveV = new Float32Array(WAVE_POINTS);
+
+  function drawMobileWave(now, dt, partsRgb, hsl, colorKey) {
+    const w = vizCanvasW, h = vizCanvasH;
+    wavePresence += ((isPlaying ? 1 : 0) - wavePresence) * (1 - Math.exp(-dt / 260));
+    const key = `${w}:${h}:${colorKey}`;
+    if (cachedWaveKey !== key) {
+      cachedWaveKey = key;
+      cachedWaveGrads = WAVE_LAYERS.map((layer) => {
+        const c = layer.hue ? hslToRgb(hsl[0] + layer.hue, hsl[1], hsl[2]).map(Math.round) : partsRgb;
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, `rgba(${c.join(', ')}, ${layer.alpha})`);
+        g.addColorStop(0.7, `rgba(${c.join(', ')}, ${layer.alpha * 0.7})`);
+        g.addColorStop(1, `rgba(${c.join(', ')}, ${layer.alpha * 0.25})`);
+        return g;
+      });
+    }
+    const heightScale = Math.min(1.5, vizBarMaxH / 0.26);
+    const step = w / (WAVE_POINTS - 1);
+    for (let l = 0; l < WAVE_LAYERS.length; l++) {
+      const layer = WAVE_LAYERS[l];
+      for (let i = 0; i < WAVE_POINTS; i++) {
+        const d = Math.abs(i / (WAVE_POINTS - 1) - 0.5) * 2;
+        const pos = layer.lo + d * (layer.hi - layer.lo);
+        const lo = Math.floor(pos);
+        waveV[i] = vizSpatial[lo] + (vizSpatial[Math.min(VIZ_BANDS - 1, lo + 1)] - vizSpatial[lo]) * (pos - lo);
+      }
+      for (let i = 0; i < WAVE_POINTS; i++) {
+        const d = Math.abs(i / (WAVE_POINTS - 1) - 0.5) * 2;
+        // Neighbors are blended so single bands swell instead of spiking.
+        const v = 0.5 * waveV[i] + 0.25 * (waveV[Math.max(0, i - 1)] + waveV[Math.min(WAVE_POINTS - 1, i + 1)]);
+        const swell = 0.045 * Math.sin(now * layer.speed + i * 0.85 + l * 2.1);
+        const lift = layer.base + swell + layer.amp * Math.min(1, v) * (0.4 + 0.6 * Math.cos(d * Math.PI / 2)) * heightScale;
+        waveY[i] = h - Math.min(0.97, lift * wavePresence) * h;
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, waveY[0]);
+      for (let i = 0; i < WAVE_POINTS - 1; i++) {
+        const before = waveY[Math.max(0, i - 1)], a = waveY[i], b = waveY[i + 1], after = waveY[Math.min(WAVE_POINTS - 1, i + 2)];
+        ctx.bezierCurveTo((i + 1 / 3) * step, a + (b - before) / 6, (i + 2 / 3) * step, b - (after - a) / 6, (i + 1) * step, b);
+      }
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = cachedWaveGrads[l];
+      ctx.fill();
+    }
+  }
+
+  // Advances the band levels by dt and returns the highest one.
+  function stepBands(dt, now) {
     const resp = vizResponse / 100;
     const fps = Math.max(20, Math.min(120, 1000 / dt));
     const framerateMod = Math.max(0.5, Math.min(2.2, 66 / fps));
@@ -230,7 +298,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
 
     let overshoot = false;
     let bassSum = 0, levelSum = 0, maxSettled = 0;
-    const dtSec = dt / 1000;
     for (let i = 0; i < VIZ_BANDS; i++) {
       const rawIn = freshSample ? Math.max(0, s0.bands[i] + (s1.bands[i] - s0.bands[i]) * t) : 0;
       const scaled = Math.pow(rawIn, vizContrast) * vizAutosens;
@@ -268,6 +335,19 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     }
     vizTarget.bass = Math.min(1, bassSum / 4);
     vizTarget.level = Math.min(1, levelSum / VIZ_BANDS);
+    return maxSettled;
+  }
+
+  function drawVizCanvas(dtMs) {
+    if (!ctx || !vizCanvasW) return false;
+    const dt = Math.max(8, dtMs || 16.667);
+    const dtSec = dt / 1000;
+    const now = performance.now();
+    // The levels always advance in ~60fps steps on mobile, so drawing less often
+    // changes how smooth the motion is but not how fast the bars rise and fall.
+    const steps = vizFps < 60 ? Math.max(1, Math.round(dt / 16.667)) : 1;
+    let maxSettled = 0;
+    for (let i = steps - 1; i >= 0; i--) maxSettled = stepBands(dt / steps, now - i * (dt / steps));
 
     const rgb = (getAccentRgb && getAccentRgb()) || '167, 139, 250';
     ctx.clearRect(0, 0, vizCanvasW, vizCanvasH);
@@ -296,6 +376,11 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       }
       partsRgb = cachedPartsRgb;
       [baseHue, baseSat, baseLight] = cachedHsl;
+    }
+    if (vizStyle === 'wave' && isMobileUi()) {
+      const waveKey = isGaming ? `gaming:${Math.floor(now / 120)}` : cachedRgbKey;
+      drawMobileWave(now, dt, partsRgb.map(Math.round), [baseHue, baseSat, baseLight], waveKey);
+      return isDecaying && maxSettled < 0.003 && wavePresence < 0.01;
     }
     const gradColorKey = vizColorMode === 'custom' ? vizCustomColor.join(',') : rgb;
     const gradKey = `${vizCanvasH}:${vizCanvasW}:${Math.round(maxH)}:${vizColorMode}:${gradColorKey}:${bars}:${isLight ? 1 : 0}:${isGaming ? Math.floor(now / 120) : ''}`;
@@ -425,17 +510,47 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     return isDecaying && maxSettled < 0.003 && vizCurrent.level < 0.003;
   }
 
+  function cancelVizLoop() {
+    if (vizRaf) cancelAnimationFrame(vizRaf);
+    clearTimeout(vizTimer);
+    vizTimer = 0;
+    vizRaf = null;
+  }
+
+  // Below 60fps, sleep through the skipped frames instead of waking up for each one.
+  function scheduleVizLoop() {
+    vizRaf = null;
+    vizTimer = 0;
+    if (vizFps >= 60) { vizRaf = requestAnimationFrame(vizLoop); return; }
+    const wait = Math.max(0, 1000 / vizFps - 12 - (performance.now() - lastDrawAt));
+    vizTimer = setTimeout(() => { vizTimer = 0; vizRaf = requestAnimationFrame(vizLoop); }, wait);
+  }
+
   function vizLoop() {
-    vizRaf = requestAnimationFrame(vizLoop);
+    const settled = drawVizFrame();
+    if (settled) {
+      cancelVizLoop();
+      isDecaying = false;
+      if (ctx && canvas && canvas.width && canvas.height) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      clearVizBuffers();
+    } else {
+      scheduleVizLoop();
+    }
+  }
+
+  function drawVizFrame() {
     const now = performance.now();
     const focused = typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
     const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
-    if (isMobile && document.body.classList.contains('panel-open')) return;
-    const minStep = isMobile ? (focused ? 15 : 48) : (focused ? 14 : 32);
-    if (lastDrawAt && now - lastDrawAt < minStep) return;
+    if (isMobile && document.body.classList.contains('panel-open')) return false;
+    // A phone page can lack DOM focus while on screen, so the chosen rate applies regardless.
+    const minStep = isMobile ? (vizFps < 60 ? 1000 / vizFps - 5 : 15) : (focused ? 14 : 32);
+    if (lastDrawAt && now - lastDrawAt < minStep) return false;
     lastDrawAt = now;
     const rawDt = vizLastT ? (now - vizLastT) : 16.667;
-    const dt = Math.max(8, Math.min(50, rawDt));
+    const dt = Math.max(8, Math.min(vizFps < 60 ? 100 : 50, rawDt));
     vizLastT = now;
     const k = 1 - Math.exp(-dt / 90);
     vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
@@ -443,16 +558,9 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const expanded = getExpanded();
     if (expanded) setVizVars(vizCurrent.bass, vizCurrent.level);
     if (expanded && !document.body.classList.contains('closing')) {
-      const settled = drawVizCanvas(dt);
-      if (settled) {
-        isDecaying = false;
-        if (vizRaf) { cancelAnimationFrame(vizRaf); vizRaf = null; }
-        if (ctx && canvas && canvas.width && canvas.height) {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
-        clearVizBuffers();
-      }
+      return drawVizCanvas(dt);
     }
+    return false;
   }
 
   function syncVizState() {
@@ -465,15 +573,14 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     }
     if (active) {
       updateLayout();
-      if (!vizRaf) {
+      if (!vizRaf && !vizTimer) {
         lastDrawAt = 0;
         vizLastT = 0;
         vizLoop();
       }
     } else {
       isDecaying = false;
-      if (vizRaf) cancelAnimationFrame(vizRaf);
-      vizRaf = null;
+      cancelVizLoop();
       if (ctx && canvas && canvas.width && canvas.height) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
@@ -539,7 +646,15 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     if (Number.isFinite(c)) vizContrast = Math.max(0.6, Math.min(2.2, c));
     if (Number.isFinite(ce)) vizCeiling = Math.max(0.3, Math.min(3.0, ce));
     if (st.vizColorMode === 'gaming' || st.vizColorMode === 'accent' || st.vizColorMode === 'custom') vizColorMode = st.vizColorMode;
-    if (st.vizStyle === 'wave' || st.vizStyle === 'bars') vizStyle = st.vizStyle;
+    if (st.vizStyle === 'wave' || st.vizStyle === 'bars') {
+      const changed = vizStyle !== st.vizStyle;
+      vizStyle = st.vizStyle;
+      if (isMobileUi()) {
+        document.body.classList.toggle('viz-wave', vizStyle === 'wave');
+        if (changed) updateLayout();
+      }
+    }
+    if (isMobileUi() && [15, 30, 60].includes(st.vizFps)) vizFps = st.vizFps;
     const rgb = parseHexRgb(st.vizCustomColor);
     if (rgb) {
       vizCustomColor = rgb;

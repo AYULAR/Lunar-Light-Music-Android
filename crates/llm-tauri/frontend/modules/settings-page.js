@@ -259,6 +259,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   const vizColorBtns = new Map();
   const vizStyleBtns = new Map();
   const vizCountBtns = new Map();
+  const vizFpsBtns = new Map();
   let vizSliderRefs = {};
   const syncVizControls = () => {
     const presetKey = st.vizPreset || 'standard';
@@ -266,6 +267,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     const colorMode = st.vizColorMode || 'accent';
     for (const [m, btn] of vizColorBtns) btn.classList.toggle('active', m === colorMode);
     const styleMode = st.vizStyle || 'bars';
+    for (const [n, btn] of vizFpsBtns) btn.classList.toggle('active', n === (st.vizFps || 30));
     for (const [m, btn] of vizStyleBtns) btn.classList.toggle('active', m === styleMode);
     const bandCount = st.vizBarCount || 64;
     for (const [n, btn] of vizCountBtns) btn.classList.toggle('active', n === bandCount);
@@ -343,6 +345,23 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     });
     vizStyleBtns.set(mode, b);
     styleRow.appendChild(b);
+  }
+  if (isMobile) {
+    const fpsRow = row(viz, '描画回数（毎秒）');
+    for (const n of [15, 30, 60]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + ((st.vizFps || 30) === n ? ' active' : '');
+      b.textContent = `${n}回`;
+      b.addEventListener('click', () => {
+        st.vizFps = n;
+        saveSettingsPatch({ vizFps: n });
+        applyVizParams(st);
+        syncVizControls();
+      });
+      vizFpsBtns.set(n, b);
+      fpsRow.appendChild(b);
+    }
   }
   const vizManual = () => {
     st.vizPreset = 'custom';
@@ -530,6 +549,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   toggle(general, '「Unofficial client」表記', st.showUnofficialNote !== false, (v) => { st.showUnofficialNote = v; saveSettingsPatch({ showUnofficialNote: v }); applyUnofficialNote(v); });
   toggle(general, isMobile ? '時計表示（拡大プレイヤー）' : '時計表示（拡大プレイヤー／シアター）', st.showAmbientClock !== false, (v) => { st.showAmbientClock = v; saveSettingsPatch({ showAmbientClock: v }); applyAmbientClock(v); });
   toggle(general, '拡大プレイヤーの操作を三点メニューに畳まない', st.expandPlayerActions === true, (v) => { st.expandPlayerActions = v; saveSettingsPatch({ expandPlayerActions: v }); applyExpandPlayerActions(v); });
+  general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, '月齢表示（サイドバー）', st.showMoonPhase === true, (v) => { st.showMoonPhase = v; saveSettingsPatch({ showMoonPhase: v }); applyMoonPhase(v); });
   general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'APIサーバー（127.0.0.1 / Pear互換 /api/v1）', !!st.apiEnabled, (v) => { st.apiEnabled = v; saveSettingsPatch({ apiEnabled: v }); });

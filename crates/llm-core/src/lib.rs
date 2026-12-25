@@ -154,6 +154,8 @@ pub struct AppSettings {
     pub viz_color_mode: VizColorMode,
     pub viz_custom_color: [u8; 3],
     pub viz_bar_count: usize,
+    /// Visualizer draws per second on mobile: 15, 30 or 60.
+    pub viz_fps: u32,
     pub viz_sensitivity: f32,
     pub viz_response: f32,
     pub viz_contrast: f32,
@@ -235,6 +237,7 @@ impl Default for AppSettings {
             viz_color_mode: VizColorMode::Accent,
             viz_custom_color: [192, 95, 142],
             viz_bar_count: 64,
+            viz_fps: 30,
             viz_sensitivity: 1.15,
             viz_response: 65.0,
             viz_contrast: 1.15,

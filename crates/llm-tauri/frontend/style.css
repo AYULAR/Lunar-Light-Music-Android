@@ -3138,21 +3138,6 @@ body.is-mobile.light .setting-row input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 2px 6px rgba(34, 30, 46, .22);
   margin-top: -6px;
 }
-body.is-mobile.expand-player-actions .view-actions {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-body.is-mobile.expand-player-actions .view-actions > .glass-btn,
-body.is-mobile.expand-player-actions #playerMoreMenu .glass-btn {
-  width: 100%;
-  min-width: 0;
-  height: 40px;
-  border-radius: 12px;
-  flex: none;
-}
-
 body.is-mobile:not(.low-power) .search-suggest {
   background: rgba(18, 16, 28, .94);
   backdrop-filter: blur(12px);
@@ -3418,4 +3403,33 @@ body.is-mobile.expanded h1#trackTitle {
 }
 body.is-mobile.expanded .artist {
   min-height: 1.35em;
+}
+
+/* ---------- Mobile player: centered titles and one action bar ---------- */
+body.is-mobile .mobile-player-sheet .player-close { display: none; }
+/* Keeps the height the close button gave this row, so nothing below moves. */
+body.is-mobile.expanded .mobile-player-sheet .now-label { justify-content: center; min-height: 36px; }
+body.is-mobile.expanded .mobile-player-sheet #playerDetails { text-align: center; }
+body.is-mobile.expanded .mobile-player-sheet .view-actions {
+  gap: 0;
+  padding: 4px 6px;
+  border-radius: 27px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+body.is-mobile.light.expanded .mobile-player-sheet .view-actions { background: rgba(255, 255, 255, .5); }
+body.is-mobile.expanded .mobile-player-sheet .view-actions > .glass-btn,
+body.is-mobile.expanded .mobile-player-sheet .view-actions-more > #playerMoreBtn {
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  box-shadow: none;
+}
+body.is-mobile .mobile-player-sheet .view-actions > .glass-btn:active,
+body.is-mobile .mobile-player-sheet .view-actions-more > #playerMoreBtn:active { background: rgba(var(--accent-rgb), .2); }
+body.is-mobile .mobile-player-sheet .view-actions > .glass-btn svg,
+body.is-mobile .mobile-player-sheet #playerMoreBtn svg { width: 21px; height: 21px; }
+/* The mobile wave carries its own translucency. */
+body.is-mobile.viz-wave.expanded.viz-on:not(.closing) #vizCanvas {
+  opacity: calc(1.15 * var(--viz-alpha, .8));
 }

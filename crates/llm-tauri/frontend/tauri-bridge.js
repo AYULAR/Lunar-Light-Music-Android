@@ -105,6 +105,7 @@
     miniMode: () => invoke('window_mini_mode'),
     onMiniMode: (cb) => listenEvent('mini-mode-changed', cb),
     setAlwaysOnTop: (on) => invoke('window_set_always_on_top', { on: !!on }),
+    shareLink: (url, title) => invoke('share_link', { url, title: title || '' }),
     setSystemBarTheme: (light) => invoke('window_set_system_bar_theme', { light: !!light }),
     onMiniAlwaysOnTop: (cb) => listenEvent('mini-always-on-top-changed', cb),
     minimize: () => tauri.window.getCurrentWindow().minimize(),

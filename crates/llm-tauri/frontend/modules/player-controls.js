@@ -168,22 +168,37 @@ export function createPlayerControls(deps) {
     }
   }
 
-  async function copyCurrentLink() {
+  /// Mobile hands the link to the system share sheet (which offers copying too);
+  /// desktop, or a failed sheet, copies it.
+  async function shareLink({ url, title, artwork, toastFailure = true }) {
+    if (document.body.classList.contains('is-mobile')) {
+      try {
+        await window.lunar.shareLink(url, title);
+        return;
+      } catch { /* fall through to copying */ }
+    }
+    const ok = await copyTextToClipboard(url);
+    setDownloadStatus(ok ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: ok });
+    if (!ok && !toastFailure) return;
+    showToast({
+      title: ok ? 'リンクをコピーしました' : 'コピーできませんでした',
+      artist: title || '',
+      artwork: artwork || ''
+    });
+  }
+
+  async function shareCurrentLink() {
     const videoId = getCurrentVideoId();
     if (!videoId) {
       setDownloadStatus('曲を選んでください');
       return;
     }
-    const url = `https://music.youtube.com/watch?v=${videoId}`;
-    const ok = await copyTextToClipboard(url);
-    setDownloadStatus(ok ? 'リンクをコピーしました' : 'コピーできませんでした', { autoClear: ok });
-    if (ok) {
-      showToast({
-        title: 'リンクをコピーしました',
-        artist: getCurrentTitleText() || '',
-        artwork: getCurrentArtwork() || ''
-      });
-    }
+    await shareLink({
+      url: `https://music.youtube.com/watch?v=${videoId}`,
+      title: getCurrentTitleText(),
+      artwork: getCurrentArtwork(),
+      toastFailure: false
+    });
   }
 
   function refreshABBtn() {
@@ -578,7 +593,7 @@ export function createPlayerControls(deps) {
 
     els.shareBtn.addEventListener('click', () => {
       togglePlayerMoreMenu(false);
-      copyCurrentLink();
+      shareCurrentLink();
     });
 
     els.playerDownloadBtn.addEventListener('click', async () => {
@@ -643,7 +658,8 @@ export function createPlayerControls(deps) {
     openPitchModal,
     setDownloadStatus,
     copyTextToClipboard,
-    copyCurrentLink,
+    shareLink,
+    shareCurrentLink,
     playNextAction,
     prevAction,
     optimisticToggle,

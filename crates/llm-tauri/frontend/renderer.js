@@ -21,6 +21,7 @@ import { installSmoothWheelScroll } from './modules/smooth-scroll.js';
 import { createContextMenuController } from './modules/context-menu.js';
 import { createWindowChromeController } from './modules/window-chrome.js';
 import { installMobileGestures } from './modules/mobile-gestures.js';
+import { installRowSwipe } from './modules/row-swipe.js';
 
 installSmoothWheelScroll();
 /* Startup diagnostics: forwards perf marks to the Rust startup trace
@@ -2844,6 +2845,12 @@ installMobileGestures({
   nextTrack: () => { if (els.nextBtn) els.nextBtn.click(); },
   prevTrack: () => { if (els.prevBtn) els.prevBtn.click(); },
   seekBy,
+});
+installRowSwipe({
+  containers: [els.pageSections, els.searchList],
+  getItem: libraryViews.getRowItem,
+  playNext: (item) => contextMenu.playNext(item).catch(() => {}),
+  enqueue: (item) => contextMenu.enqueue(item).catch(() => {}),
 });
 window.__llmAndroidBack = () => {
   if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return true; }

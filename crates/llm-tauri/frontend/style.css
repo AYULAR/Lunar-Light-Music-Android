@@ -3455,3 +3455,29 @@ body.is-mobile .mobile-player-sheet #playerMoreBtn svg { width: 21px; height: 21
 body.is-mobile.viz-wave.expanded.viz-on:not(.closing) #vizCanvas {
   opacity: calc(1.15 * var(--viz-alpha, .8));
 }
+
+/* Song row swipe: right plays next, left adds to the queue */
+body.is-mobile #pageSections .search-row,
+body.is-mobile #searchList .search-row {
+  touch-action: pan-y;
+}
+.row-swipe-hint {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-radius: 15px;
+  box-sizing: border-box;
+  pointer-events: none;
+  color: var(--sub);
+  background: rgba(var(--accent-rgb), .12);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: opacity .2s ease;
+}
+.row-swipe-hint[data-side="queue"] { flex-direction: row-reverse; }
+.row-swipe-hint svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
+.row-swipe-hint.ready { color: var(--accent); background: rgba(var(--accent-rgb), .24); }
+.row-swipe-hint.leaving { opacity: 0; }

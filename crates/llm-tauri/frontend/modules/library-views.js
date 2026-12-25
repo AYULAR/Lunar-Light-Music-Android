@@ -238,8 +238,10 @@ export function createLibraryViews(deps) {
     });
   }
 
+  const rowItems = new WeakMap();
   function makeRow(item, index, opts = {}) {
     const btn = document.createElement('div');
+    rowItems.set(btn, item);
     btn.className = 'search-row';
     btn.setAttribute('role', 'button');
     btn.tabIndex = 0;
@@ -1286,6 +1288,7 @@ export function createLibraryViews(deps) {
   return {
     bindEvents,
     makeRow,
+    getRowItem: (row) => rowItems.get(row),
     makeCard,
     fillSubtitleSegments,
     renderSkeletons,

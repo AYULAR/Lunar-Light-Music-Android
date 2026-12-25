@@ -29,6 +29,22 @@ export function createContextMenuController(deps) {
     if (backdropEl) backdropEl.hidden = true;
   }
 
+  async function playNext(item) {
+    const queuePanel = getQueuePanel();
+    queuePanel.setPanelQueue(await window.lunar.playNextQueue(serializeQueueItem(item)));
+    queuePanel.setFlashId(item.id);
+    showToast({ title: '次に再生に追加しました', artist: item.title, artwork: item.thumbnail });
+    if (getPanelType() === 'queue') queuePanel.renderContent();
+  }
+
+  async function enqueue(item) {
+    const queuePanel = getQueuePanel();
+    queuePanel.setPanelQueue(await window.lunar.enqueueQueue(serializeQueueItem(item)));
+    queuePanel.setFlashId(item.id);
+    showToast({ title: 'キューに追加しました', artist: item.title, artwork: item.thumbnail });
+    if (getPanelType() === 'queue') queuePanel.renderContent();
+  }
+
   function open(item, anchor, pos, extraOpts = null) {
     const menu = menuEl;
     if (!menu) return;
@@ -62,18 +78,8 @@ export function createContextMenuController(deps) {
         optimisticPlay(item);
         window.lunar.playVideo(item.id, `RDAMVM${item.id}`, serializeQueueItem(item));
       });
-      add('次に再生', async () => {
-        queuePanel.setPanelQueue(await window.lunar.playNextQueue(serializeQueueItem(item)));
-        queuePanel.setFlashId(item.id);
-        showToast({ title: '次に再生に追加しました', artist: item.title, artwork: item.thumbnail });
-        if (getPanelType() === 'queue') queuePanel.renderContent();
-      });
-      add('キューに追加', async () => {
-        queuePanel.setPanelQueue(await window.lunar.enqueueQueue(serializeQueueItem(item)));
-        queuePanel.setFlashId(item.id);
-        showToast({ title: 'キューに追加しました', artist: item.title, artwork: item.thumbnail });
-        if (getPanelType() === 'queue') queuePanel.renderContent();
-      });
+      add('次に再生', () => playNext(item));
+      add('キューに追加', () => enqueue(item));
       add('プレイリストに追加', () => openPlaylistPicker(item));
       const qDispIdx = queuePanel.getDisplayIndex(item.id);
       if (panelType === 'queue' && qDispIdx > queuePanel.getCurrentIndex()) {
@@ -183,5 +189,5 @@ export function createContextMenuController(deps) {
     }, true);
   }
 
-  return { open, hide, bindGlobalClose };
+  return { open, hide, bindGlobalClose, playNext, enqueue };
 }

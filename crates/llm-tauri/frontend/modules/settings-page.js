@@ -259,7 +259,6 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   const vizColorBtns = new Map();
   const vizStyleBtns = new Map();
   const vizCountBtns = new Map();
-  const vizFpsBtns = new Map();
   let vizSliderRefs = {};
   const syncVizControls = () => {
     const presetKey = st.vizPreset || 'standard';
@@ -267,7 +266,6 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     const colorMode = st.vizColorMode || 'accent';
     for (const [m, btn] of vizColorBtns) btn.classList.toggle('active', m === colorMode);
     const styleMode = st.vizStyle || 'bars';
-    for (const [n, btn] of vizFpsBtns) btn.classList.toggle('active', n === (st.vizFps || 30));
     for (const [m, btn] of vizStyleBtns) btn.classList.toggle('active', m === styleMode);
     const bandCount = st.vizBarCount || 64;
     for (const [n, btn] of vizCountBtns) btn.classList.toggle('active', n === bandCount);
@@ -347,21 +345,11 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     styleRow.appendChild(b);
   }
   if (isMobile) {
-    const fpsRow = row(viz, '描画回数（毎秒）');
-    for (const n of [15, 30, 60]) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'chip' + ((st.vizFps || 30) === n ? ' active' : '');
-      b.textContent = `${n}回`;
-      b.addEventListener('click', () => {
-        st.vizFps = n;
-        saveSettingsPatch({ vizFps: n });
-        applyVizParams(st);
-        syncVizControls();
-      });
-      vizFpsBtns.set(n, b);
-      fpsRow.appendChild(b);
-    }
+    slider(viz, '描画回数', 10, 30, 5, Math.max(10, Math.min(30, st.vizFps || 30)), (v) => `${v}fps`, (v) => {
+      st.vizFps = v;
+      saveSettingsPatch({ vizFps: v });
+      applyVizParams(st);
+    });
   }
   const vizManual = () => {
     st.vizPreset = 'custom';

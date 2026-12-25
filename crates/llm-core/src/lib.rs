@@ -154,7 +154,7 @@ pub struct AppSettings {
     pub viz_color_mode: VizColorMode,
     pub viz_custom_color: [u8; 3],
     pub viz_bar_count: usize,
-    /// Visualizer draws per second on mobile: 15, 30 or 60.
+    /// Visualizer draws per second on mobile, 10 to 30.
     pub viz_fps: u32,
     pub viz_sensitivity: f32,
     pub viz_response: f32,

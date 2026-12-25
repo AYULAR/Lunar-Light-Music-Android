@@ -770,6 +770,8 @@ function openExpanded({ dragging = false } = {}) {
       playerControls.updateSeekFill(pct);
     }
   }
+  // While the finger is still dragging the player open, leave the frames to the drag.
+  if (dragging) return;
   syncVizState();
   syncBackendVizActive();
 }

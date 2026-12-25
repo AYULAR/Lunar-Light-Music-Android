@@ -550,7 +550,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     if (lastDrawAt && now - lastDrawAt < minStep) return false;
     lastDrawAt = now;
     const rawDt = vizLastT ? (now - vizLastT) : 16.667;
-    const dt = Math.max(8, Math.min(vizFps < 60 ? 100 : 50, rawDt));
+    const dt = Math.max(8, Math.min(vizFps < 60 ? 120 : 50, rawDt));
     vizLastT = now;
     const k = 1 - Math.exp(-dt / 90);
     vizCurrent.bass += (vizTarget.bass - vizCurrent.bass) * k;
@@ -654,7 +654,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
         if (changed) updateLayout();
       }
     }
-    if (isMobileUi() && [15, 30, 60].includes(st.vizFps)) vizFps = st.vizFps;
+    if (isMobileUi() && Number(st.vizFps) > 0) vizFps = Math.max(10, Math.min(30, Number(st.vizFps)));
     const rgb = parseHexRgb(st.vizCustomColor);
     if (rgb) {
       vizCustomColor = rgb;

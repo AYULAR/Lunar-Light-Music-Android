@@ -72,54 +72,73 @@ export function installMobileGestures({
       }
     };
 
-    // Swiping up drags the player sheet itself, so it follows the finger from the
-    // first pixel and can be let go halfway.
+    // Swiping up drags the player sheet itself. The sheet starts at the mini player and
+    // stays under the finger; the mini player rides along on its top edge and fades into it,
+    // the tab bar slides away below, and the page is cut off where the sheet covers it.
     const sheet = document.getElementById('mobilePlayerSheet');
-    const browseEls = () => ['sidebar', 'toolbar', 'playerView', 'miniPlayer']
-      .map((id) => document.getElementById(id)).filter(Boolean);
+    const tabBar = document.getElementById('sidebar');
+    const pageEls = ['toolbar', 'playerView'].map((id) => document.getElementById(id)).filter(Boolean);
+    const dragEls = [sheet, miniPlayer, tabBar, ...pageEls].filter(Boolean);
+    const clamp01 = (v) => Math.min(1, Math.max(0, v));
     let openRaf = 0;
     let settleTimer = null;
+    let miniTop = 0;
+    let pageBoxes = [];
+    const openProgress = () => clamp01(-curDy / Math.max(1, miniTop));
+    const drawOpen = (p) => {
+      const vh = window.innerHeight;
+      const top = miniTop * (1 - p);
+      sheet.style.transform = `translate3d(0, ${top}px, 0)`;
+      sheet.style.opacity = String(clamp01((p - 0.04) / 0.26));
+      miniPlayer.style.transform = `translate3d(0, ${top - miniTop}px, 0)`;
+      miniPlayer.style.opacity = String(1 - clamp01((p - 0.04) / 0.2));
+      if (tabBar) {
+        tabBar.style.transform = `translate3d(0, ${clamp01(p / 0.3) * 100}%, 0)`;
+        tabBar.style.opacity = String(1 - clamp01(p / 0.3));
+      }
+      // The cut starts at the bottom of the screen and catches up with the sheet, so
+      // nothing around the mini player blinks out on the first pixels.
+      const cut = top + (vh - miniTop) * (1 - clamp01(p / 0.15));
+      pageEls.forEach((el, i) => {
+        el.style.clipPath = `inset(0 0 ${Math.max(0, pageBoxes[i].bottom - cut)}px 0)`;
+        el.style.opacity = String(1 - 0.6 * p);
+      });
+    };
     const applyOpenFrame = () => {
       openRaf = 0;
-      if (mode !== 'open' || !sheet) return;
-      const vh = Math.max(1, window.innerHeight);
-      const progress = Math.min(1, Math.max(0, -curDy / (vh * 0.72)));
-      sheet.style.transform = `translate3d(0, ${Math.max(0, vh * (1 - progress))}px, 0)`;
-      sheet.style.opacity = String(Math.min(1, 0.25 + progress * 1.5));
-      for (const el of browseEls()) el.style.opacity = String(Math.max(0, 1 - progress * 1.3));
+      if (mode === 'open' && sheet) drawOpen(openProgress());
     };
     const finishSettle = () => {
       if (!settleTimer) return;
       clearTimeout(settleTimer.id);
       const { opened } = settleTimer;
       settleTimer = null;
-      for (const el of [sheet, ...browseEls()]) {
+      for (const el of dragEls) {
         el.style.transition = '';
         el.style.transform = '';
         el.style.opacity = '';
+        el.style.clipPath = '';
       }
-      document.body.classList.remove('dragging-player');
-      if (!opened) closeExpanded({ instant: true });
+      document.body.classList.remove('dragging-player', 'drag-opening');
+      if (opened) openExpanded();
+      else closeExpanded({ instant: true });
     };
     const beginOpenDrag = () => {
       if (!sheet) return;
-      sheet.style.transform = 'translate3d(0, 100%, 0)';
-      for (const el of browseEls()) el.style.transition = '';
-      document.body.classList.add('dragging-player');
+      miniTop = miniPlayer.getBoundingClientRect().top;
+      pageBoxes = pageEls.map((el) => el.getBoundingClientRect());
+      for (const el of dragEls) el.style.transition = 'none';
+      document.body.classList.add('dragging-player', 'drag-opening');
       openExpanded({ dragging: true });
+      drawOpen(0);
     };
     const settleOpenDrag = (opened) => {
       if (openRaf) { cancelAnimationFrame(openRaf); openRaf = 0; }
       if (!sheet) { if (opened) openExpanded(); return; }
-      const ease = '.26s cubic-bezier(.22, 1, .36, 1)';
-      sheet.style.transition = `transform ${ease}, opacity ${ease}`;
-      sheet.style.transform = opened ? 'translate3d(0, 0, 0)' : 'translate3d(0, 100%, 0)';
-      sheet.style.opacity = opened ? '1' : '0';
-      for (const el of browseEls()) {
-        el.style.transition = 'opacity .2s ease';
-        el.style.opacity = opened ? '0' : '1';
-      }
-      settleTimer = { opened, id: setTimeout(finishSettle, 270) };
+      const ease = '.3s cubic-bezier(.22, 1, .36, 1)';
+      for (const el of dragEls) el.style.transition = `transform ${ease}, opacity ${ease}, clip-path ${ease}`;
+      drawOpen(opened ? 1 : 0);
+      settleTimer = { opened, id: setTimeout(finishSettle, 310) };
     };
     // A new touch during the settle lands on the finished state.
     document.addEventListener('touchstart', finishSettle, { passive: true, capture: true });
@@ -127,7 +146,7 @@ export function installMobileGestures({
     miniPlayer.addEventListener('touchstart', (e) => {
       if (!isMobileLike() || !document.body.classList.contains('browsing')) return;
       if (e.touches.length !== 1) return;
-      if (e.target.closest('#barSeek, button.play-btn, #miniNext')) {
+      if (e.target.closest('#barSeek, button.play-btn, #miniPrev, #miniNext')) {
         mode = 'ignore';
         return;
       }
@@ -153,6 +172,10 @@ export function installMobileGestures({
         if (dy < -8 && Math.abs(dy) > Math.abs(dx) * 1.15 && typeof openExpanded === 'function') {
           mode = 'open';
           beginOpenDrag();
+          // Count from here, or the sheet would jump by the distance it took to tell a swipe.
+          startY = e.touches[0].clientY;
+          prevAt = performance.now();
+          return;
         } else if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3 && (typeof nextTrack === 'function' || typeof prevTrack === 'function')) {
           mode = 'skip';
         } else {
@@ -164,7 +187,8 @@ export function installMobileGestures({
         e.preventDefault();
         const now = performance.now();
         const dt = Math.max(1, now - prevAt);
-        velocityY = (prevDy - dy) / dt; // positive when moving upward
+        // Positive when moving upward; averaged so one uneven touch event can't decide the release.
+        velocityY = velocityY * 0.4 + ((prevDy - dy) / dt) * 0.6;
         prevDy = dy;
         prevAt = now;
         curDy = dy;
@@ -187,12 +211,11 @@ export function installMobileGestures({
       curDy = 0;
       velocityY = 0;
       if (m === 'open') {
-        if ((dy < -32 || (dy < -16 && vy > 0.35)) && typeof openExpanded === 'function') {
-          suppressNextClick();
-          settleOpenDrag(true);
-        } else {
-          settleOpenDrag(false);
-        }
+        // A flick decides by direction; a slow release goes to the nearer side.
+        const speed = performance.now() - prevAt > 80 ? 0 : vy;
+        const opened = Math.abs(speed) > 0.3 ? speed > 0 : -dy > miniTop * 0.35;
+        suppressNextClick();
+        settleOpenDrag(opened);
       } else if (m === 'skip') {
         resetMini(true);
         if (dx <= -48 && typeof nextTrack === 'function') {

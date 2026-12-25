@@ -125,7 +125,7 @@ pub(super) fn settings_to_js(s: &llm_core::AppSettings) -> Value {
     map.insert("vizBarHeight".into(), json!(s.viz_bar_height));
     map.insert("vizBarWidth".into(), json!(s.viz_bar_width));
     map.insert("vizBarCount".into(), json!(s.viz_bar_count));
-    map.insert("vizFps".into(), json!(s.viz_fps));
+    map.insert("vizFps".into(), json!(s.viz_fps.clamp(10, 30)));
     map.insert("audioCacheMaxMb".into(), json!(s.audio_cache_max_mb));
     map.insert(
         "notifyOnTrackChange".into(),

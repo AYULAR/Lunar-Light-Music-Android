@@ -2110,9 +2110,13 @@ body.is-mobile.closing .mobile-player-sheet {
 body.is-mobile.dragging-player .mobile-player-sheet {
   will-change: transform, opacity;
 }
-body.is-mobile.dragging-player #toolbar,
-body.is-mobile.dragging-player #sidebar,
-body.is-mobile.dragging-player #miniPlayer {
+body.is-mobile #miniPlayer { touch-action: none; }
+/* The expanded player hides the mini player; keep it while a swipe turns one into the other. */
+body.is-mobile.dragging-player #miniPlayer { display: grid !important; }
+/* Dropping the blur would visibly change the mini player the moment a swipe starts. */
+body.is-mobile.dragging-player:not(.drag-opening) #toolbar,
+body.is-mobile.dragging-player:not(.drag-opening) #sidebar,
+body.is-mobile.dragging-player:not(.drag-opening) #miniPlayer {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -2535,6 +2539,8 @@ body.is-mobile .queue-draggable * {
     min-width: 42px;
     min-height: 42px;
   }
+  body.is-mobile #miniPrev { display: flex !important; }
+  #miniPrev,
   #miniNext {
     width: 40px;
     height: 40px;

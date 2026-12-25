@@ -1,4 +1,5 @@
 #![allow(unused_imports)]
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use llm_core::{
 use llm_storage::AuthProvider;
 use llm_ytm::cookies::{
     bare_playlist_id, fetch_up_next_public, import_cookies_from_browser, AuthenticatedYtmClient,
-    CookieJar, NetscapeCookie,
+    CookieJar, NetscapeCookie, YtmPlaylistTrack,
 };
 use llm_ytm::download::{default_download_dir, resolve_download_dir};
 use serde_json::{json, Value};
@@ -482,6 +483,62 @@ pub async fn open_album(state: State<'_, Arc<TauriAppState>>, id: String) -> Res
     }
 }
 
+fn playlist_items(tracks: &[YtmPlaylistTrack], bare_id: &str) -> Vec<Value> {
+    tracks
+        .iter()
+        .map(|pt| {
+            let mut v = track_to_js_item(&pt.track);
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("playlistId".into(), json!(bare_id));
+            }
+            v
+        })
+        .collect()
+}
+
+fn playlist_secs(tracks: &[YtmPlaylistTrack]) -> u64 {
+    tracks.iter().filter_map(|t| t.track.duration_secs).sum()
+}
+
+fn playlist_subtitle(base: &str, count: usize, total_secs: u64) -> String {
+    let mut parts = Vec::new();
+    if !base.is_empty() {
+        parts.push(base.to_string());
+    }
+    parts.push(format!("{count}曲"));
+    if total_secs > 0 {
+        parts.push(fmt_duration(Some(total_secs)));
+    }
+    parts.join(" • ")
+}
+
+/// The tracks after the first page of [`open_playlist`]. `seen` is the ids it had;
+/// `secs` and `subtitle` come from its `more`.
+#[tauri::command]
+pub async fn open_playlist_rest(
+    state: State<'_, Arc<TauriAppState>>,
+    id: String,
+    token: String,
+    seen: Vec<String>,
+    secs: u64,
+    subtitle: String,
+) -> Result<Value, String> {
+    let client = state.inner.lock().unwrap().auth_ytm.clone();
+    let Some(client) = client else {
+        return Ok(json!({ "ok": false }));
+    };
+    let mut seen: HashSet<String> = seen.into_iter().collect();
+    let shown = seen.len();
+    let (tracks, complete) = client.fetch_playlist_rest(token, &mut seen).await;
+    let items = playlist_items(&tracks, bare_playlist_id(&id));
+    let subtitle = playlist_subtitle(
+        &subtitle,
+        shown + items.len(),
+        secs + playlist_secs(&tracks),
+    );
+    Ok(json!({ "ok": true, "complete": complete, "items": items, "subtitle": subtitle }))
+}
+
 #[tauri::command]
 pub async fn open_playlist(
     state: State<'_, Arc<TauriAppState>>,
@@ -492,48 +549,42 @@ pub async fn open_playlist(
     let bare = bare_playlist_id(&id).to_string();
 
     if let Some(client) = auth_client {
-        if let Ok(p) = client.fetch_playlist_page(&id).await {
-            let items: Vec<Value> = p
-                .tracks
-                .iter()
-                .map(|pt| {
-                    let mut v = track_to_js_item(&pt.track);
-                    if let Some(obj) = v.as_object_mut() {
-                        obj.insert("playlistId".into(), json!(bare));
-                    }
-                    v
-                })
-                .collect();
-            let total_secs: u64 = p
-                .tracks
-                .iter()
-                .filter_map(|pt| pt.track.duration_secs)
-                .sum();
-            let mut sub_parts = Vec::new();
-            if !p.subtitle.is_empty() {
-                sub_parts.push(p.subtitle);
-            }
-            sub_parts.push(format!("{}曲", items.len()));
-            if total_secs > 0 {
-                sub_parts.push(fmt_duration(Some(total_secs)));
-            }
+        // Mobile shows the first page at once and asks for the rest afterwards.
+        let fetched = if cfg!(mobile) {
+            client.fetch_playlist_start(&id).await
+        } else {
+            client.fetch_playlist_page(&id).await.map(|p| (p, None))
+        };
+        if let Ok((p, more)) = fetched {
+            let items = playlist_items(&p.tracks, &bare);
+            let total_secs = playlist_secs(&p.tracks);
             let play_all = items.first().cloned();
-            return Ok(json!({
-                "ok": true,
-                "page": {
-                    "title": p.title,
-                    "subtitle": sub_parts.join(" • "),
-                    "description": p.description,
-                    "thumbnail": p.thumbnail,
-                    "kind": "playlist",
-                    "owned": p.owned,
-                    "playAll": play_all,
-                    "sections": [{
-                        "title": "収録曲",
-                        "items": items
-                    }]
-                }
-            }));
+            let subtitle = if more.is_some() {
+                p.subtitle.clone()
+            } else {
+                playlist_subtitle(&p.subtitle, items.len(), total_secs)
+            };
+            let mut page = json!({
+                "title": p.title,
+                "subtitle": subtitle,
+                "description": p.description,
+                "thumbnail": p.thumbnail,
+                "kind": "playlist",
+                "owned": p.owned,
+                "playAll": play_all,
+                "sections": [{
+                    "title": "収録曲",
+                    "items": items
+                }]
+            });
+            if let Some(token) = more {
+                page["more"] = json!({
+                    "token": token,
+                    "secs": total_secs,
+                    "subtitle": p.subtitle,
+                });
+            }
+            return Ok(json!({ "ok": true, "page": page }));
         }
     }
 

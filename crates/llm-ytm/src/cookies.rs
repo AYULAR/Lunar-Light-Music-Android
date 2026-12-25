@@ -859,6 +859,20 @@ impl AuthenticatedYtmClient {
 
     /// Fetches full playlist metadata and tracks (with `setVideoId` for removal) via authenticated `/browse`.
     pub async fn fetch_playlist_page(&self, playlist_id: &str) -> Result<YtmPlaylistPage, String> {
+        let (mut page, token) = self.fetch_playlist_start(playlist_id).await?;
+        if let Some(token) = token {
+            let mut seen = page.tracks.iter().map(|t| t.track.id.clone()).collect();
+            let (rest, _) = self.fetch_playlist_rest(token, &mut seen).await;
+            page.tracks.extend(rest);
+        }
+        Ok(page)
+    }
+
+    /// The first page of a playlist (about 100 tracks), and the token for the rest.
+    pub async fn fetch_playlist_start(
+        &self,
+        playlist_id: &str,
+    ) -> Result<(YtmPlaylistPage, Option<String>), String> {
         let browse_id = browse_playlist_id(playlist_id);
         let first = self
             .post_innertube(
@@ -873,7 +887,7 @@ impl AuthenticatedYtmClient {
         let (title, subtitle, description, thumbnail, owned) = parse_playlist_header(&first);
         let mut tracks = Vec::new();
         let mut seen = HashSet::new();
-        let mut token =
+        let token =
             if let Some(shelf) = find_first_object_by_key(&first, "musicPlaylistShelfRenderer") {
                 parse_playlist_tracks(shelf, &mut seen, &mut tracks);
                 find_continuation_token(shelf)
@@ -881,9 +895,32 @@ impl AuthenticatedYtmClient {
                 parse_playlist_tracks(&first, &mut seen, &mut tracks);
                 find_continuation_token(&first)
             };
+
+        Ok((
+            YtmPlaylistPage {
+                title,
+                subtitle,
+                description,
+                thumbnail,
+                owned,
+                tracks,
+            },
+            token,
+        ))
+    }
+
+    /// The tracks after [`Self::fetch_playlist_start`], leaving out those in `seen`,
+    /// and whether they were all fetched without an error.
+    pub async fn fetch_playlist_rest(
+        &self,
+        token: String,
+        seen: &mut HashSet<String>,
+    ) -> (Vec<YtmPlaylistTrack>, bool) {
+        let mut tracks = Vec::new();
+        let mut token = Some(token);
         let mut guard = 0usize;
         while let Some(tok) = token {
-            if guard >= 12 || tracks.len() >= 1000 {
+            if guard >= 12 || seen.len() >= 1000 {
                 break;
             }
             guard += 1;
@@ -897,21 +934,21 @@ impl AuthenticatedYtmClient {
                 )
                 .await
             else {
-                break;
+                return (tracks, false);
             };
             let before = tracks.len();
             token = if let Some(shelf) =
                 find_first_object_by_key(&next, "musicPlaylistShelfContinuation")
             {
-                parse_playlist_tracks(shelf, &mut seen, &mut tracks);
+                parse_playlist_tracks(shelf, seen, &mut tracks);
                 find_continuation_token(shelf)
             } else if let Some(items) =
                 find_first_object_by_key(&next, "appendContinuationItemsAction")
             {
-                parse_playlist_tracks(items, &mut seen, &mut tracks);
+                parse_playlist_tracks(items, seen, &mut tracks);
                 find_continuation_token(items)
             } else {
-                parse_playlist_tracks(&next, &mut seen, &mut tracks);
+                parse_playlist_tracks(&next, seen, &mut tracks);
                 find_continuation_token(&next)
             };
             if tracks.len() == before {
@@ -919,14 +956,7 @@ impl AuthenticatedYtmClient {
             }
         }
 
-        Ok(YtmPlaylistPage {
-            title,
-            subtitle,
-            description,
-            thumbnail,
-            owned,
-            tracks,
-        })
+        (tracks, true)
     }
 
     /// Lists playlists from the user's YouTube Music library (`FEmusic_library_landing` + fallback `FEmusic_liked_playlists`).

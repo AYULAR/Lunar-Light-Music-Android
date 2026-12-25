@@ -58,6 +58,7 @@
     openArtist: (id) => invoke('open_artist', { id }),
     openAlbum: (id) => invoke('open_album', { id }),
     openPlaylist: (id) => invoke('open_playlist', { id }),
+    openPlaylistRest: (id, token, seen, secs, subtitle) => invoke('open_playlist_rest', { id, token, seen, secs, subtitle }),
     getHome: () => invoke('get_home'),
     getHomeCached: () => invoke('get_home_cached'),
     getHomeMore: () => invoke('get_home_more'),

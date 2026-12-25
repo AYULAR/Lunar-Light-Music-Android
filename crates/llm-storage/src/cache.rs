@@ -45,6 +45,9 @@ pub struct CachedAudioMeta {
     pub ext_hint: String,
     pub size: u64,
     pub last_accessed_ms: u64,
+    /// Fetched on mobile data at reduced quality; replaced when better is wanted.
+    #[serde(default)]
+    pub low_quality: bool,
 }
 
 /// A valid disk cache hit for an audio track.
@@ -114,18 +117,17 @@ impl DiskLruCache {
 
     /// Returns `true` if `video_id` has a valid non-empty cached entry.
     pub fn contains(&self, video_id: &str) -> bool {
+        self.peek(video_id).is_some()
+    }
+
+    /// Metadata of a valid cached entry, without counting as an access.
+    pub fn peek(&self, video_id: &str) -> Option<CachedAudioMeta> {
         let _guard = self.lock.lock().unwrap();
         let safe_id = sanitize_id(video_id);
-        let Ok(raw) = fs::read_to_string(self.meta_path(&safe_id)) else {
-            return false;
-        };
-        let Ok(meta) = serde_json::from_str::<CachedAudioMeta>(&raw) else {
-            return false;
-        };
-        let data_path = self.data_path(&safe_id, &meta.ext_hint);
-        fs::metadata(data_path)
-            .map(|m| m.is_file() && m.len() > 0)
-            .unwrap_or(false)
+        let raw = fs::read_to_string(self.meta_path(&safe_id)).ok()?;
+        let meta: CachedAudioMeta = serde_json::from_str(&raw).ok()?;
+        let file = fs::metadata(self.data_path(&safe_id, &meta.ext_hint)).ok()?;
+        (file.is_file() && file.len() > 0).then_some(meta)
     }
 
     /// Looks up `video_id` and updates its `last_accessed_ms` timestamp on hit.
@@ -431,6 +433,7 @@ mod tests {
                     ext_hint: "webm".into(),
                     size: 10,
                     last_accessed_ms: 100,
+                    low_quality: false,
                 },
             )
             .unwrap();
@@ -444,6 +447,7 @@ mod tests {
                     ext_hint: "webm".into(),
                     size: 10,
                     last_accessed_ms: 200,
+                    low_quality: false,
                 },
             )
             .unwrap();
@@ -463,6 +467,7 @@ mod tests {
                     ext_hint: "mp4".into(),
                     size: 10,
                     last_accessed_ms: 0,
+                    low_quality: false,
                 },
             )
             .unwrap();
@@ -490,6 +495,7 @@ mod tests {
                         ext_hint: "webm".into(),
                         size: 20,
                         last_accessed_ms: ts,
+                        low_quality: false,
                     },
                 )
                 .unwrap();

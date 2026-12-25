@@ -2,6 +2,8 @@ package com.ayular.lunar_light_music
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 
@@ -77,6 +79,22 @@ object MediaBridge {
       activity.startActivity(chooser)
     } else {
       context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
+  /** 0: offline, 1: mobile data (also under a VPN), 2: anything else. */
+  @JvmStatic
+  fun networkKind(context: Context): Int {
+    return try {
+      val cm = context.getSystemService(ConnectivityManager::class.java) ?: return 2
+      val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return 0
+      when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+        else -> 2
+      }
+    } catch (_: Throwable) {
+      2
     }
   }
 

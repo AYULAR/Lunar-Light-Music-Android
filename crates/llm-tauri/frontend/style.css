@@ -3465,14 +3465,14 @@ body.is-mobile #searchList .search-row {
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px;
+  gap: 6px;
+  padding: 0 12px;
   border-radius: 15px;
   box-sizing: border-box;
   pointer-events: none;
   color: var(--sub);
   background: rgba(var(--accent-rgb), .12);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   transition: opacity .2s ease;

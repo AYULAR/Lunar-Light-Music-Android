@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use llm_core::{
     AudioCodecPreference, AudioSourceResolver, DspSettings, PlaybackSnapshot, PlaybackStatus,
-    ResolvedAudioStream, Track,
+    ResolvedAudioStream, StreamQuality, Track,
 };
 use llm_storage::{CachedAudioEntry, CachedAudioMeta, DiskLruCache};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -43,8 +43,18 @@ const NO_AB_MS: u64 = u64::MAX;
 const PREFETCH_TTL: Duration = Duration::from_secs(15 * 60);
 const PREFETCH_MAX_ENTRIES: usize = 4;
 
+/// Says whether the device is on mobile data right now, or `None` while offline.
+pub type MobileDataCheck = Box<dyn Fn() -> Option<bool> + Send + Sync>;
+
+/// Whether a saved copy should play. Only a reduced one is ever passed over, and
+/// only when a better one can be fetched; offline it is the only one there is.
+fn cached_copy_is_fine(low_quality: bool, wanted: Option<StreamQuality>) -> bool {
+    !low_quality || wanted != Some(StreamQuality::High)
+}
+
 struct PrefetchedStream {
     resolved: ResolvedAudioStream,
+    quality: StreamQuality,
     fetched_at: Instant,
 }
 
@@ -108,6 +118,10 @@ struct SharedControl {
     ab_a_ms: AtomicU64,
     ab_b_ms: AtomicU64,
     preferred_codec: AtomicU8,
+    /// Stream smaller files while on mobile data.
+    mobile_data_saver: AtomicBool,
+    /// Asked before each track. Unset (desktop): never on mobile data.
+    mobile_data_check: OnceLock<MobileDataCheck>,
     /// Client to download streams with. Unset: a new client per track.
     stream_client: OnceLock<reqwest::Client>,
     /// True while the mixer callback has nothing to output (paused or no track).
@@ -135,6 +149,8 @@ impl SharedControl {
             ab_a_ms: AtomicU64::new(NO_AB_MS),
             ab_b_ms: AtomicU64::new(NO_AB_MS),
             preferred_codec: AtomicU8::new(0),
+            mobile_data_saver: AtomicBool::new(false),
+            mobile_data_check: OnceLock::new(),
             stream_client: OnceLock::new(),
             #[cfg(target_os = "android")]
             output_idle: AtomicBool::new(false),
@@ -465,6 +481,30 @@ impl AudioEngine {
         self.shared.preferred_codec.store(code, Ordering::Relaxed);
     }
 
+    pub fn set_mobile_data_saver(&self, on: bool) {
+        self.shared.mobile_data_saver.store(on, Ordering::Relaxed);
+    }
+
+    /// Called on whichever thread starts a track, so it must be quick and must
+    /// not take locks its callers may hold.
+    pub fn set_mobile_data_check(&self, check: MobileDataCheck) {
+        let _ = self.shared.mobile_data_check.set(check);
+    }
+
+    /// The quality to stream at right now, or `None` while offline.
+    fn wanted_quality(&self) -> Option<StreamQuality> {
+        let on_mobile_data = match self.shared.mobile_data_check.get() {
+            Some(check) => check()?,
+            None => false,
+        };
+        let saver = self.shared.mobile_data_saver.load(Ordering::Relaxed);
+        Some(if on_mobile_data && saver {
+            StreamQuality::DataSaver
+        } else {
+            StreamQuality::High
+        })
+    }
+
     fn current_preferred_codec(&self) -> AudioCodecPreference {
         match self.shared.preferred_codec.load(Ordering::Relaxed) {
             1 => AudioCodecPreference::Opus,
@@ -546,15 +586,20 @@ impl AudioEngine {
         if video_id.is_empty() {
             return;
         }
+        let wanted = self.wanted_quality();
+        let quality = wanted.unwrap_or_default();
         if let Some(ref dc) = self.disk_cache {
-            if dc.contains(&video_id) {
+            if dc
+                .peek(&video_id)
+                .is_some_and(|m| cached_copy_is_fine(m.low_quality, wanted))
+            {
                 return;
             }
         }
         {
             let mut pc = self.prefetch_cache.lock().unwrap();
             pc.retain(|_, v| v.fetched_at.elapsed() < PREFETCH_TTL);
-            if pc.contains_key(&video_id) {
+            if pc.get(&video_id).is_some_and(|p| p.quality == quality) {
                 return;
             }
         }
@@ -572,7 +617,7 @@ impl AudioEngine {
 
         self.rt.spawn(async move {
             let vid = video_id.clone();
-            let resolved = Self::resolve_with_fallback(&resolver, &vid, pref).await;
+            let resolved = Self::resolve_with_fallback(&resolver, &vid, pref, quality).await;
             if let Ok(stream) = resolved {
                 let mut pc = prefetch_cache.lock().unwrap();
                 pc.retain(|_, v| v.fetched_at.elapsed() < PREFETCH_TTL);
@@ -591,6 +636,7 @@ impl AudioEngine {
                     video_id.clone(),
                     PrefetchedStream {
                         resolved: stream,
+                        quality,
                         fetched_at: Instant::now(),
                     },
                 );
@@ -603,12 +649,14 @@ impl AudioEngine {
         resolver: &Arc<dyn AudioSourceResolver>,
         video_id: &str,
         pref: AudioCodecPreference,
+        quality: StreamQuality,
     ) -> Result<ResolvedAudioStream, String> {
         let prefer_aac_first = pref == AudioCodecPreference::Aac;
         let first_res = {
             let res_clone = Arc::clone(resolver);
             let vid = video_id.to_string();
-            tokio::task::spawn_blocking(move || res_clone.resolve(&vid, prefer_aac_first)).await
+            tokio::task::spawn_blocking(move || res_clone.resolve(&vid, prefer_aac_first, quality))
+                .await
         };
         match first_res {
             Ok(Ok(stream)) => Ok(stream),
@@ -616,7 +664,7 @@ impl AudioEngine {
                 let res_clone = Arc::clone(resolver);
                 let vid = video_id.to_string();
                 match tokio::task::spawn_blocking(move || {
-                    res_clone.resolve(&vid, !prefer_aac_first)
+                    res_clone.resolve(&vid, !prefer_aac_first, quality)
                 })
                 .await
                 {
@@ -657,9 +705,15 @@ impl AudioEngine {
         let crossfade_frames = fade_secs as u64 * out_rate as u64;
         let session_id = self.begin_loading_session(track.clone(), crossfade_frames);
 
+        let wanted = self.wanted_quality();
+        let quality = wanted.unwrap_or_default();
+
         // 1. Check disk LRU cache first for instant playback (< 0.2s)
         if let Some(ref dc) = self.disk_cache {
-            if let Some(entry) = dc.get(&track.id) {
+            if let Some(entry) = dc
+                .get(&track.id)
+                .filter(|e| cached_copy_is_fine(e.meta.low_quality, wanted))
+            {
                 Self::start_cached_file_session(
                     &self.state,
                     &self.shared,
@@ -678,7 +732,9 @@ impl AudioEngine {
         let prefetched = {
             let mut pc = self.prefetch_cache.lock().unwrap();
             pc.retain(|_, v| v.fetched_at.elapsed() < PREFETCH_TTL);
-            pc.remove(&track.id).map(|p| p.resolved)
+            pc.remove(&track.id)
+                .filter(|p| p.quality == quality)
+                .map(|p| p.resolved)
         };
         if let Some(resolved) = prefetched {
             Self::start_resolved_session(
@@ -691,6 +747,7 @@ impl AudioEngine {
                 session_id,
                 track,
                 resolved,
+                quality,
                 self.disk_cache.clone(),
                 Arc::clone(&self.resolver),
             );
@@ -709,13 +766,14 @@ impl AudioEngine {
 
         let pref = self.current_preferred_codec();
         let task = self.rt.spawn(async move {
-            let resolved = match Self::resolve_with_fallback(&resolver, &track.id, pref).await {
-                Ok(stream) => stream,
-                Err(err) => {
-                    Self::set_session_error(&state_arc, session_id, err);
-                    return;
-                }
-            };
+            let resolved =
+                match Self::resolve_with_fallback(&resolver, &track.id, pref, quality).await {
+                    Ok(stream) => stream,
+                    Err(err) => {
+                        Self::set_session_error(&state_arc, session_id, err);
+                        return;
+                    }
+                };
 
             Self::start_resolved_session(
                 &state_arc,
@@ -727,6 +785,7 @@ impl AudioEngine {
                 session_id,
                 track,
                 resolved,
+                quality,
                 disk_cache,
                 resolver,
             );
@@ -927,6 +986,7 @@ impl AudioEngine {
         session_id: u64,
         track: Track,
         resolved: ResolvedAudioStream,
+        quality: StreamQuality,
         disk_cache: Option<Arc<DiskLruCache>>,
         resolver: Arc<dyn AudioSourceResolver>,
     ) {
@@ -972,13 +1032,14 @@ impl AudioEngine {
             ext_hint: resolved.ext_hint.clone(),
             size: 0,
             last_accessed_ms: 0,
+            low_quality: quality == StreamQuality::DataSaver,
         };
 
         let refresh_vid = track.id.clone();
         let refresh_prefer_aac = !resolved.is_opus;
         let refresh_shared = Arc::clone(shared);
         let refresher: StreamRefreshFn = Arc::new(move || {
-            let r = resolver.resolve_for_retry(&refresh_vid, refresh_prefer_aac)?;
+            let r = resolver.resolve_for_retry(&refresh_vid, refresh_prefer_aac, quality)?;
             let new_http = Self::stream_http(&refresh_shared, &r.headers)?;
             Ok(RefreshedStream {
                 url: r.url,
@@ -2422,6 +2483,7 @@ mod tests {
             &self,
             _video_id: &str,
             _prefer_aac: bool,
+            _quality: StreamQuality,
         ) -> Result<ResolvedAudioStream, String> {
             Err("unused in tests".to_string())
         }
@@ -2438,6 +2500,15 @@ mod tests {
             duration_secs: None,
             thumbnail_url: None,
         }
+    }
+
+    #[test]
+    fn reduced_copies_are_replaced_only_when_better_can_be_fetched() {
+        assert!(cached_copy_is_fine(false, Some(StreamQuality::DataSaver)));
+        assert!(cached_copy_is_fine(false, Some(StreamQuality::High)));
+        assert!(cached_copy_is_fine(true, Some(StreamQuality::DataSaver)));
+        assert!(cached_copy_is_fine(true, None));
+        assert!(!cached_copy_is_fine(true, Some(StreamQuality::High)));
     }
 
     #[test]

@@ -140,6 +140,34 @@ pub fn set_android_high_refresh_rate(on: bool) {
     }
 }
 
+/// Whether Android is on mobile data, or `None` while offline. An unknown
+/// network counts as not mobile.
+pub fn is_on_mobile_data() -> Option<bool> {
+    let Some(handles) = bridge() else {
+        return Some(false);
+    };
+    let Ok(mut env) = handles.vm.attach_current_thread() else {
+        return Some(false);
+    };
+    let cls: &JClass = handles.bridge_class.as_obj().into();
+    let kind = env
+        .call_static_method(
+            cls,
+            "networkKind",
+            "(Landroid/content/Context;)I",
+            &[JValue::Object(handles.context.as_obj())],
+        )
+        .and_then(|v| v.i());
+    match kind {
+        Ok(0) => None,
+        Ok(k) => Some(k == 1),
+        Err(_) => {
+            let _ = env.exception_clear();
+            Some(false)
+        }
+    }
+}
+
 pub fn read_android_login_cookies() -> Result<String, String> {
     let handles = bridge().ok_or("JNI を利用できません")?;
     let mut env = handles

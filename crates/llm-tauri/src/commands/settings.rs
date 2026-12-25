@@ -131,6 +131,9 @@ pub fn set_settings(app: AppHandle, state: State<'_, Arc<TauriAppState>>, patch:
                     _ => AudioCodecPreference::Auto,
                 };
             }
+            if let Some(b) = obj.get("mobileDataSaver").and_then(|v| v.as_bool()) {
+                g.settings.mobile_data_saver = b;
+            }
             if let Some(s) = obj.get("startView").and_then(|v| v.as_str()) {
                 g.settings.start_view = if s == "player" {
                     "player".to_string()

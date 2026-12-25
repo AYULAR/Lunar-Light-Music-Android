@@ -519,6 +519,9 @@ pub fn run() {
             engine.set_volume(initial_settings.volume);
             engine.apply_dsp_settings(initial_settings.dsp_settings());
             engine.set_preferred_codec(initial_settings.preferred_codec);
+            engine.set_mobile_data_saver(initial_settings.mobile_data_saver);
+            #[cfg(target_os = "android")]
+            engine.set_mobile_data_check(Box::new(android_media::is_on_mobile_data));
             if !initial_settings.audio_output_device.trim().is_empty() {
                 if let Err(e) =
                     engine.set_output_device(Some(initial_settings.audio_output_device.clone()))

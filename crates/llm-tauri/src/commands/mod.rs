@@ -32,6 +32,7 @@ pub(super) fn save_settings_and_apply(state: &TauriAppState) {
         state.engine.set_volume(s.volume);
         state.engine.apply_dsp_settings(s.dsp_settings());
         state.engine.set_preferred_codec(s.preferred_codec);
+        state.engine.set_mobile_data_saver(s.mobile_data_saver);
     }
     if let Some(ref store) = state.settings_store {
         let _save_guard = SAVE_LOCK.lock().unwrap();
@@ -91,6 +92,7 @@ pub(super) fn settings_to_js(s: &llm_core::AppSettings) -> Value {
     let mut map = serde_json::Map::new();
     map.insert("theme".into(), json!(theme));
     map.insert("preferredCodec".into(), json!(preferred_codec));
+    map.insert("mobileDataSaver".into(), json!(s.mobile_data_saver));
     map.insert("startView".into(), json!(s.start_view));
     map.insert("showSplash".into(), json!(s.show_splash));
     map.insert("toastEnabled".into(), json!(s.toast_enabled));

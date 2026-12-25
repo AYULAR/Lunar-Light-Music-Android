@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use llm_core::{
     parse_lrc, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, AudioSourceResolver,
     HomeFeed, LyricsData, PlaylistDetail, PlaylistSummary, ResolvedAudioStream, SearchFilter,
-    SearchGroups, SearchResultItem, SearchResults, Track,
+    SearchGroups, SearchResultItem, SearchResults, StreamQuality, Track, DATA_SAVER_MAX_BPS,
 };
 use rustypipe::client::RustyPipe;
 use rustypipe::model::richtext::ToPlaintext;
@@ -339,7 +339,12 @@ impl YtDlpResolver {
 }
 
 impl AudioSourceResolver for YtDlpResolver {
-    fn resolve(&self, video_id: &str, prefer_aac: bool) -> Result<ResolvedAudioStream, String> {
+    fn resolve(
+        &self,
+        video_id: &str,
+        prefer_aac: bool,
+        _quality: StreamQuality,
+    ) -> Result<ResolvedAudioStream, String> {
         self.resolve_inner(video_id, prefer_aac, true)
     }
 
@@ -347,6 +352,7 @@ impl AudioSourceResolver for YtDlpResolver {
         &self,
         video_id: &str,
         prefer_aac: bool,
+        _quality: StreamQuality,
     ) -> Result<ResolvedAudioStream, String> {
         self.resolve_inner(video_id, prefer_aac, true)
     }
@@ -442,9 +448,46 @@ fn parse_u64_json(v: Option<&serde_json::Value>) -> Option<u64> {
 }
 
 /// Selects the best direct-URL audio format from a YouTube InnerTube `/player` JSON payload.
+/// Opus, AAC, bits per second.
+type StreamInfo = (bool, bool, u64);
+
+/// Picks a stream by codec preference and quality.
+fn pick_audio_stream<'a, T>(
+    streams: &'a [T],
+    prefer_aac: bool,
+    quality: StreamQuality,
+    info: impl Fn(&T) -> StreamInfo,
+) -> Option<&'a T> {
+    let bps = |s: &&T| info(s).2;
+    let best_within = |max_bps: u64| {
+        let best_of = |want: fn(StreamInfo) -> bool| {
+            streams
+                .iter()
+                .filter(|s| want(info(s)) && bps(s) <= max_bps)
+                .max_by_key(bps)
+        };
+        let (first, second): (fn(StreamInfo) -> bool, fn(StreamInfo) -> bool) = if prefer_aac {
+            (|i| i.1, |i| i.0)
+        } else {
+            (|i| i.0, |i| i.1)
+        };
+        best_of(first)
+            .or_else(|| best_of(second))
+            .or_else(|| best_of(|_| true))
+    };
+    match quality {
+        StreamQuality::High => best_within(u64::MAX),
+        // Nothing small enough: the smallest there is.
+        StreamQuality::DataSaver => {
+            best_within(DATA_SAVER_MAX_BPS).or_else(|| streams.iter().min_by_key(bps))
+        }
+    }
+}
+
 pub fn select_innertube_audio_format(
     payload: &serde_json::Value,
     prefer_aac: bool,
+    quality: StreamQuality,
 ) -> Option<InnerTubeAudioFormat> {
     let formats = payload
         .get("streamingData")?
@@ -482,29 +525,14 @@ pub fn select_innertube_audio_format(
         })
         .collect();
 
-    let rank = |f: &&InnerTubeAudioFormat| {
-        if f.average_bitrate > 0 {
+    pick_audio_stream(&candidates, prefer_aac, quality, |f| {
+        let bps = if f.average_bitrate > 0 {
             f.average_bitrate
         } else {
             f.bitrate
-        }
-    };
-
-    if prefer_aac {
-        candidates
-            .iter()
-            .filter(|f| f.is_aac)
-            .max_by_key(rank)
-            .or_else(|| candidates.iter().filter(|f| f.is_opus).max_by_key(rank))
-            .or_else(|| candidates.iter().max_by_key(rank))
-    } else {
-        candidates
-            .iter()
-            .filter(|f| f.is_opus)
-            .max_by_key(rank)
-            .or_else(|| candidates.iter().filter(|f| f.is_aac).max_by_key(rank))
-            .or_else(|| candidates.iter().max_by_key(rank))
-    }
+        };
+        (f.is_opus, f.is_aac, bps)
+    })
     .cloned()
 }
 
@@ -559,6 +587,7 @@ async fn resolve_via_innertube_client(
     http: &reqwest::Client,
     video_id: &str,
     prefer_aac: bool,
+    quality: StreamQuality,
     cfg: InnerTubeClientCfg,
     visitor_data: Option<&str>,
 ) -> Result<ResolvedAudioStream, String> {
@@ -624,7 +653,7 @@ async fn resolve_via_innertube_client(
         }
     }
 
-    let fmt = select_innertube_audio_format(&payload, prefer_aac)
+    let fmt = select_innertube_audio_format(&payload, prefer_aac, quality)
         .ok_or_else(|| format!("{} returned no direct audio URLs", cfg.label))?;
 
     let probe_range = select_stream_probe_range(fmt.size);
@@ -774,40 +803,21 @@ impl RustyPipeResolver {
 pub fn select_rustypipe_audio_stream(
     streams: &[rustypipe::model::AudioStream],
     prefer_aac: bool,
+    quality: StreamQuality,
 ) -> Option<&rustypipe::model::AudioStream> {
     use rustypipe::model::AudioCodec;
 
-    let is_opus = |s: &&rustypipe::model::AudioStream| {
-        s.codec == AudioCodec::Opus || s.mime.to_ascii_lowercase().contains("opus")
-    };
-    let is_aac = |s: &&rustypipe::model::AudioStream| {
-        s.codec == AudioCodec::Mp4a
-            || s.mime.to_ascii_lowercase().contains("mp4a")
-            || s.mime.to_ascii_lowercase().contains("aac")
-    };
-    let rank = |s: &&rustypipe::model::AudioStream| {
-        if s.average_bitrate > 0 {
+    pick_audio_stream(streams, prefer_aac, quality, |s| {
+        let mime = s.mime.to_ascii_lowercase();
+        let is_opus = s.codec == AudioCodec::Opus || mime.contains("opus");
+        let is_aac = s.codec == AudioCodec::Mp4a || mime.contains("mp4a") || mime.contains("aac");
+        let bps = if s.average_bitrate > 0 {
             s.average_bitrate
         } else {
             s.bitrate
-        }
-    };
-
-    if prefer_aac {
-        streams
-            .iter()
-            .filter(is_aac)
-            .max_by_key(rank)
-            .or_else(|| streams.iter().filter(is_opus).max_by_key(rank))
-            .or_else(|| streams.iter().max_by_key(rank))
-    } else {
-        streams
-            .iter()
-            .filter(is_opus)
-            .max_by_key(rank)
-            .or_else(|| streams.iter().filter(is_aac).max_by_key(rank))
-            .or_else(|| streams.iter().max_by_key(rank))
-    }
+        };
+        (is_opus, is_aac, bps as u64)
+    })
 }
 
 impl AudioSourceResolver for RustyPipeResolver {
@@ -816,7 +826,12 @@ impl AudioSourceResolver for RustyPipeResolver {
         let _ = self.get_or_fetch_visitor_data();
     }
 
-    fn resolve(&self, video_id: &str, prefer_aac: bool) -> Result<ResolvedAudioStream, String> {
+    fn resolve(
+        &self,
+        video_id: &str,
+        prefer_aac: bool,
+        quality: StreamQuality,
+    ) -> Result<ResolvedAudioStream, String> {
         use rustypipe::client::ClientType;
         use rustypipe::model::{AudioCodec, AudioFormat};
 
@@ -837,6 +852,7 @@ impl AudioSourceResolver for RustyPipeResolver {
                 &http,
                 &vid,
                 prefer_aac,
+                quality,
                 INNERTUBE_VISIONOS_CLIENT,
                 vd.as_deref(),
             )) {
@@ -863,6 +879,7 @@ impl AudioSourceResolver for RustyPipeResolver {
                 &http,
                 &vid,
                 prefer_aac,
+                quality,
                 cfg,
                 vd.as_deref(),
             )) {
@@ -889,7 +906,7 @@ impl AudioSourceResolver for RustyPipeResolver {
                 errors.join("; ")
             })?;
 
-        let stream = select_rustypipe_audio_stream(&player.audio_streams, prefer_aac)
+        let stream = select_rustypipe_audio_stream(&player.audio_streams, prefer_aac, quality)
             .ok_or_else(|| "rustypipe returned no playable audio streams".to_string())?;
 
         let is_opus =
@@ -937,9 +954,10 @@ impl AudioSourceResolver for RustyPipeResolver {
         &self,
         video_id: &str,
         prefer_aac: bool,
+        quality: StreamQuality,
     ) -> Result<ResolvedAudioStream, String> {
         self.invalidate_visitor_data();
-        self.resolve(video_id, prefer_aac)
+        self.resolve(video_id, prefer_aac, quality)
     }
 }
 
@@ -1768,20 +1786,50 @@ mod tests {
         ];
 
         assert_eq!(
-            select_rustypipe_audio_stream(&streams, false).unwrap().itag,
+            select_rustypipe_audio_stream(&streams, false, StreamQuality::High)
+                .unwrap()
+                .itag,
             251
         );
         assert_eq!(
-            select_rustypipe_audio_stream(&streams, true).unwrap().itag,
+            select_rustypipe_audio_stream(&streams, true, StreamQuality::High)
+                .unwrap()
+                .itag,
             140
         );
+    }
+
+    #[test]
+    fn data_saver_stays_under_the_limit_then_takes_the_smallest() {
+        // (opus, aac, bps), as YouTube offers them.
+        let all = [
+            (false, true, 48_813),
+            (false, true, 129_502),
+            (true, false, 46_234),
+            (true, false, 61_149),
+            (true, false, 128_930),
+        ];
+        let pick = |list: &[(bool, bool, u64)], aac, q| {
+            pick_audio_stream(list, aac, q, |s| *s).map(|s| s.2)
+        };
+        assert_eq!(pick(&all, false, StreamQuality::DataSaver), Some(61_149));
+        assert_eq!(pick(&all, true, StreamQuality::DataSaver), Some(48_813));
+        assert_eq!(pick(&all, false, StreamQuality::High), Some(128_930));
+        // The other codec is better than going over the limit.
+        assert_eq!(
+            pick(&all[1..4], true, StreamQuality::DataSaver),
+            Some(61_149)
+        );
+        let big = [(true, false, 128_930), (false, true, 129_502)];
+        assert_eq!(pick(&big, true, StreamQuality::DataSaver), Some(128_930));
+        assert_eq!(pick(&[], false, StreamQuality::DataSaver), None);
     }
 
     #[test]
     fn select_rustypipe_audio_stream_falls_back_and_handles_empty() {
         use rustypipe::model::{AudioCodec, AudioFormat};
 
-        assert!(select_rustypipe_audio_stream(&[], false).is_none());
+        assert!(select_rustypipe_audio_stream(&[], false, StreamQuality::High).is_none());
 
         let only_aac = vec![sample_stream(
             140,
@@ -1792,7 +1840,7 @@ mod tests {
             128_000,
         )];
         assert_eq!(
-            select_rustypipe_audio_stream(&only_aac, false)
+            select_rustypipe_audio_stream(&only_aac, false, StreamQuality::High)
                 .unwrap()
                 .itag,
             140
@@ -1807,7 +1855,7 @@ mod tests {
             150_000,
         )];
         assert_eq!(
-            select_rustypipe_audio_stream(&only_opus, true)
+            select_rustypipe_audio_stream(&only_opus, true, StreamQuality::High)
                 .unwrap()
                 .itag,
             251
@@ -1850,13 +1898,13 @@ mod tests {
             }
         });
 
-        let opus = select_innertube_audio_format(&payload, false).unwrap();
+        let opus = select_innertube_audio_format(&payload, false, StreamQuality::High).unwrap();
         assert_eq!(opus.url, "https://example.com/opus");
         assert!(opus.is_opus);
         assert_eq!(opus.size, Some(4_605_080));
         assert_eq!(opus.duration_ms, Some(281_521));
 
-        let aac = select_innertube_audio_format(&payload, true).unwrap();
+        let aac = select_innertube_audio_format(&payload, true, StreamQuality::High).unwrap();
         assert_eq!(aac.url, "https://example.com/aac");
         assert!(aac.is_aac);
         assert_eq!(aac.size, Some(4_557_665));

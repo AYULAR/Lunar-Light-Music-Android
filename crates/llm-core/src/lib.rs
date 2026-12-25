@@ -58,6 +58,20 @@ pub enum AudioCodecPreference {
     Aac,
 }
 
+/// How large an audio stream to pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StreamQuality {
+    /// The best stream of the preferred codec.
+    #[default]
+    High,
+    /// A stream of at most [`DATA_SAVER_MAX_BPS`], for mobile data.
+    DataSaver,
+}
+
+/// Upper bound for [`StreamQuality::DataSaver`], in bits per second. YouTube's
+/// usual steps are about 50, 60 and 130 kbps, so this takes the 60 kbps one.
+pub const DATA_SAVER_MAX_BPS: u64 = 80_000;
+
 /// Visualizer rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum VizStyle {
@@ -189,6 +203,8 @@ pub struct AppSettings {
     pub auto_check_updates: bool,
     // Tauri v2 full settings parity
     pub preferred_codec: AudioCodecPreference,
+    /// Pick smaller audio streams while Android is on mobile data.
+    pub mobile_data_saver: bool,
     pub start_view: String,
     pub show_splash: bool,
     pub toast_enabled: bool,
@@ -277,6 +293,7 @@ impl Default for AppSettings {
             key_bindings: BTreeMap::new(),
             auto_check_updates: true,
             preferred_codec: AudioCodecPreference::Auto,
+            mobile_data_saver: false,
             start_view: "home".to_string(),
             show_splash: false,
             toast_enabled: true,
@@ -649,7 +666,13 @@ pub struct ResolvedAudioStream {
 
 /// Resolves a YouTube video ID to a direct playable audio stream URL.
 pub trait AudioSourceResolver: Send + Sync {
-    fn resolve(&self, video_id: &str, prefer_aac: bool) -> Result<ResolvedAudioStream, String>;
+    /// `quality` may be ignored by implementations that never run on mobile data.
+    fn resolve(
+        &self,
+        video_id: &str,
+        prefer_aac: bool,
+        quality: StreamQuality,
+    ) -> Result<ResolvedAudioStream, String>;
 
     /// Re-resolves a stream URL after an HTTP 403 / expiration error.
     /// Implementations may prefer unauthenticated extraction to bypass
@@ -658,8 +681,9 @@ pub trait AudioSourceResolver: Send + Sync {
         &self,
         video_id: &str,
         prefer_aac: bool,
+        quality: StreamQuality,
     ) -> Result<ResolvedAudioStream, String> {
-        self.resolve(video_id, prefer_aac)
+        self.resolve(video_id, prefer_aac, quality)
     }
 
     /// Fetches what every resolve needs ahead of time, so the first track the

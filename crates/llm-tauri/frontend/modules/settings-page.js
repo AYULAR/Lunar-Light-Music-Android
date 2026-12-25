@@ -491,6 +491,13 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     onChange: (val) => { st.preferredCodec = val; saveSettingsPatch({ preferredCodec: val }); }
   });
   codecRow.appendChild(codecSelect.el);
+  if (isMobile) {
+    toggle(general, 'モバイル通信時は音質を下げる', st.mobileDataSaver === true, (v) => { st.mobileDataSaver = v; saveSettingsPatch({ mobileDataSaver: v }); });
+    const saverNote = document.createElement('p');
+    saverNote.className = 'modal-status';
+    saverNote.textContent = 'モバイル通信のあいだに読み込む曲を約60kbpsにして、通信量をおよそ半分に抑えます。保存済みの曲はそのままの音質で再生します。';
+    general.appendChild(saverNote);
+  }
   toggle(general, '曲切り替え時にOS通知', !!st.notifyOnTrackChange, (v) => { st.notifyOnTrackChange = v; saveSettingsPatch({ notifyOnTrackChange: v }); });
   general.lastElementChild.classList.add('desktop-only-setting');
   toggle(general, 'メディアキー（アプリ外でも有効）', !!st.mediaKeys, (v) => { st.mediaKeys = v; saveSettingsPatch({ mediaKeys: v }); });

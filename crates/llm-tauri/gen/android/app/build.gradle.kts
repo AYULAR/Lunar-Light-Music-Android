@@ -37,6 +37,14 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        // scripts/build-android.sh --bench: installs beside the real app, so measuring
+        // never touches its login or history.
+        if (System.getenv("LLM_ANDROID_BENCH") == "1") {
+            applicationIdSuffix = ".bench"
+            manifestPlaceholders["appLabel"] = "Lunar Bench"
+        } else {
+            manifestPlaceholders["appLabel"] = "@string/app_name"
+        }
     }
     signingConfigs {
         if (keystoreProperties.containsKey("storeFile")) {

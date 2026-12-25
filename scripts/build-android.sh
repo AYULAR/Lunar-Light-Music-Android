@@ -3,11 +3,17 @@ set -euo pipefail
 
 # Usage: build-android.sh [--release] [extra tauri args]
 #   default    debug APK
+#   --bench    the release build as a separate app ("Lunar Bench") with WebView
+#              devtools on, for measuring on a phone that has the real app
 #   --release  optimized APK; signed when the file named by
 #              ANDROID_KEYSTORE_PROPERTIES exists (default: ~/.tauri/lunar-light-music-android.properties)
 BUILD_ARGS=(--debug)
 if [[ "${1:-}" == "--release" ]]; then
   BUILD_ARGS=()
+  shift
+elif [[ "${1:-}" == "--bench" ]]; then
+  BUILD_ARGS=(--features tauri/devtools)
+  export LLM_ANDROID_BENCH=1
   shift
 fi
 

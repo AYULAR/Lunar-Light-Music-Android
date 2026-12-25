@@ -134,18 +134,22 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
       canvas.style.width = `${cssW}px`;
       canvas.style.height = `${cssH}px`;
     }
-    const backingW = isMobile ? Math.max(1, Math.round(cssW * 0.5)) : cssW;
-    const backingH = isMobile ? Math.max(1, Math.round(cssH * 0.5)) : cssH;
+    // Mobile draws in half-size logical units, but at the screen's pixel density so edges stay sharp.
+    const density = isMobile ? Math.min(3, window.devicePixelRatio || 1) : 1;
+    const backingW = Math.max(1, Math.round(cssW * density));
+    const backingH = Math.max(1, Math.round(cssH * density));
     const sizeChanged = canvas.width !== backingW || canvas.height !== backingH;
     const offsetChanged = left !== cachedLeft || top !== cachedTop;
-    // Cap visualizer backing store at DPR 1 (0.5x on mobile): soft blurred glow bars need no supersampling.
-    vizCanvasW = backingW;
-    vizCanvasH = backingH;
+    // Desktop caps the backing store at DPR 1: soft blurred glow bars need no supersampling.
+    vizCanvasW = isMobile ? Math.max(1, Math.round(cssW * 0.5)) : cssW;
+    vizCanvasH = isMobile ? Math.max(1, Math.round(cssH * 0.5)) : cssH;
     cachedLeft = left;
     cachedTop = top;
     if (sizeChanged) {
       canvas.width = backingW;
       canvas.height = backingH;
+      // Resizing resets the context, so the logical-to-device scale is set again here.
+      if (isMobile && ctx) ctx.setTransform(backingW / vizCanvasW, 0, 0, backingH / vizCanvasH, 0, 0);
     }
     if (sizeChanged || offsetChanged) {
       cachedGradKey = '';

@@ -2556,6 +2556,12 @@ body.is-mobile .queue-draggable * {
   body.is-mobile .q-eq i, body.is-mobile .search-row .eq i {
     background: linear-gradient(to top, rgba(var(--accent-rgb), .6), rgb(var(--accent-rgb)));
     animation: none !important;
+    transform: translateY(64%);
+  }
+  /* The bars slide down behind the lower edge. */
+  body.is-mobile .q-eq, body.is-mobile .search-row .eq { overflow: hidden; }
+  body.is-mobile:not(.playing) .q-eq i, body.is-mobile:not(.playing) .search-row .eq i {
+    transition: transform .4s ease-out;
   }
   #pullMeter {
     position: absolute;

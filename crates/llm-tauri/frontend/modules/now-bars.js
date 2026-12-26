@@ -1,32 +1,36 @@
 /**
  * The three small bars beside the playing song in lists, on phones. They look like an
- * equalizer but do not listen to the music: each bar plays its own fixed pattern of
- * hits. A phone redraws the whole screen for every change, so they take ten steps a
- * second instead of animating at the screen's rate, and only while they can be seen.
+ * equalizer but do not listen to the music: each bar glides through its own fixed loop
+ * of heights. A phone redraws the whole screen for every change, so they take fifteen
+ * steps a second (every fourth frame) instead of animating at the screen's rate, and
+ * only while they can be seen.
  */
-export const STEP_MS = 100;
-const FLOOR = 0.16;
+export const STEP_MS = 1000 / 15;
 
-/** A loop of bar heights: up at once on each hit ([step, height]), then falling. */
-function pattern(length, hits, fall) {
-  const at = new Map(hits);
+/** A loop of heights through `[steps, height]` moves, each one easing in and out. */
+function glide(moves) {
   const out = [];
-  let h = 0;
-  // Twice around, so that the loop closes on what was still falling at its end.
-  for (let i = 0; i < length * 2; i++) {
-    h = Math.max(at.get(i % length) || 0, h * fall);
-    out[i % length] = Math.round((FLOOR + (1 - FLOOR) * h) * 100) / 100;
+  let from = moves[moves.length - 1][1];
+  for (const [steps, to] of moves) {
+    for (let i = 1; i <= steps; i++) {
+      const eased = (1 - Math.cos((Math.PI * i) / steps)) / 2;
+      out.push(Math.round((from + (to - from) * eased) * 100) / 100);
+    }
+    from = to;
   }
   return out;
 }
 
-// Like bass, voice and cymbals: one steady, one off the beat, one short and busy. All
-// share a beat of five steps, and their loops differ in length so they rarely line up.
+// Quicker up than down, never twice the same height in a row. The loops differ in
+// length (5 to 6 seconds), so together they take minutes to repeat.
 export const PATTERNS = [
-  pattern(40, [[0, 1], [5, 0.62], [10, 0.9], [15, 0.55], [18, 0.7], [20, 1], [25, 0.6], [30, 0.86], [35, 0.72], [38, 0.5]], 0.7),
-  pattern(35, [[2, 0.6], [5, 0.95], [9, 0.45], [13, 0.75], [15, 1], [21, 0.55], [25, 0.88], [28, 0.66], [32, 0.4]], 0.78),
-  pattern(45, [[0, 0.5], [3, 0.8], [5, 0.42], [8, 0.68], [12, 0.92], [15, 0.4], [18, 0.74], [22, 0.5], [25, 0.85], [28, 0.45], [33, 0.96], [36, 0.55], [40, 0.7], [43, 0.4]], 0.56)
+  glide([[3, 0.82], [5, 0.34], [4, 0.6], [5, 0.26], [3, 0.94], [6, 0.42], [3, 0.7], [5, 0.3], [4, 0.86], [4, 0.5], [3, 0.66], [6, 0.22], [4, 0.76], [6, 0.38], [3, 0.58], [5, 0.28]]),
+  glide([[4, 0.7], [4, 0.46], [3, 1], [6, 0.36], [4, 0.78], [5, 0.52], [3, 0.88], [7, 0.3], [4, 0.64], [4, 0.44], [4, 0.96], [6, 0.4], [3, 0.72], [5, 0.24], [4, 0.84], [5, 0.48]]),
+  glide([[3, 0.56], [4, 0.24], [3, 0.74], [5, 0.4], [3, 0.62], [4, 0.2], [4, 0.88], [5, 0.32], [3, 0.5], [4, 0.28], [3, 0.8], [6, 0.18], [3, 0.6], [4, 0.36], [4, 0.7], [5, 0.26], [3, 0.46], [4, 0.22], [4, 0.66], [5, 0.3]])
 ];
+
+/** Moved down behind the edge rather than squeezed, so that the round top keeps its shape. */
+const lowered = (height) => `translateY(${Math.round((1 - height) * 100)}%)`;
 
 export function createNowBars({ root }) {
   const seen = new Map(); // bars element -> on screen
@@ -51,7 +55,7 @@ export function createNowBars({ root }) {
     if (!els.length) { settle(); return; }
     step++;
     for (const el of els) {
-      PATTERNS.forEach((p, i) => { if (el.children[i]) el.children[i].style.transform = `scaleY(${p[step % p.length]})`; });
+      PATTERNS.forEach((p, i) => { if (el.children[i]) el.children[i].style.transform = lowered(p[step % p.length]); });
     }
   }
 

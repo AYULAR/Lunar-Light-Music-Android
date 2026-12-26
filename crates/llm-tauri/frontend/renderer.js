@@ -1182,10 +1182,17 @@ let localPlaylists = [];
 const libraryToggleOverrides = new Map();
 let currentPageDescription = '';
 let myPlaylistsError = '';
+let myPlaylistsAt = 0;
+// For a page that only needs to know whether its playlist is in the library.
+async function refreshMyPlaylistsForPage() {
+  if (document.body.classList.contains('is-mobile') && Date.now() - myPlaylistsAt < 180_000) return;
+  await refreshMyPlaylists();
+}
 async function refreshMyPlaylists() {
   const res = await window.lunar.listMyPlaylists().catch((err) => ({ ok: false, error: (err && err.message) || '読み込み失敗', items: [] }));
   if (res && res.ok && Array.isArray(res.items)) {
     myPlaylistsError = '';
+    myPlaylistsAt = Date.now();
     const serverIds = new Set(res.items.map((i) => barePlId(i.id)));
     localPlaylists = localPlaylists.filter((lp) => !serverIds.has(barePlId(lp.id)));
     myPlaylists = [...res.items, ...localPlaylists];
@@ -1952,7 +1959,7 @@ const libraryViews = createLibraryViews({
   restorePageScroll,
   hasSavedPageScroll,
   updateManageBtn,
-  refreshMyPlaylists,
+  refreshMyPlaylists: refreshMyPlaylistsForPage,
   renderSettingsPage,
   renderStatsPage,
   showToast,

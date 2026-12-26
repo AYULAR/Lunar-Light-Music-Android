@@ -29,16 +29,23 @@ const MOBILE_PAGE_CACHE_TTL_MS = {
 // On mobile the cover and the title of these scroll away with their list.
 const INLINE_HERO_KINDS = new Set(['playlist', 'artist', 'album']);
 const PAGE_CACHE_MAX_AGE_MS = 30 * 60_000;
-// Mobile shows an old home feed or playlist at once and replaces it when the fresh one arrives.
+// Mobile shows an old one of these at once and replaces it when the fresh one arrives.
 const MOBILE_STALE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const PAGE_CACHE_LS_PREFIX = 'llm_page_cache_v1:';
 const PAGE_CACHE_LS_MAX_BYTES = 1_500_000;
-// localStorage is small and shared with the other pages, so only recent playlists stay in it.
-const PLAYLIST_LS_MAX_CHARS = 500_000;
-const PLAYLIST_LS_KEEP = 6;
-const PLAYLIST_LS_ORDER_KEY = 'llm_page_cache_playlists';
+const MOBILE_STALE_KINDS = new Set(['home', 'playlist', 'album', 'artist']);
+// localStorage is small and shared with the other pages, so only the recent ones of these stay in it.
+const RECENT_PAGE_KINDS = new Set(['playlist', 'album', 'artist']);
+const RECENT_PAGE_MAX_CHARS = 500_000;
+const RECENT_PAGES_KEEP = 40;
+const RECENT_PAGES_MAX_CHARS = 2_500_000;
+const RECENT_PAGES_KEY = 'llm_page_cache_playlists';
+// Playlists loaded before they are tapped: only their first page, and only in memory.
+const PREFETCH_DWELL_MS = 500;
+const PREFETCH_PARALLEL = 2;
+const PREFETCH_KEEP = 30;
 const PERSIST_CACHE_KINDS = new Set(['home', 'library']);
-const MOBILE_PERSIST_CACHE_KINDS = new Set(['home', 'library', 'history', 'stats', 'playlist']);
+const MOBILE_PERSIST_CACHE_KINDS = new Set(['home', 'library', 'history', 'stats', 'playlist', 'album', 'artist']);
 
 function isMobileViewport() {
   return document.body && document.body.classList.contains('is-mobile');
@@ -51,7 +58,7 @@ function shouldPersistCacheKind(kind) {
 }
 
 function cacheMaxAge(kind) {
-  return (kind === 'home' || kind === 'playlist') && isMobileViewport() ? MOBILE_STALE_MAX_AGE_MS : PAGE_CACHE_MAX_AGE_MS;
+  return MOBILE_STALE_KINDS.has(kind) && isMobileViewport() ? MOBILE_STALE_MAX_AGE_MS : PAGE_CACHE_MAX_AGE_MS;
 }
 
 function pageFingerprint(page) {
@@ -144,18 +151,19 @@ export function createLibraryViews(deps) {
     try {
       const raw = JSON.stringify({ at: entry.at, res: entry.res });
       if (raw.length > PAGE_CACHE_LS_MAX_BYTES) return;
-      if (kind === 'playlist') {
-        if (raw.length > PLAYLIST_LS_MAX_CHARS) {
+      const recent = RECENT_PAGE_KINDS.has(kind);
+      if (recent) {
+        if (raw.length > RECENT_PAGE_MAX_CHARS) {
           localStorage.removeItem(PAGE_CACHE_LS_PREFIX + key);
           return;
         }
-        keepRecentPlaylists(key, PLAYLIST_LS_KEEP);
+        keepRecentPages(key, raw.length, RECENT_PAGES_MAX_CHARS);
       }
       try {
         localStorage.setItem(PAGE_CACHE_LS_PREFIX + key, raw);
       } catch {
-        // Full: give up the older playlists rather than this page.
-        keepRecentPlaylists(kind === 'playlist' ? key : '', kind === 'playlist' ? 1 : 0);
+        // Full: give up the older pages rather than this one.
+        keepRecentPages(recent ? key : '', raw.length, 0);
         localStorage.setItem(PAGE_CACHE_LS_PREFIX + key, raw);
       }
     } catch {
@@ -163,15 +171,70 @@ export function createLibraryViews(deps) {
     }
   }
 
-  // Moves `key` to the front of the stored playlists and drops all but `keep` of them.
-  function keepRecentPlaylists(key, keep) {
+  // Moves `key` to the front of the stored pages and drops the oldest beyond `maxChars`.
+  function keepRecentPages(key, chars, maxChars) {
     let order = [];
-    try { order = JSON.parse(localStorage.getItem(PLAYLIST_LS_ORDER_KEY)) || []; } catch { /* start over */ }
-    order = order.filter((k) => k !== key);
-    if (key) order.unshift(key);
-    for (const old of order.splice(keep)) localStorage.removeItem(PAGE_CACHE_LS_PREFIX + old);
-    localStorage.setItem(PLAYLIST_LS_ORDER_KEY, JSON.stringify(order));
+    try { order = JSON.parse(localStorage.getItem(RECENT_PAGES_KEY)) || []; } catch { /* start over */ }
+    const kept = key ? [[key, chars]] : [];
+    let total = key ? chars : 0;
+    for (const entry of order) {
+      // v0.2.7 stored the keys alone.
+      const [k, size] = Array.isArray(entry)
+        ? entry
+        : [entry, (localStorage.getItem(PAGE_CACHE_LS_PREFIX + entry) || '').length];
+      if (k === key) continue;
+      total += size;
+      if (total > maxChars || kept.length >= RECENT_PAGES_KEEP) localStorage.removeItem(PAGE_CACHE_LS_PREFIX + k);
+      else kept.push([k, size]);
+    }
+    localStorage.setItem(RECENT_PAGES_KEY, JSON.stringify(kept));
   }
+
+  const prefetched = new Map();
+  const prefetchQueue = [];
+  let prefetchRunning = 0;
+
+  function runPrefetchQueue() {
+    while (prefetchRunning < PREFETCH_PARALLEL && prefetchQueue.length) {
+      const { id, card } = prefetchQueue.shift();
+      const key = `playlist:${id}`;
+      if (!card.isConnected || prefetched.has(key) || pageCache.has(key)) continue;
+      if (localStorage.getItem(PAGE_CACHE_LS_PREFIX + key) !== null) continue;
+      prefetchRunning++;
+      const entry = { at: Date.now(), promise: null };
+      entry.promise = window.lunar.prefetchPlaylist(id).catch(() => null).then((res) => {
+        prefetchRunning--;
+        const ok = !!(res && res.ok && res.page);
+        if (!ok && prefetched.get(key) === entry) prefetched.delete(key);
+        runPrefetchQueue();
+        return ok ? res : null;
+      });
+      prefetched.set(key, entry);
+      if (prefetched.size > PREFETCH_KEEP) prefetched.delete(prefetched.keys().next().value);
+    }
+  }
+
+  // Each prefetched page is handed out once: opening it fills in the rest and caches it.
+  function takePrefetched(key) {
+    const entry = prefetched.get(key);
+    prefetched.delete(key);
+    return entry && Date.now() - entry.at < MOBILE_PAGE_CACHE_TTL_MS.playlist ? entry.promise : null;
+  }
+
+  const prefetchTimers = new WeakMap();
+  const prefetchObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+        for (const { target, isIntersecting } of entries) {
+          clearTimeout(prefetchTimers.get(target));
+          if (!isIntersecting) continue;
+          prefetchTimers.set(target, setTimeout(() => {
+            prefetchObserver.unobserve(target);
+            prefetchQueue.push({ id: target.dataset.vid, card: target });
+            runPrefetchQueue();
+          }, PREFETCH_DWELL_MS));
+        }
+      }, { threshold: 0.5 })
+    : null;
 
   let cacheEpoch = 0;
 
@@ -179,6 +242,7 @@ export function createLibraryViews(deps) {
     cacheEpoch++;
     if (!prefix) {
       pageCache.clear();
+      prefetched.clear();
       try {
         const toRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
@@ -191,8 +255,10 @@ export function createLibraryViews(deps) {
       }
       return;
     }
-    for (const k of [...pageCache.keys()]) {
-      if (k === prefix || k.startsWith(prefix)) pageCache.delete(k);
+    for (const cache of [pageCache, prefetched]) {
+      for (const k of [...cache.keys()]) {
+        if (k.startsWith(prefix)) cache.delete(k);
+      }
     }
     try {
       const toRemove = [];
@@ -389,6 +455,7 @@ export function createLibraryViews(deps) {
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
     });
+    if (item.kind === 'playlist' && item.id && prefetchObserver && isMobileViewport()) prefetchObserver.observe(btn);
     return btn;
   }
 
@@ -978,7 +1045,8 @@ export function createLibraryViews(deps) {
       }
       const first = { res: null, waiting: onFirst ? [onFirst] : [] };
       const startEpoch = cacheEpoch;
-      const promise = factory()
+      const early = kind === 'playlist' && !opts.force ? takePrefetched(cacheKey) : null;
+      const promise = (early ? early.then((res) => res || factory()) : factory())
         .catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }))
         .then((res) => {
           if (!res || !res.ok || !res.page || !res.page.more) return res;
@@ -1051,7 +1119,7 @@ export function createLibraryViews(deps) {
         startFetch().then(async (res) => {
           if (!res || !res.ok || res.incomplete) return;
           if (seq !== getNavSeq()) return;
-          if (mobileDiff && (kind === 'home' || kind === 'playlist')) {
+          if (mobileDiff && MOBILE_STALE_KINDS.has(kind)) {
             // Never swap the feed under a finger or away from where the user has
             // scrolled to: the fresh one is cached and shown on the next visit.
             while (pageTouched) await new Promise((r) => setTimeout(r, 150));

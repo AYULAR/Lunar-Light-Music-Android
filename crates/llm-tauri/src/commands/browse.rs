@@ -548,6 +548,19 @@ pub async fn open_playlist_rest(
     Ok(json!({ "ok": true, "complete": complete, "items": items, "subtitle": subtitle }))
 }
 
+/// `open_playlist` ahead of the tap. Does nothing on mobile data or offline.
+#[tauri::command]
+pub async fn prefetch_playlist(
+    state: State<'_, Arc<TauriAppState>>,
+    id: String,
+) -> Result<Value, String> {
+    #[cfg(target_os = "android")]
+    if crate::android_media::is_on_mobile_data() != Some(false) {
+        return Ok(json!({ "ok": false }));
+    }
+    open_playlist(state, id).await
+}
+
 #[tauri::command]
 pub async fn open_playlist(
     state: State<'_, Arc<TauriAppState>>,

@@ -227,9 +227,19 @@ export function createLyricsPanel(deps) {
       updateActive(true);
       return;
     }
-    renderSkeleton();
+    // Mobile usually has them stored already: then nothing else is shown first.
+    let skeletonTimer = 0;
+    if (document.body.classList.contains('is-mobile')) {
+      els.sidePanelBody.textContent = '';
+      skeletonTimer = setTimeout(() => {
+        if (seq === getPanelSeq() && getPanelType() === 'lyrics') renderSkeleton();
+      }, 120);
+    } else {
+      renderSkeleton();
+    }
     const res = await window.lunar.getLyrics(info.videoId, info.title, info.artist, info.durationSec)
       .catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
+    clearTimeout(skeletonTimer);
     if (seq !== getPanelSeq() || getPanelType() !== 'lyrics') return;
     if (!res || !res.ok) {
       els.sidePanelStatus.textContent = `歌詞の取得に失敗しました: ${(res && res.error) || '不明なエラー'}`;

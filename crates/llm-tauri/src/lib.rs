@@ -3,6 +3,8 @@ mod android_media;
 mod commands;
 #[cfg_attr(not(mobile), allow(dead_code))]
 mod home_feed;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod lyrics_cache;
 #[cfg(target_os = "linux")]
 mod mpris;
 #[cfg(target_os = "windows")]
@@ -574,6 +576,8 @@ pub fn run() {
                 mpris_task: Mutex::new(None),
                 search_cache: Mutex::new(Vec::new()),
                 search_rest: Mutex::new(None),
+                lyrics_cache: cfg!(target_os = "android")
+                    .then(|| lyrics_cache::LyricsCache::new(paths.cache_dir.join("lyrics"))),
                 inner: Mutex::new(InnerState {
                     settings: initial_settings.clone(),
                     queue: QueueState::new(),
@@ -835,6 +839,8 @@ pub fn run() {
                 #[cfg(target_os = "windows")]
                 let mut smtc_ctrl = smtc::SmtcController::init(&app_handle, Arc::clone(&state_arc));
                 #[cfg(target_os = "android")]
+                let mut lyrics_ahead = lyrics_cache::LyricsAhead::default();
+                #[cfg(target_os = "android")]
                 let mut android_media_ctrl = android_media::AndroidMediaController::init(
                     app_handle.clone(),
                     Arc::clone(&state_arc),
@@ -986,6 +992,15 @@ pub fn run() {
                             );
                         }
                     }
+
+                    #[cfg(target_os = "android")]
+                    lyrics_ahead.tick(
+                        &state_arc,
+                        snap.current_track.as_ref(),
+                        is_playing,
+                        snap.position_secs,
+                        snap.duration_secs,
+                    );
 
                     // Last.fm scrobbling (now-playing at >=3s, scrobble at threshold)
                     state_arc.lastfm.lock().unwrap().on_tick(

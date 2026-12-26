@@ -623,7 +623,12 @@ pub async fn prefetch_page(
     if crate::android_media::is_on_mobile_data() != Some(false) {
         return Ok(json!({ "ok": false }));
     }
-    open_playlist(state, id).await
+    match kind.as_str() {
+        "playlist" => open_playlist(state, id).await,
+        "album" => open_album(state, id).await,
+        "artist" => open_artist(state, id).await,
+        _ => Ok(json!({ "ok": false })),
+    }
 }
 
 #[tauri::command]
@@ -727,6 +732,30 @@ pub async fn get_lyrics(
     artist: String,
     duration: f64,
 ) -> Result<Value, String> {
+    Ok(lyrics_for(state.inner(), &id, &title, &artist, duration).await)
+}
+
+pub(crate) async fn lyrics_for(
+    state: &Arc<TauriAppState>,
+    id: &str,
+    title: &str,
+    artist: &str,
+    duration: f64,
+) -> Value {
+    let fetch = fetch_lyrics_json(state, id, title, artist, duration);
+    match &state.lyrics_cache {
+        Some(cache) => cache.get_or_fetch(id, fetch).await,
+        None => fetch.await,
+    }
+}
+
+async fn fetch_lyrics_json(
+    state: &Arc<TauriAppState>,
+    id: &str,
+    title: &str,
+    artist: &str,
+    duration: f64,
+) -> Value {
     let dur = if duration > 0.0 {
         Some(duration.round() as u64)
     } else {
@@ -734,7 +763,7 @@ pub async fn get_lyrics(
     };
     match state
         .ytm
-        .fetch_lyrics(&id, &title, &artist, dur, cfg!(mobile))
+        .fetch_lyrics(id, title, artist, dur, cfg!(mobile))
         .await
     {
         Ok(data) if !data.synced.is_empty() => {
@@ -743,20 +772,20 @@ pub async fn get_lyrics(
                 .iter()
                 .map(|l| json!({ "t": l.time_secs, "text": l.text }))
                 .collect();
-            Ok(json!({
+            json!({
                 "ok": true,
                 "synced": synced,
                 "lines": data.synced.iter().map(|l| l.text.clone()).collect::<Vec<_>>(),
                 "source": data.source,
-            }))
+            })
         }
-        Ok(data) if !data.plain.is_empty() => Ok(json!({
+        Ok(data) if !data.plain.is_empty() => json!({
             "ok": true,
             "lines": data.plain,
             "source": data.source,
-        })),
-        Ok(_) => Ok(json!({ "ok": false, "error": "歌詞が見つかりませんでした" })),
-        Err(e) => Ok(json!({ "ok": false, "error": e })),
+        }),
+        Ok(_) => json!({ "ok": false, "error": "歌詞が見つかりませんでした" }),
+        Err(e) => json!({ "ok": false, "error": e }),
     }
 }
 

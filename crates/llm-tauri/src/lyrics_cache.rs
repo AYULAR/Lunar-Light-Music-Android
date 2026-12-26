@@ -1,0 +1,162 @@
+//! Lyrics kept on disk, and fetched while a song plays so that they are there when
+//! the lyrics are opened. Android only.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use llm_core::{is_valid_video_id, Track};
+use serde_json::Value;
+
+use crate::state::TauriAppState;
+
+const KEEP: usize = 500;
+/// Lyrics without times are asked for again after this long: timed ones may exist by then.
+const PLAIN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+
+pub struct LyricsCache {
+    dir: PathBuf,
+    /// One lock per song being fetched, so that it is asked for once.
+    busy: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl LyricsCache {
+    pub fn new(dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        Self {
+            dir,
+            busy: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn path(&self, id: &str) -> Option<PathBuf> {
+        is_valid_video_id(id).then(|| self.dir.join(format!("{id}.json")))
+    }
+
+    pub fn get(&self, id: &str) -> Option<Value> {
+        let path = self.path(id)?;
+        let value: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        if value.get("synced").is_none() {
+            let saved = std::fs::metadata(&path).ok()?.modified().ok()?;
+            if saved.elapsed().unwrap_or_default() > PLAIN_TTL {
+                return None;
+            }
+        }
+        Some(value)
+    }
+
+    pub fn put(&self, id: &str, value: &Value) {
+        let Some(path) = self.path(id) else { return };
+        // Written aside first, so that a killed app leaves no half file.
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, value.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+        self.drop_oldest();
+    }
+
+    fn drop_oldest(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        let mut files: Vec<(SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        if files.len() <= KEEP {
+            return;
+        }
+        files.sort();
+        for (_, path) in &files[..files.len() - KEEP] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The stored lyrics, or what `fetch` finds, which is stored when it is `ok`.
+    pub async fn get_or_fetch<F>(&self, id: &str, fetch: F) -> Value
+    where
+        F: std::future::Future<Output = Value>,
+    {
+        let lock = Arc::clone(self.busy.lock().unwrap().entry(id.to_string()).or_default());
+        let _guard = lock.lock().await;
+        let value = match self.get(id) {
+            Some(found) => found,
+            None => {
+                let value = fetch.await;
+                if value["ok"] == true {
+                    self.put(id, &value);
+                }
+                value
+            }
+        };
+        self.busy.lock().unwrap().remove(id);
+        value
+    }
+}
+
+/// Decides when the playing song's lyrics are fetched ahead.
+#[derive(Default)]
+pub struct LyricsAhead {
+    done_for: String,
+}
+
+impl LyricsAhead {
+    /// Skipped songs are left alone: only one that has played for a few seconds counts.
+    const AFTER_SECS: f64 = 5.0;
+
+    pub fn tick(
+        &mut self,
+        state: &Arc<TauriAppState>,
+        track: Option<&Track>,
+        playing: bool,
+        position_secs: f64,
+        duration_secs: f64,
+    ) {
+        let Some(track) = track.filter(|t| playing && t.id != self.done_for) else {
+            return;
+        };
+        if position_secs < Self::AFTER_SECS {
+            return;
+        }
+        self.done_for = track.id.clone();
+        if !is_valid_video_id(&track.id) {
+            return;
+        }
+        let state = Arc::clone(state);
+        let (id, title) = (track.id.clone(), track.title.clone());
+        let artist = track.artists.join(", ");
+        state.rt.clone().spawn(async move {
+            crate::commands::lyrics_for(&state, &id, &title, &artist, duration_secs).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn found_lyrics_are_fetched_once_and_misses_again() {
+        let dir = std::env::temp_dir().join(format!("llm-lyrics-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = LyricsCache::new(dir.clone());
+        let id = "dQw4w9WgXcQ";
+        let miss = cache
+            .get_or_fetch(id, async { json!({ "ok": false }) })
+            .await;
+        assert_eq!(miss["ok"], false);
+        assert!(cache.get(id).is_none());
+        let found = json!({ "ok": true, "synced": [{ "t": 1.0, "text": "a" }], "lines": ["a"] });
+        cache.get_or_fetch(id, async { found.clone() }).await;
+        let again = cache
+            .get_or_fetch(id, async { panic!("fetched twice") })
+            .await;
+        assert_eq!(again, found);
+        assert!(cache.busy.lock().unwrap().is_empty());
+        cache.put("../evil", &found);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

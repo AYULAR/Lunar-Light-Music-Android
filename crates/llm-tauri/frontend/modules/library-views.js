@@ -40,7 +40,7 @@ const RECENT_PAGE_MAX_CHARS = 500_000;
 const RECENT_PAGES_KEEP = 40;
 const RECENT_PAGES_MAX_CHARS = 2_500_000;
 const RECENT_PAGES_KEY = 'llm_page_cache_playlists';
-// Playlists loaded before they are tapped: only their first page, and only in memory.
+// Pages loaded before they are tapped: a playlist's first page only, and only in memory.
 const PREFETCH_DWELL_MS = 500;
 const PREFETCH_PARALLEL = 2;
 const PREFETCH_KEEP = 30;

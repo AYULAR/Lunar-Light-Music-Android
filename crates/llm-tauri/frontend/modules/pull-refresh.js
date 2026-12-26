@@ -1,7 +1,8 @@
 /**
  * Pull down at the top of a page to load it again (mobile).
  *
- * The whole page follows the finger, header included, and uncovers a small spinner.
+ * The whole page follows the finger, header included, and uncovers an equalizer: dots
+ * spread from the middle and rise into bars, which play while the page is loading.
  * While the list is at its top the CSS leaves only downward scrolling to the browser
  * (`at-top`), so every listener here can be passive and scrolling is never held up.
  */
@@ -22,12 +23,29 @@ export function pullProgress(offset) {
   return Math.max(0, Math.min(1, offset / PULL_TRIGGER));
 }
 
+const BARS = [0.5, 0.82, 1, 0.7, 0.44];
+const BAR_GAP = 8;
+const BAR_FLAT = 0.15;
+
+/** Where bar `i` stands and how tall it is (0-1) at `progress`: the middle ones lead. */
+export function barPose(i, progress) {
+  const side = i - (BARS.length - 1) / 2;
+  const spread = 1 - (1 - Math.min(1, progress / 0.55)) ** 3;
+  const from = 0.3 + Math.abs(side) * 0.12;
+  const t = Math.max(0, Math.min(1, (progress - from) / (1 - from)));
+  // Overshoots a little before it settles.
+  const rise = t ? 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2 : 0;
+  return { x: side * BAR_GAP * spread, height: BAR_FLAT + (BARS[i] - BAR_FLAT) * rise };
+}
+
 export function installPullRefresh({ page, container, canPull, refresh }) {
-  const spinner = document.createElement('div');
-  spinner.id = 'pullSpinner';
-  spinner.setAttribute('aria-hidden', 'true');
-  spinner.hidden = true;
-  page.before(spinner);
+  const meter = document.createElement('div');
+  meter.id = 'pullMeter';
+  meter.setAttribute('aria-hidden', 'true');
+  const bars = BARS.map(() => meter.appendChild(document.createElement('i')));
+  bars.forEach((bar, i) => bar.style.setProperty('--x', `${barPose(i, 1).x}px`));
+  meter.hidden = true;
+  page.before(meter);
 
   let startX = 0;
   let startY = 0;
@@ -42,22 +60,28 @@ export function installPullRefresh({ page, container, canPull, refresh }) {
   const draw = () => {
     frame = 0;
     const progress = pullProgress(offset);
-    page.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : '';
-    spinner.style.transform = `translate3d(-50%, ${offset / 2 - 11}px, 0) rotate(${progress * 270}deg)`;
-    spinner.style.opacity = String(progress);
+    // Not `transform`: the page's entry animation keeps holding that one.
+    page.style.translate = offset ? `0 ${offset}px` : '';
+    meter.style.transform = `translate3d(-50%, ${offset / 2 - 12}px, 0)`;
+    meter.style.opacity = String(Math.min(1, progress * 2.5));
+    meter.classList.toggle('ready', progress >= 1 || mode === 'busy');
+    bars.forEach((bar, k) => {
+      const { x, height } = barPose(k, mode === 'busy' ? 1 : progress);
+      bar.style.transform = `translate3d(${x}px, 0, 0) scaleY(${height})`;
+    });
   };
 
   const settle = (to) => {
     cancelAnimationFrame(frame);
     clearTimeout(settleTimer);
     page.classList.add('pull-settle');
-    spinner.classList.add('pull-settle');
+    meter.classList.add('pull-settle');
     offset = to;
     draw();
     settleTimer = setTimeout(() => {
       page.classList.remove('pull-settle');
-      spinner.classList.remove('pull-settle');
-      if (!offset) spinner.hidden = true;
+      meter.classList.remove('pull-settle');
+      if (!offset) meter.hidden = true;
     }, SETTLE_MS);
   };
 
@@ -80,9 +104,9 @@ export function installPullRefresh({ page, container, canPull, refresh }) {
       startY += 8;
       clearTimeout(settleTimer);
       page.classList.remove('pull-settle');
-      spinner.classList.remove('pull-settle');
-      spinner.style.top = `${page.offsetTop}px`;
-      spinner.hidden = false;
+      meter.classList.remove('pull-settle');
+      meter.style.top = `${page.offsetTop}px`;
+      meter.hidden = false;
     }
     offset = pullOffset(e.touches[0].clientY - startY);
     if (!frame) frame = requestAnimationFrame(draw);
@@ -97,11 +121,11 @@ export function installPullRefresh({ page, container, canPull, refresh }) {
     }
     mode = 'busy';
     settle(HOLD_AT);
-    spinner.classList.add('loading');
+    meter.classList.add('loading');
     try {
       await refresh();
     } finally {
-      spinner.classList.remove('loading');
+      meter.classList.remove('loading');
       mode = 'idle';
       settle(0);
       markTop();

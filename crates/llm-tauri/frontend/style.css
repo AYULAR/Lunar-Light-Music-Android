@@ -2530,26 +2530,34 @@ body.is-mobile .queue-draggable * {
   body.is-mobile #pageSections.at-top .card-carousel {
     touch-action: pan-x pan-down;
   }
-  #pullSpinner {
+  #pullMeter {
     position: absolute;
     left: 50%;
-    width: 22px;
-    height: 22px;
+    width: 40px;
+    height: 24px;
     pointer-events: none;
   }
-  #pullSpinner[hidden] { display: none; }
-  /* A layer of its own turns, so that it stays where the spinner was put. */
-  #pullSpinner::before {
-    content: '';
+  #pullMeter[hidden] { display: none; }
+  #pullMeter i {
     position: absolute;
-    inset: 0;
-    border: 2px solid var(--line);
-    border-top-color: var(--accent);
-    border-radius: 50%;
+    left: calc(50% - 2px);
+    width: 4px;
+    height: 24px;
+    border-radius: 2px;
+    background: linear-gradient(to top, rgba(var(--accent-rgb), .5), rgb(var(--accent-rgb)));
+    opacity: .6;
+    transition: opacity .18s ease;
   }
-  #pullSpinner.loading::before { animation: pullSpin .8s linear infinite; }
-  body.is-mobile .pull-settle { transition: transform .28s var(--ease-out), opacity .28s ease; }
-  @keyframes pullSpin { to { transform: rotate(360deg); } }
+  #pullMeter.ready i { opacity: 1; }
+  #pullMeter.pull-settle i { transition: transform .28s var(--ease-out), opacity .28s ease; }
+  /* A wave running outwards; each bar starts tall, as letting go has left it. */
+  #pullMeter.loading i { animation: pullMeterPlay .84s cubic-bezier(.45, 0, .55, 1) infinite; }
+  #pullMeter.loading i:nth-child(2), #pullMeter.loading i:nth-child(4) { animation-delay: .1s; }
+  #pullMeter.loading i:nth-child(1), #pullMeter.loading i:nth-child(5) { animation-delay: .2s; }
+  body.is-mobile .pull-settle { transition: translate .28s var(--ease-out), transform .28s var(--ease-out), opacity .28s ease; }
+  @keyframes pullMeterPlay {
+    50% { transform: translate3d(var(--x), 0, 0) scaleY(.24); }
+  }
   /* A page that is put back was already introduced: it is simply there. */
   body.is-mobile #pageView #pageSections .kept .search-row,
   body.is-mobile #pageView #pageSections .kept .card-item,

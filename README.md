@@ -30,6 +30,13 @@
 
 This is the Android port of [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music), the desktop client for Windows / macOS / Linux. It shares the desktop app's Rust audio engine and UI, adapted for phones.
 
+### Screenshots
+
+| | Player | Home | Queue | Playlist |
+| --- | --- | --- | --- | --- |
+| Dark | <img src="docs/screenshots/dark-player.webp" alt="Player (Dark)" width="180"> | <img src="docs/screenshots/dark-home.webp" alt="Home (Dark)" width="180"> | <img src="docs/screenshots/dark-queue.webp" alt="Queue (Dark)" width="180"> | <img src="docs/screenshots/dark-playlist.webp" alt="Playlist (Dark)" width="180"> |
+| Light | <img src="docs/screenshots/light-player.webp" alt="Player (Light)" width="180"> | <img src="docs/screenshots/light-home.webp" alt="Home (Light)" width="180"> | <img src="docs/screenshots/light-queue.webp" alt="Queue (Light)" width="180"> | <img src="docs/screenshots/light-playlist.webp" alt="Playlist (Light)" width="180"> |
+
 ### Download
 
 Get the APK from [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-Android/releases).
@@ -72,6 +79,13 @@ node --test tests/frontend/*.test.mjs  # frontend unit & IPC contract tests
 ## 日本語
 
 Windows / macOS / Linux 向けデスクトップクライアント [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music) の Android 版です。Rust 製のオーディオエンジンと UI をデスクトップ版と共有し、スマートフォン向けに調整しています。
+
+### スクリーンショット
+
+| | 拡大プレイヤー | ホーム | キュー | プレイリスト |
+| --- | --- | --- | --- | --- |
+| ダーク | <img src="docs/screenshots/dark-player.webp" alt="拡大プレイヤー (ダーク)" width="180"> | <img src="docs/screenshots/dark-home.webp" alt="ホーム (ダーク)" width="180"> | <img src="docs/screenshots/dark-queue.webp" alt="キュー (ダーク)" width="180"> | <img src="docs/screenshots/dark-playlist.webp" alt="プレイリスト (ダーク)" width="180"> |
+| ライト | <img src="docs/screenshots/light-player.webp" alt="拡大プレイヤー (ライト)" width="180"> | <img src="docs/screenshots/light-home.webp" alt="ホーム (ライト)" width="180"> | <img src="docs/screenshots/light-queue.webp" alt="キュー (ライト)" width="180"> | <img src="docs/screenshots/light-playlist.webp" alt="プレイリスト (ライト)" width="180"> |
 
 ### ダウンロード
 

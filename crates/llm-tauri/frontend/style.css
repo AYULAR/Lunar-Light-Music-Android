@@ -2530,6 +2530,11 @@ body.is-mobile .queue-draggable * {
   body.is-mobile #pageSections.at-top .card-carousel {
     touch-action: pan-x pan-down;
   }
+  /* now-bars.js moves these in steps; an animation would redraw the screen 60 times a second. */
+  body.is-mobile .q-eq i, body.is-mobile .search-row .eq i {
+    background: linear-gradient(to top, rgba(var(--accent-rgb), .6), rgb(var(--accent-rgb)));
+    animation: none !important;
+  }
   #pullMeter {
     position: absolute;
     left: 50%;

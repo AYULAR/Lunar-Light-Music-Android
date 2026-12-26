@@ -9,6 +9,7 @@ import {
   makeStars, startAmbientClock, updateLunarPhase
 } from './modules/ambient.js';
 import { createModalController } from './modules/modal.js';
+import { createNowBars } from './modules/now-bars.js';
 import { createVisualizer } from './modules/visualizer.js';
 import { renderSettingsPage as renderSettingsPageView, updateSettingsUpdaterUI } from './modules/settings-page.js';
 import { renderStatsPage as renderStatsPageView } from './modules/stats-page.js';
@@ -291,6 +292,8 @@ const viz = createVisualizer({
 });
 const { syncVizState, applyVisualizer: rawApplyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
+// Null on desktop, whose lists keep their CSS animation.
+const nowBars = isMobileUi() ? createNowBars({ root: document.body }) : null;
 
 const syncBackendVizActive = () => {
   const want = document.body.classList.contains('viz-on')
@@ -309,6 +312,7 @@ const syncBackendUiState = () => {
   if (typeof window.lunar.setUiHidden === 'function') {
     window.lunar.setUiHidden(!!document.hidden).catch(() => {});
   }
+  if (nowBars) nowBars.refresh();
   syncBackendVizActive();
 };
 document.addEventListener('visibilitychange', syncBackendUiState);
@@ -2279,6 +2283,7 @@ window.lunar.onState((s) => {
   const playingForUi = playing || isLoading;
   document.body.classList.toggle('playing', playingForUi);
   viz.setPlaying(isPlayingState);
+  if (nowBars) nowBars.refresh();
   currentPlaybackHasError = !!s.error;
   setText(els.status, s.error
     ? `エラー: ${s.error}`

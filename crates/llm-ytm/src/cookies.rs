@@ -1760,7 +1760,7 @@ fn generate_cpn() -> String {
     format!("{:016x}", nanos)
 }
 
-fn extract_runs_text(val: Option<&Value>) -> String {
+pub(crate) fn extract_runs_text(val: Option<&Value>) -> String {
     let Some(v) = val else {
         return String::new();
     };
@@ -1777,7 +1777,7 @@ fn extract_runs_text(val: Option<&Value>) -> String {
     String::new()
 }
 
-fn extract_last_thumbnail(val: Option<&Value>) -> Option<String> {
+pub(crate) fn extract_last_thumbnail(val: Option<&Value>) -> Option<String> {
     val?.pointer("/musicThumbnailRenderer/thumbnail/thumbnails")
         .or_else(|| val?.get("thumbnails"))
         .and_then(|v| v.as_array())
@@ -2483,7 +2483,7 @@ fn extract_set_video_id(r: &Value) -> Option<String> {
     None
 }
 
-fn parse_list_item_track(r: &Value) -> Option<Track> {
+pub(crate) fn parse_list_item_track(r: &Value) -> Option<Track> {
     let vid = extract_video_id_from_list_item(r);
     if vid.is_empty() {
         return None;

@@ -1,8 +1,10 @@
+mod artist;
 pub mod cookies;
 pub mod download;
 pub mod guest;
 mod lyrics;
 pub mod sponsorblock;
+mod visitor;
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -967,6 +969,7 @@ impl AudioSourceResolver for RustyPipeResolver {
 pub struct YtmClient {
     rp: RustyPipe,
     http: reqwest::Client,
+    visitor: visitor::SavedVisitor,
 }
 
 #[derive(Deserialize)]
@@ -1076,7 +1079,11 @@ impl YtmClient {
             .user_agent("LunarLightMusic/0.1 (unofficial desktop client)")
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-        Ok(Self { rp, http })
+        Ok(Self {
+            rp,
+            http,
+            visitor: Default::default(),
+        })
     }
 
     /// Returns a cloned handle to the underlying `RustyPipe` client so callers
@@ -1093,7 +1100,6 @@ impl YtmClient {
         }
 
         let res = self
-            .rp
             .query()
             .music_search_tracks(trimmed)
             .await
@@ -1110,7 +1116,7 @@ impl YtmClient {
         videos: bool,
         max_pages: usize,
     ) -> Result<Vec<Track>, String> {
-        let q = self.rp.query();
+        let q = self.query();
         let mut res = if videos {
             q.music_search_videos(query).await
         } else {
@@ -1151,7 +1157,7 @@ impl YtmClient {
         query: &str,
         max_pages: usize,
     ) -> Result<Vec<AlbumSummary>, String> {
-        let q = self.rp.query();
+        let q = self.query();
         let mut res = q
             .music_search_albums(query)
             .await
@@ -1191,7 +1197,7 @@ impl YtmClient {
         query: &str,
         max_pages: usize,
     ) -> Result<Vec<PlaylistSummary>, String> {
-        let q = self.rp.query();
+        let q = self.query();
         let mut res = q
             .music_search_playlists(query, true)
             .await
@@ -1236,7 +1242,6 @@ impl YtmClient {
             return Ok((Vec::new(), Vec::new()));
         }
         let res = self
-            .rp
             .query()
             .music_search_suggestion(trimmed)
             .await
@@ -1265,8 +1270,7 @@ impl YtmClient {
         let videos_f = self.search_tracks_paged(trimmed, true, 2);
         let albums_f = self.search_albums_paged(trimmed, 2);
         let artists_f = async {
-            self.rp
-                .query()
+            self.query()
                 .music_search_artists(trimmed)
                 .await
                 .map(|r| r.items.items.into_iter().map(convert_artist).collect())
@@ -1308,7 +1312,7 @@ impl YtmClient {
             });
         }
 
-        let q = self.rp.query();
+        let q = self.query();
         match filter {
             SearchFilter::All => {
                 let res = q
@@ -1379,9 +1383,9 @@ impl YtmClient {
 
     /// Fetches the Home explore feed (Quick Picks, New Albums, Top Artists, Trending Tracks).
     pub async fn fetch_home_feed(&self) -> Result<HomeFeed, String> {
-        let q_charts = self.rp.query();
-        let q_albums = self.rp.query();
-        let q_videos = self.rp.query();
+        let q_charts = self.query();
+        let q_albums = self.query();
+        let q_videos = self.query();
         let (charts_res, albums_res, videos_res) = tokio::join!(
             q_charts.music_charts(None),
             q_albums.music_new_albums(),
@@ -1435,7 +1439,7 @@ impl YtmClient {
         feed.quick_picks.truncate(12);
 
         if feed.quick_picks.is_empty() {
-            if let Ok(res) = self.rp.query().music_search_tracks("top hits").await {
+            if let Ok(res) = self.query().music_search_tracks("top hits").await {
                 let mut seen: HashSet<String> =
                     feed.quick_picks.iter().map(|t| t.id.clone()).collect();
                 for t in res.items.items.into_iter().take(12) {
@@ -1462,7 +1466,6 @@ impl YtmClient {
     /// Fetches full artist detail page data.
     pub async fn fetch_artist_detail(&self, artist_id: &str) -> Result<ArtistDetail, String> {
         let a = self
-            .rp
             .query()
             .music_artist(artist_id, false)
             .await
@@ -1483,7 +1486,6 @@ impl YtmClient {
     /// Fetches full album detail page data.
     pub async fn fetch_album_detail(&self, album_id: &str) -> Result<AlbumDetail, String> {
         let a = self
-            .rp
             .query()
             .music_album(album_id)
             .await
@@ -1522,7 +1524,6 @@ impl YtmClient {
     /// Fetches full playlist detail page data.
     pub async fn fetch_playlist_detail(&self, playlist_id: &str) -> Result<PlaylistDetail, String> {
         let p = self
-            .rp
             .query()
             .music_playlist(playlist_id)
             .await
@@ -1552,7 +1553,7 @@ impl YtmClient {
             // Prefer exact artist_id match in search results to get a square avatar
             // rather than a wide header banner, without ever matching a different artist.
             if !norm_name.is_empty() {
-                if let Ok(res) = self.rp.query().music_search_artists(artist_name).await {
+                if let Ok(res) = self.query().music_search_artists(artist_name).await {
                     if let Some(a) = res.items.items.iter().find(|a| a.id == id) {
                         if let Some(url) = best_thumbnail(&a.avatar) {
                             return Some((Some(a.id.clone()), url));
@@ -1561,7 +1562,7 @@ impl YtmClient {
                 }
             }
             // Fall back to direct artist lookup by channel ID.
-            if let Ok(detail) = self.rp.query().music_artist(id, false).await {
+            if let Ok(detail) = self.query().music_artist(id, false).await {
                 if let Some(url) = best_thumbnail(&detail.header_image) {
                     return Some((Some(detail.id), url));
                 }
@@ -1573,7 +1574,7 @@ impl YtmClient {
             return None;
         }
         // Without an artist_id, require an exact normalized name match (never `items.first()`).
-        if let Ok(res) = self.rp.query().music_search_artists(artist_name).await {
+        if let Ok(res) = self.query().music_search_artists(artist_name).await {
             if let Some(a) = res
                 .items
                 .items
@@ -1682,7 +1683,7 @@ impl YtmClient {
                 ytm_lyrics_id = self.ytm_lyrics_id(video_id).await;
             }
             if let Some(lyrics_id) = ytm_lyrics_id {
-                if let Ok(ytm_lyrics) = self.rp.query().music_lyrics(lyrics_id).await {
+                if let Ok(ytm_lyrics) = self.query().music_lyrics(lyrics_id).await {
                     let lines: Vec<String> = ytm_lyrics
                         .body
                         .lines()
@@ -1701,7 +1702,7 @@ impl YtmClient {
     }
 
     async fn ytm_lyrics_id(&self, video_id: &str) -> Option<String> {
-        let details = self.rp.query().music_details(video_id).await.ok()?;
+        let details = self.query().music_details(video_id).await.ok()?;
         details.lyrics_id
     }
 

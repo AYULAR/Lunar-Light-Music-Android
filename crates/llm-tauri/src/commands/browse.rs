@@ -406,7 +406,16 @@ pub async fn open_artist(
     state: State<'_, Arc<TauriAppState>>,
     id: String,
 ) -> Result<Value, String> {
-    match state.ytm.fetch_artist_detail(&id).await {
+    let quick = if cfg!(mobile) {
+        state.ytm.fetch_artist_once(&id).await.ok()
+    } else {
+        None
+    };
+    let detail = match quick {
+        Some(a) => Ok(a),
+        None => state.ytm.fetch_artist_detail(&id).await,
+    };
+    match detail {
         Ok(a) => {
             let mut sections = Vec::new();
             if !a.tracks.is_empty() {

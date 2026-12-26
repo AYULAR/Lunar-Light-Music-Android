@@ -430,6 +430,7 @@ pub fn run() {
                     .saturating_mul(1024 * 1024);
                 let resume_playback = initial_settings.resume_playback;
                 let rustypipe_dir = paths.cache_dir.join("rustypipe");
+                let visitor_path = paths.cache_dir.join("visitor_id");
                 let rt_for_resolver = rt_handle.clone();
 
                 let (
@@ -490,6 +491,7 @@ pub fn run() {
                 });
                 let rp_resolver = RustyPipeResolver::with_client(rt_for_resolver, ytm.rustypipe());
                 stream_client = rp_resolver.stream_http_client();
+                ytm.keep_visitor(&rt_handle, visitor_path);
                 let resolver: Arc<dyn AudioSourceResolver> = Arc::new(rp_resolver);
                 startup_trace("mobile parallel init complete");
                 (

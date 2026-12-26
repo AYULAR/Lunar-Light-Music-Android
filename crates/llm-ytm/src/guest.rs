@@ -21,14 +21,26 @@ impl YtmClient {
     async fn post_guest(
         &self,
         endpoint: &str,
+        body: Value,
+        visitor: &str,
+    ) -> Result<Value, String> {
+        self.post_guest_in(endpoint, body, visitor, ("ja", "JP"))
+            .await
+    }
+
+    /// [`Self::post_guest`] with the language and country to answer in.
+    pub(crate) async fn post_guest_in(
+        &self,
+        endpoint: &str,
         mut body: Value,
         visitor: &str,
+        (hl, gl): (&str, &str),
     ) -> Result<Value, String> {
         let mut client = json!({
             "clientName": "WEB_REMIX",
             "clientVersion": WEB_REMIX_CLIENT_VERSION,
-            "hl": "ja",
-            "gl": "JP"
+            "hl": hl,
+            "gl": gl
         });
         if !visitor.is_empty() {
             client["visitorData"] = json!(visitor);

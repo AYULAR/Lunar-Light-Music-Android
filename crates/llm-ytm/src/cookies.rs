@@ -11,6 +11,21 @@ use sha1::{Digest, Sha1};
 use tokio::runtime::Handle;
 
 const YTM_ORIGIN: &str = "https://music.youtube.com";
+/// A phone opens pages minutes apart, and a new connection costs about 0.1 s.
+#[cfg(target_os = "android")]
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(230);
+#[cfg(not(target_os = "android"))]
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The parts of a playlist page that are read here, about a third of the whole answer.
+const PLAYLIST_FIELDS: &str = "header,\
+contents.singleColumnBrowseResultsRenderer,\
+contents.twoColumnBrowseResultsRenderer.tabs,\
+contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.continuations,\
+contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.continuations,\
+contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.contents.continuationItemRenderer,\
+contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.contents.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData)";
+
 pub(crate) const WEB_REMIX_CLIENT_VERSION: &str = "1.20260101.01.00";
 pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -517,6 +532,8 @@ impl AuthenticatedYtmClient {
         Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(12))
+                .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+                .tcp_keepalive(Duration::from_secs(30))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             jar,
@@ -562,12 +579,22 @@ impl AuthenticatedYtmClient {
     }
 
     async fn post_innertube(&self, endpoint: &str, body: Value) -> Result<Value, String> {
+        self.post_innertube_fields(endpoint, body, None).await
+    }
+
+    /// `fields` limits the answer to those parts of it.
+    async fn post_innertube_fields(
+        &self,
+        endpoint: &str,
+        body: Value,
+        fields: Option<&'static str>,
+    ) -> Result<Value, String> {
         let (auth, cookie) = self.auth_headers()?;
         let url = format!(
             "https://music.youtube.com/youtubei/v1/{}?prettyPrint=false",
             endpoint
         );
-        let resp = self
+        let mut req = self
             .http
             .post(&url)
             .header("User-Agent", BROWSER_USER_AGENT)
@@ -579,7 +606,11 @@ impl AuthenticatedYtmClient {
             .header("X-Goog-AuthUser", "0")
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json");
+        if let Some(fields) = fields {
+            req = req.header("X-Goog-FieldMask", fields);
+        }
+        let resp = req
             .body(body.to_string())
             .send()
             .await
@@ -873,14 +904,37 @@ impl AuthenticatedYtmClient {
         &self,
         playlist_id: &str,
     ) -> Result<(YtmPlaylistPage, Option<String>), String> {
+        if cfg!(target_os = "android") {
+            if let Ok(start) = self
+                .fetch_playlist_start_fields(playlist_id, Some(PLAYLIST_FIELDS))
+                .await
+            {
+                // Without these the answer may have a shape the field list doesn't cover.
+                let page = &start.0;
+                let removable = page.owned != Some(true)
+                    || page.tracks.iter().any(|t| t.set_video_id.is_some());
+                if !page.title.is_empty() && !page.tracks.is_empty() && removable {
+                    return Ok(start);
+                }
+            }
+        }
+        self.fetch_playlist_start_fields(playlist_id, None).await
+    }
+
+    async fn fetch_playlist_start_fields(
+        &self,
+        playlist_id: &str,
+        fields: Option<&'static str>,
+    ) -> Result<(YtmPlaylistPage, Option<String>), String> {
         let browse_id = browse_playlist_id(playlist_id);
         let first = self
-            .post_innertube(
+            .post_innertube_fields(
                 "browse",
                 json!({
                     "context": Self::web_remix_context(),
                     "browseId": browse_id
                 }),
+                fields,
             )
             .await?;
 

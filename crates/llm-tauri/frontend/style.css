@@ -2675,6 +2675,12 @@ body.is-mobile .queue-draggable * {
     flex-wrap: wrap;
     gap: 8px;
   }
+  /* As wide as its longest label, so that changing it moves nothing. */
+  body.is-mobile #pageSaveBtn {
+    min-width: 176px;
+    justify-content: center;
+    white-space: nowrap;
+  }
 
   /* Expanded Fullscreen Now Playing (portrait vertical stack) */
   body:not(.is-mobile).expanded #toolbar,

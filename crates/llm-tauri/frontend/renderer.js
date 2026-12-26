@@ -1174,6 +1174,15 @@ const { openModal, closeModal, modalStatus, fieldRow, actionRow, modalButton } =
 /* ---------------- own playlists ---------------- */
 let myPlaylists = [];
 let myPlaylistIds = new Set();
+// Mobile remembers them, so a playlist's header says at once whether it is in the library.
+const MY_PLAYLIST_IDS_KEY = 'lunar-my-playlist-ids';
+function storeMyPlaylistIds() {
+  if (!document.body.classList.contains('is-mobile')) return;
+  try { localStorage.setItem(MY_PLAYLIST_IDS_KEY, JSON.stringify([...myPlaylistIds])); } catch { /* only a hint */ }
+}
+if (document.body.classList.contains('is-mobile')) {
+  try { myPlaylistIds = new Set(JSON.parse(localStorage.getItem(MY_PLAYLIST_IDS_KEY)) || []); } catch { /* start empty */ }
+}
 // Playlists created this session may take a while to show up in the server
 // library listing; keep them locally so they appear in the UI immediately.
 let localPlaylists = [];
@@ -1203,6 +1212,7 @@ async function refreshMyPlaylists() {
       else if (entry.saved) myPlaylistIds.add(pid);
       else myPlaylistIds.delete(pid);
     }
+    storeMyPlaylistIds();
   } else {
     myPlaylistsError = (res && res.error) || '';
   }
@@ -1241,6 +1251,7 @@ async function togglePlaylistLibrary(playlistId, title, artwork) {
     libraryToggleOverrides.set(barePlId(playlistId), { saved: !saved, at: Date.now() });
     if (saved) myPlaylistIds.delete(barePlId(playlistId));
     else myPlaylistIds.add(barePlId(playlistId));
+    storeMyPlaylistIds();
     updateManageBtn();
     showToast({ title: saved ? 'ライブラリから削除しました' : 'ライブラリに追加しました', artist: title || '', artwork: artwork || '' });
     refreshPlaylistsUI();
@@ -1987,7 +1998,14 @@ const libraryViews = createLibraryViews({
 });
 libraryViews.bindEvents();
 const openPage = (...args) => libraryViews.openPage(...args);
-const invalidatePageCache = (...args) => libraryViews.invalidatePageCache(...args);
+const invalidatePageCache = (...args) => {
+  // Everything at once means another account.
+  if (!args[0]) {
+    myPlaylistsAt = 0;
+    try { localStorage.removeItem(MY_PLAYLIST_IDS_KEY); } catch { /* only a hint */ }
+  }
+  return libraryViews.invalidatePageCache(...args);
+};
 const doSearch = (...args) => libraryViews.doSearch(...args);
 const hideSuggestions = () => libraryViews.hideSuggestions();
 

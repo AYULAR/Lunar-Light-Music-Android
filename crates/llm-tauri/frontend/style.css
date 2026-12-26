@@ -1907,6 +1907,10 @@ body.is-mobile .mobile-backdrop-ctx {
 body.is-mobile.light .mobile-backdrop:not([hidden]) {
   background: rgba(20, 18, 32, .28);
 }
+@keyframes pageReturn {
+  from { opacity: .35; transform: translate3d(-14px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes mobileFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -2524,6 +2528,15 @@ body.is-mobile .queue-draggable * {
   body.is-mobile:not(.low-power):not(.reduced-motion) #pageView.hero-inline .card-item {
     animation: mobileFadeIn .18s ease-out both;
     animation-delay: 0s !important;
+  }
+  /* A page that is put back was already introduced: it only slides in as a whole. */
+  body.is-mobile #pageView #pageSections .kept .search-row,
+  body.is-mobile #pageView #pageSections .kept .card-item,
+  body.is-mobile #pageView #pageSections .kept .quick-tile {
+    animation: none;
+  }
+  body.is-mobile:not(.low-power):not(.reduced-motion) #pageSections.page-return {
+    animation: pageReturn .2s var(--ease-out);
   }
   /* Room for the floating mini player, so the last item can scroll clear of it. */
   body.is-mobile.browsing #pageSections,

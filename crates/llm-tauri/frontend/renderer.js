@@ -1958,6 +1958,7 @@ const libraryViews = createLibraryViews({
   pushCurrentNav,
   restorePageScroll,
   hasSavedPageScroll,
+  syncCurrentHighlight: () => syncCurrentHighlight(currentVideoId),
   updateManageBtn,
   refreshMyPlaylists: refreshMyPlaylistsForPage,
   renderSettingsPage,

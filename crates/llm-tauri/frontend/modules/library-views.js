@@ -88,6 +88,7 @@ export function createLibraryViews(deps) {
     setView,
     pushCurrentNav,
     restorePageScroll,
+    syncCurrentHighlight,
     hasSavedPageScroll,
     updateManageBtn,
     refreshMyPlaylists,
@@ -117,6 +118,13 @@ export function createLibraryViews(deps) {
   } = deps;
 
   let chunkObservers = [];
+  // Mobile keeps the last few pages as they were drawn, so going back shows them at
+  // once and at the same place. Keyed by the page data they were drawn from.
+  const KEPT_PAGES = 4;
+  const KEPT_PAGE_KINDS = new Set(['home', 'library', 'history', 'playlist', 'album', 'artist']);
+  const keptPages = new Map();
+  let drawnPage = null;
+  let homeDrawn = false;
   let homeMoreObserver = null;
   let homeMoreLoading = false;
   let homeMoreAppended = false;
@@ -240,6 +248,9 @@ export function createLibraryViews(deps) {
 
   function invalidatePageCache(prefix) {
     cacheEpoch++;
+    for (const page of [...keptPages.keys()]) {
+      if (!prefix || prefix.startsWith(`${page.kind}:`)) dropKeptPage(page);
+    }
     if (!prefix) {
       pageCache.clear();
       prefetched.clear();
@@ -512,6 +523,55 @@ export function createLibraryViews(deps) {
     return head;
   }
 
+  function dropKeptPage(page) {
+    const kept = keptPages.get(page);
+    if (!kept) return;
+    kept.observers.forEach((obs) => obs.disconnect());
+    keptPages.delete(page);
+  }
+
+  function keepDrawnPage() {
+    const page = drawnPage;
+    drawnPage = null;
+    if (!page || !isMobileViewport() || !KEPT_PAGE_KINDS.has(page.kind)) return;
+    if (page.kind === 'home' && !homeDrawn) return;
+    if (page.kind === 'library' && !els.libraryChips.querySelector('.chip.active[data-kind="all"]')) return;
+    dropKeptPage(page);
+    const nodes = document.createDocumentFragment();
+    for (const el of [...els.pageSections.children]) {
+      if (el === els.pageHero || el === els.homeExtras || el.classList.contains('home-more-sentinel')) continue;
+      el.classList.add('kept');
+      nodes.appendChild(el);
+    }
+    keptPages.set(page, {
+      nodes,
+      observers: chunkObservers,
+      growRows,
+      more: { seen: homeSeenSectionKeys, hasMore: homeHasMore, appended: homeMoreAppended }
+    });
+    chunkObservers = [];
+    if (keptPages.size > KEPT_PAGES) dropKeptPage(keptPages.keys().next().value);
+  }
+
+  // Puts a kept page back. False when there is none.
+  function showKeptPage(page) {
+    const kept = keptPages.get(page);
+    if (!kept) return false;
+    keptPages.delete(page);
+    clearChunkObservers();
+    chunkObservers = kept.observers;
+    growRows = kept.growRows;
+    els.pageSections.textContent = '';
+    els.pageSections.appendChild(kept.nodes);
+    // Tracks that arrived while the page was away.
+    if (page.kind === 'playlist' && growRows) growRows();
+    syncCurrentHighlight();
+    els.pageSections.classList.remove('page-return');
+    void els.pageSections.offsetWidth;
+    els.pageSections.classList.add('page-return');
+    return kept;
+  }
+
   function clearChunkObservers() {
     for (const obs of chunkObservers) obs.disconnect();
     chunkObservers = [];
@@ -659,11 +719,13 @@ export function createLibraryViews(deps) {
     homeHasMore = false;
   }
 
-  function setupHomeMore(page) {
+  function setupHomeMore(page, more = null) {
     stopHomeMore();
+    homeDrawn = true;
     const setupNavSeq = getNavSeq();
-    homeSeenSectionKeys = new Set((page.sections || []).map(homeSecKey));
-    homeHasMore = !!page.hasMore;
+    homeSeenSectionKeys = more ? more.seen : new Set((page.sections || []).map(homeSecKey));
+    homeHasMore = more ? more.hasMore : !!page.hasMore;
+    homeMoreAppended = !!(more && more.appended);
     if (!homeHasMore) return;
     const sentinel = document.createElement('div');
     sentinel.className = 'home-more-sentinel';
@@ -781,6 +843,15 @@ export function createLibraryViews(deps) {
   }
 
   function renderPage(page) {
+    if (drawnPage !== page) drawnPage = null;
+    homeDrawn = false;
+    const kept = showKeptPage(page);
+    renderPageContent(page, kept);
+    drawnPage = page;
+  }
+
+  let quickPicksPage = null;
+  function renderPageContent(page, kept) {
     if (els.pageView) els.pageView.dataset.kind = page.kind || '';
     setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'stats' ? 'stats' : page.kind === 'settings' ? 'settings' : '');
     els.pageHero.classList.toggle('artist-hero', page.kind === 'artist');
@@ -839,9 +910,12 @@ export function createLibraryViews(deps) {
       const picks = page.quickPicks && page.quickPicks.length
         ? page.quickPicks
         : (page.sections || []).flatMap((s) => s.items || []).filter((i) => i.kind === 'song' || i.kind === 'video').slice(0, 6);
-      els.quickPicks.textContent = '';
+      const samePicks = kept && quickPicksPage === page;
+      quickPicksPage = page;
+      els.homeExtras.classList.toggle('kept', !!samePicks);
+      if (!samePicks) els.quickPicks.textContent = '';
       const isMobile = document.body.classList.contains('is-mobile');
-      picks.forEach((item, i) => {
+      if (!samePicks) picks.forEach((item, i) => {
         const tile = document.createElement(isMobile ? 'div' : 'button');
         if (isMobile) {
           tile.setAttribute('role', 'button');
@@ -910,7 +984,8 @@ export function createLibraryViews(deps) {
         if (secItems.length && overlap >= Math.max(3, secItems.length / 2)) sections.splice(firstSongsIdx, 1);
       }
       stopHomeMore();
-      renderHomeSections(sections, () => setupHomeMore(page));
+      if (kept) setupHomeMore(page, kept.more);
+      else renderHomeSections(sections, () => setupHomeMore(page));
       els.pageSections.prepend(els.homeExtras);
       // On mobile the greeting scrolls away with the feed.
       if (isMobileViewport()) {
@@ -932,11 +1007,12 @@ export function createLibraryViews(deps) {
       els.libraryChips.querySelectorAll('.chip[data-kind]').forEach((c) => {
         c.classList.toggle('active', c.dataset.kind === 'all');
       });
-      renderLibraryFilter('all', true);
+      if (kept) restorePageScroll();
+      else renderLibraryFilter('all', true);
       return;
     }
     if (page.kind === 'history') {
-      renderSections(els.pageSections, page.sections, {
+      if (!kept) renderSections(els.pageSections, page.sections, {
         onDeleteItem: async (item, rowEl) => {
           rowEl.remove();
           const res = await window.lunar.deleteHistoryItem(item.id).catch((err) => ({ ok: false, error: err.message }));
@@ -954,7 +1030,7 @@ export function createLibraryViews(deps) {
       return;
     }
     const numbered = page.kind === 'album' || page.kind === 'playlist';
-    renderSections(els.pageSections, page.sections, { numbered, cards: page.kind === 'home' || page.kind === 'artist' });
+    if (!kept) renderSections(els.pageSections, page.sections, { numbered, cards: page.kind === 'home' || page.kind === 'artist' });
     placeInlineHero(page.kind);
     restorePageScroll();
   }
@@ -1002,9 +1078,11 @@ export function createLibraryViews(deps) {
     if (els.pageHero.parentElement !== els.pageView) els.libraryChips.before(els.pageHero);
     els.pageView.classList.remove('hero-scrolls', 'hero-inline');
     previewThumb = '';
+    keepDrawnPage();
     stopHomeMore();
     homeRenderToken++;
     clearChunkObservers();
+    els.pageSections.classList.remove('page-return');
     els.pageSections.textContent = '';
     els.pageStatus.textContent = '';
     els.pageHero.classList.remove('artist-hero');

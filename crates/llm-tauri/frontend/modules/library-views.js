@@ -1489,6 +1489,23 @@ export function createLibraryViews(deps) {
     showSuggestions();
   }
 
+  /** The history page as stored while it is fresh, otherwise fetched and stored. */
+  async function recentHistory() {
+    const key = 'history:';
+    const cached = pageCache.get(key) || loadPersistedCache('history', key);
+    if (cached && cached.res && cached.res.ok
+      && Date.now() - cached.at < MOBILE_PAGE_CACHE_TTL_MS.history) return cached.res;
+    if (cached && cached.promise) return cached.promise;
+    const startEpoch = cacheEpoch;
+    const res = await window.lunar.getHistory();
+    if (res && res.ok && cacheEpoch === startEpoch) {
+      const entry = { at: Date.now(), res, promise: null };
+      pageCache.set(key, entry);
+      persistCacheEntry('history', key, entry);
+    }
+    return res;
+  }
+
   async function showSuggestions() {
     if (document.activeElement !== els.searchInput) {
       els.searchSuggest.hidden = true;
@@ -1525,12 +1542,7 @@ export function createLibraryViews(deps) {
       }
       try {
         if (!(currentSettings && currentSettings.showRecentPlays === false)) {
-          let h = null;
-          if (isMobileViewport()) {
-            const cached = pageCache.get('history:') || loadPersistedCache('history:');
-            if (cached && cached.res && cached.res.ok) h = cached.res;
-          }
-          if (!h) h = await window.lunar.getHistory();
+          const h = isMobileViewport() ? await recentHistory() : await window.lunar.getHistory();
           if (seq !== suggestSeq || document.activeElement !== els.searchInput) return;
           const items = ((h.page && h.page.sections && h.page.sections[0] && h.page.sections[0].items) || []).slice(0, 5);
           if (items.length) {

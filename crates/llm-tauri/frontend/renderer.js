@@ -1082,11 +1082,11 @@ function openItem(item) {
     optimisticPlay(item);
     window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item));
   } else if (item.kind === 'artist') {
-    openPage('アーティスト', () => window.lunar.openArtist(item.id), { kind: 'artist', id: item.id });
+    openPage('アーティスト', () => window.lunar.openArtist(item.id), { kind: 'artist', id: item.id, preview: item });
   } else if (item.kind === 'album') {
-    openPage('アルバム', () => window.lunar.openAlbum(item.id), { kind: 'album', id: item.id });
+    openPage('アルバム', () => window.lunar.openAlbum(item.id), { kind: 'album', id: item.id, preview: item });
   } else if (item.kind === 'playlist') {
-    openPage('プレイリスト', () => window.lunar.openPlaylist(item.id), { kind: 'playlist', id: item.id });
+    openPage('プレイリスト', () => window.lunar.openPlaylist(item.id), { kind: 'playlist', id: item.id, preview: item });
   }
 }
 

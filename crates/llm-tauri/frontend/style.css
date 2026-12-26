@@ -2510,6 +2510,16 @@ body.is-mobile .queue-draggable * {
   body.is-mobile #pageView.hero-scrolls { margin-top: -14px; }
   body.is-mobile #pageView.hero-scrolls .search-head { display: none; }
   body.is-mobile #pageView.hero-scrolls .page-hero { margin-top: 53px; }
+  /* Playlists, artists and albums: the cover and the title are part of the list. */
+  body.is-mobile #pageView.hero-inline { margin-top: -14px; }
+  body.is-mobile #pageView.hero-inline .search-head { display: none; }
+  body.is-mobile #pageView.hero-inline .page-hero { margin-top: 53px; }
+  /* Their rows come in together, so a loaded list is there at once. */
+  body.is-mobile:not(.low-power):not(.reduced-motion) #pageView.hero-inline .search-row,
+  body.is-mobile:not(.low-power):not(.reduced-motion) #pageView.hero-inline .card-item {
+    animation: mobileFadeIn .18s ease-out both;
+    animation-delay: 0s !important;
+  }
   /* Room for the floating mini player, so the last item can scroll clear of it. */
   body.is-mobile.browsing #pageSections,
   body.is-mobile.browsing #searchList {

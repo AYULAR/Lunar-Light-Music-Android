@@ -26,6 +26,8 @@ const MOBILE_PAGE_CACHE_TTL_MS = {
   album: 600_000,
   artist: 600_000
 };
+// On mobile the cover and the title of these scroll away with their list.
+const INLINE_HERO_KINDS = new Set(['playlist', 'artist', 'album']);
 const PAGE_CACHE_MAX_AGE_MS = 30 * 60_000;
 // Mobile shows an old home feed or playlist at once and replaces it when the fresh one arrives.
 const MOBILE_STALE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -676,6 +678,41 @@ export function createLibraryViews(deps) {
     if (restore) restorePageScroll();
   }
 
+  function placeInlineHero(kind) {
+    if (!isMobileViewport() || !INLINE_HERO_KINDS.has(kind)) return;
+    els.pageSections.prepend(els.pageHero);
+    els.pageView.classList.add('hero-inline');
+  }
+
+  // Shows what the tapped item already told us while the page is loading.
+  function showPreview(kind, item) {
+    if (!isMobileViewport() || !INLINE_HERO_KINDS.has(kind) || !item || !item.title) return;
+    els.pageTitle.textContent = item.title;
+    els.pageHero.classList.toggle('artist-hero', kind === 'artist');
+    if (!item.thumbnail) return;
+    els.pageThumb.src = item.thumbnail;
+    els.pageThumb.style.display = '';
+    els.pageThumb.style.borderRadius = kind === 'artist' ? '' : '16px';
+    previewThumb = item.thumbnail;
+  }
+
+  // Replaces the preview's picture only once the page's own one can be drawn.
+  let previewThumb = '';
+  function setPageThumb(url) {
+    const replacing = previewThumb && els.pageThumb.getAttribute('src') === previewThumb;
+    previewThumb = '';
+    if (!replacing) {
+      els.pageThumb.src = url;
+      return;
+    }
+    const seq = getNavSeq();
+    const next = new Image();
+    next.src = url;
+    next.decode().catch(() => {}).then(() => {
+      if (seq === getNavSeq()) els.pageThumb.src = url;
+    });
+  }
+
   function renderPage(page) {
     if (els.pageView) els.pageView.dataset.kind = page.kind || '';
     setNav(page.kind === 'home' ? 'home' : page.kind === 'library' ? 'library' : page.kind === 'history' ? 'history' : page.kind === 'stats' ? 'stats' : page.kind === 'settings' ? 'settings' : '');
@@ -688,7 +725,7 @@ export function createLibraryViews(deps) {
     els.pageDescription.textContent = desc;
     els.pageDescription.hidden = !desc;
     if (page.thumbnail) {
-      els.pageThumb.src = hiResThumb(page.thumbnail, isMobileViewport() ? 480 : 1600);
+      setPageThumb(hiResThumb(page.thumbnail, isMobileViewport() ? 480 : 1600));
       els.pageThumb.style.display = '';
       els.pageThumb.style.borderRadius = page.kind === 'artist' ? '' : '16px';
     } else {
@@ -851,6 +888,7 @@ export function createLibraryViews(deps) {
     }
     const numbered = page.kind === 'album' || page.kind === 'playlist';
     renderSections(els.pageSections, page.sections, { numbered, cards: page.kind === 'home' || page.kind === 'artist' });
+    placeInlineHero(page.kind);
     restorePageScroll();
   }
 
@@ -895,7 +933,8 @@ export function createLibraryViews(deps) {
     els.libraryChips.hidden = true;
     els.homeExtras.hidden = true;
     if (els.pageHero.parentElement !== els.pageView) els.libraryChips.before(els.pageHero);
-    els.pageView.classList.remove('hero-scrolls');
+    els.pageView.classList.remove('hero-scrolls', 'hero-inline');
+    previewThumb = '';
     stopHomeMore();
     homeRenderToken++;
     clearChunkObservers();
@@ -988,6 +1027,7 @@ export function createLibraryViews(deps) {
           [{ label: '再試行', primary: true, onClick: () => openPage(title, factory, { ...opts, push: false, force: true }) }]
         );
       }
+      placeInlineHero(kind);
     };
 
     if (entry && entry.res && entry.res.ok) {
@@ -1034,6 +1074,8 @@ export function createLibraryViews(deps) {
     }
 
     renderSkeletons(els.pageSections, 6);
+    showPreview(kind, opts.preview);
+    placeInlineHero(kind);
     let shown = null;
     const res = await startFetch((firstPage) => {
       if (shown || seq !== getNavSeq()) return;

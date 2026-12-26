@@ -204,13 +204,13 @@ export function createLibraryViews(deps) {
 
   function runPrefetchQueue() {
     while (prefetchRunning < PREFETCH_PARALLEL && prefetchQueue.length) {
-      const { id, card } = prefetchQueue.shift();
-      const key = `playlist:${id}`;
+      const { kind, id, card } = prefetchQueue.shift();
+      const key = `${kind}:${id}`;
       if (!card.isConnected || prefetched.has(key) || pageCache.has(key)) continue;
       if (localStorage.getItem(PAGE_CACHE_LS_PREFIX + key) !== null) continue;
       prefetchRunning++;
       const entry = { at: Date.now(), promise: null };
-      entry.promise = window.lunar.prefetchPlaylist(id).catch(() => null).then((res) => {
+      entry.promise = window.lunar.prefetchPage(kind, id).catch(() => null).then((res) => {
         prefetchRunning--;
         const ok = !!(res && res.ok && res.page);
         if (!ok && prefetched.get(key) === entry) prefetched.delete(key);
@@ -226,7 +226,7 @@ export function createLibraryViews(deps) {
   function takePrefetched(key) {
     const entry = prefetched.get(key);
     prefetched.delete(key);
-    return entry && Date.now() - entry.at < MOBILE_PAGE_CACHE_TTL_MS.playlist ? entry.promise : null;
+    return entry && Date.now() - entry.at < MOBILE_PAGE_CACHE_TTL_MS[key.split(':')[0]] ? entry.promise : null;
   }
 
   const prefetchTimers = new WeakMap();
@@ -237,12 +237,18 @@ export function createLibraryViews(deps) {
           if (!isIntersecting) continue;
           prefetchTimers.set(target, setTimeout(() => {
             prefetchObserver.unobserve(target);
-            prefetchQueue.push({ id: target.dataset.vid, card: target });
+            prefetchQueue.push({ kind: target.dataset.prefetch, id: target.dataset.vid, card: target });
             runPrefetchQueue();
           }, PREFETCH_DWELL_MS));
         }
       }, { threshold: 0.5 })
     : null;
+
+  function prefetchWhenSeen(el, item) {
+    if (!prefetchObserver || !item.id || !RECENT_PAGE_KINDS.has(item.kind) || !isMobileViewport()) return;
+    el.dataset.prefetch = item.kind;
+    prefetchObserver.observe(el);
+  }
 
   let cacheEpoch = 0;
 
@@ -392,6 +398,7 @@ export function createLibraryViews(deps) {
       badge.className = 'kind-badge';
       badge.textContent = KIND_LABELS[item.kind] || item.kind;
       btn.appendChild(badge);
+      prefetchWhenSeen(btn, item);
     } else if (item.duration) {
       const dur = document.createElement('span');
       dur.className = 'r-duration';
@@ -466,7 +473,7 @@ export function createLibraryViews(deps) {
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openItem(item); }
     });
-    if (item.kind === 'playlist' && item.id && prefetchObserver && isMobileViewport()) prefetchObserver.observe(btn);
+    prefetchWhenSeen(btn, item);
     return btn;
   }
 
@@ -1123,7 +1130,7 @@ export function createLibraryViews(deps) {
       }
       const first = { res: null, waiting: onFirst ? [onFirst] : [] };
       const startEpoch = cacheEpoch;
-      const early = kind === 'playlist' && !opts.force ? takePrefetched(cacheKey) : null;
+      const early = RECENT_PAGE_KINDS.has(kind) && !opts.force ? takePrefetched(cacheKey) : null;
       const promise = (early ? early.then((res) => res || factory()) : factory())
         .catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }))
         .then((res) => {

@@ -611,10 +611,12 @@ pub async fn open_playlist_rest(
     Ok(json!({ "ok": true, "complete": complete, "items": items, "subtitle": subtitle }))
 }
 
-/// `open_playlist` ahead of the tap. Does nothing on mobile data or offline.
+/// A page ahead of the tap: `open_playlist`, `open_album` or `open_artist`.
+/// Does nothing on mobile data or offline.
 #[tauri::command]
-pub async fn prefetch_playlist(
+pub async fn prefetch_page(
     state: State<'_, Arc<TauriAppState>>,
+    kind: String,
     id: String,
 ) -> Result<Value, String> {
     #[cfg(target_os = "android")]

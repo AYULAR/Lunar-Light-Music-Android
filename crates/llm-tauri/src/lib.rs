@@ -252,7 +252,7 @@ pub fn run() {
             commands::open_artist,
             commands::open_album,
             commands::open_playlist,
-            commands::prefetch_playlist,
+            commands::prefetch_page,
             commands::open_playlist_rest,
             commands::get_lyrics,
             commands::get_library,

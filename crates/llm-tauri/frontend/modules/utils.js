@@ -41,6 +41,11 @@ export function ytimgDowngrade(url) {
   return '';
 }
 
+/** Rewriting the same text still lays it out and paints it again. */
+export function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 export function blurArtUrl(url) {
   if (!url) return '';
   if (/^https?:\/\/i\.ytimg\.com\/vi\/[^/]+\/(sddefault|hqdefault|default)\.jpg$/.test(url)) {

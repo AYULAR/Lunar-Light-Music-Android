@@ -41,7 +41,7 @@ export function stepVizAutosens(current, overshoot, hasSignal, sensInit, framera
   };
 }
 
-export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl, getToolbarEl, artGlowEl }) {
+export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebarEl, getToolbarEl, artGlowEl, onFrame }) {
   const ctx = canvas ? canvas.getContext('2d') : null;
   let visualizerSetting = true;
   let reduceMotionSetting = false;
@@ -526,7 +526,12 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     vizTimer = setTimeout(() => { vizTimer = 0; vizRaf = requestAnimationFrame(vizLoop); }, wait);
   }
 
+  /** The queue or lyrics sheet is over the player: the picture stays as it is. */
+  const isCovered = () => isMobileUi() && document.body.classList.contains('panel-open');
+
   function vizLoop() {
+    // `syncVizState` starts it again once the sheet is gone.
+    if (isCovered()) { cancelVizLoop(); return; }
     const settled = drawVizFrame();
     if (settled) {
       cancelVizLoop();
@@ -544,7 +549,6 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const now = performance.now();
     const focused = typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
     const isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
-    if (isMobile && document.body.classList.contains('panel-open')) return false;
     // A phone page can lack DOM focus while on screen, so the chosen rate applies regardless.
     const minStep = isMobile ? (vizFps < 60 ? 1000 / vizFps - 5 : 15) : (focused ? 14 : 32);
     if (lastDrawAt && now - lastDrawAt < minStep) return false;
@@ -558,6 +562,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
     const expanded = getExpanded();
     if (expanded) setVizVars(vizCurrent.bass, vizCurrent.level);
     if (expanded && !document.body.classList.contains('closing')) {
+      if (onFrame) onFrame(now);
       return drawVizCanvas(dt);
     }
     return false;
@@ -682,6 +687,7 @@ export function createVisualizer({ canvas, getExpanded, getAccentRgb, getSidebar
   }
 
   return {
+    isRunning: () => !!(vizRaf || vizTimer),
     syncVizState,
     setVizVars,
     applyVisualizer,

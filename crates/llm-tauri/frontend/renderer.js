@@ -1,6 +1,6 @@
 import {
   pageScrollKey, fmt, fmtSpeed, barePlId,
-  hiResThumb, ytimgDowngrade, blurArtUrl, findBlackBars, parseHexRgb, greeting
+  hiResThumb, ytimgDowngrade, setText, blurArtUrl, findBlackBars, parseHexRgb, greeting
 } from './modules/utils.js';
 import {
   KEY_ACTIONS, bindingFor as bindingForMap, displayKey, keyDescriptor, isTextEntryTarget
@@ -277,13 +277,17 @@ themeMedia.addEventListener('change', () => {
   if (themeMode === 'system') applyTheme('system');
 });
 
+const isMobileUi = () => document.body.classList.contains('is-mobile');
+const PROGRESS_EVERY_MS = 250;
+let lastProgressAt = 0;
 const viz = createVisualizer({
   canvas: document.getElementById('vizCanvas'),
   getExpanded: () => document.body.classList.contains('expanded'),
   getAccentRgb: () => document.documentElement.style.getPropertyValue('--accent-rgb') || '167, 139, 250',
   getSidebarEl: () => document.getElementById('sidebar'),
   getToolbarEl: () => document.getElementById('toolbar'),
-  artGlowEl: document.querySelector('.art-glow')
+  artGlowEl: document.querySelector('.art-glow'),
+  onFrame: (now) => { if (isMobileUi() && now - lastProgressAt >= PROGRESS_EVERY_MS - 10) showProgress(now); }
 });
 const { syncVizState, applyVisualizer: rawApplyVisualizer, applyVizIntensity, applyVizBars, applyVizParams } = viz;
 window.lunar.onVisualizer((lv) => viz.setLevels(lv));
@@ -293,7 +297,8 @@ const syncBackendVizActive = () => {
     && document.body.classList.contains('expanded')
     && !document.hidden
     && !lowPowerSetting
-    && !reduceMotionSetting;
+    && !reduceMotionSetting
+    && !document.body.classList.contains('panel-open');
   window.lunar.setVizActive(want).catch(() => {});
 };
 const applyVisualizer = (on) => {
@@ -436,7 +441,8 @@ function setRepeatMode(btn, label) {
   btn.classList.toggle('active', mode !== 'off');
   btn.classList.toggle('rep-one', mode === 'one');
   btn.classList.toggle('rep-all', mode === 'all');
-  btn.title = mode === 'one' ? '1曲リピート' : mode === 'all' ? 'すべてリピート' : 'リピート';
+  const title = mode === 'one' ? '1曲リピート' : mode === 'all' ? 'すべてリピート' : 'リピート';
+  if (btn.title !== title) btn.title = title;
 }
 function repeatModeOf(btn) {
   if (!btn) return 'off';
@@ -835,6 +841,7 @@ function toggleExpanded() {
   else openExpanded();
 }
 function setTrackTitle(text) {
+  if (isMobileUi() && els.titleInner.dataset.text === text && els.titleInner.textContent === text) return;
   els.titleInner.textContent = text;
   els.titleInner.dataset.text = text;
   requestAnimationFrame(updateTheaterTitleScroll);
@@ -1851,6 +1858,7 @@ function closeSidePanel(opts = {}) {
   sidePanelCloseTimer = null;
   if (els.sidePanel.hidden) {
     document.body.classList.remove('panel-open');
+    resumeViz();
     if (sheetBackdropEl) {
       sheetBackdropEl.hidden = true;
       sheetBackdropEl.classList.remove('closing');
@@ -1859,6 +1867,7 @@ function closeSidePanel(opts = {}) {
   }
   if (opts.instant || reduceMotionSetting || lowPowerSetting) {
     document.body.classList.remove('panel-open');
+    resumeViz();
     els.sidePanel.hidden = true;
     els.sidePanel.classList.remove('closing');
     if (sheetBackdropEl) {
@@ -1878,6 +1887,7 @@ function closeSidePanel(opts = {}) {
   sidePanelCloseTimer = setTimeout(() => {
     sidePanelCloseTimer = null;
     document.body.classList.remove('panel-open');
+    resumeViz();
     els.sidePanel.hidden = true;
     els.sidePanel.classList.remove('closing');
     if (sheetBackdropEl) {
@@ -1885,6 +1895,12 @@ function closeSidePanel(opts = {}) {
       sheetBackdropEl.classList.remove('closing');
     }
   }, isMobileSheet ? 200 : 140);
+}
+/** The visualizer stands still under an open sheet. */
+function resumeViz() {
+  if (!isMobileUi()) return;
+  syncVizState();
+  syncBackendVizActive();
 }
 function openSidePanelShell(type, title) {
   const prevType = panelType;
@@ -1898,6 +1914,7 @@ function openSidePanelShell(type, title) {
   els.sidePanel.hidden = false;
   if (document.body.classList.contains('is-mobile')) {
     document.body.classList.add('panel-open');
+    syncBackendVizActive();
     if (sheetBackdropEl) {
       sheetBackdropEl.classList.remove('closing');
       sheetBackdropEl.hidden = false;
@@ -2145,15 +2162,15 @@ window.lunar.onState((s) => {
   // title/artwork/progress that were shown instantly on click.
   if (!els.nextUp.hidden && nextUpFromId && s.videoId && s.videoId !== nextUpFromId) hideNextUp();
   else if (!els.nextUp.hidden && s.duration && s.currentTime < s.duration - 5) hideNextUp();
-  if (s.title && !staleForPending) { setTrackTitle(s.title); els.miniTitle.textContent = s.title; currentTitleText = s.title; }
-  if (s.artist && !staleForPending) { els.artist.textContent = s.artist; els.miniArtist.textContent = s.artist; currentArtistText = s.artist; }
+  if (s.title && !staleForPending) { setTrackTitle(s.title); setText(els.miniTitle, s.title); currentTitleText = s.title; }
+  if (s.artist && !staleForPending) { setText(els.artist, s.artist); setText(els.miniArtist, s.artist); currentArtistText = s.artist; }
   if (!staleForPending) {
     currentTimeSec = s.currentTime || 0;
     currentDurationSec = s.duration || 0;
     lastStateAt = Date.now();
     currentRate = playerControls.getCurrentPlaybackRate();
     isPlayingState = !s.paused && !s.isAd;
-    els.album.textContent = s.album || '';
+    setText(els.album, s.album || '');
   }
 
   if (!staleForPending) {
@@ -2263,9 +2280,9 @@ window.lunar.onState((s) => {
   document.body.classList.toggle('playing', playingForUi);
   viz.setPlaying(isPlayingState);
   currentPlaybackHasError = !!s.error;
-  els.status.textContent = s.error
+  setText(els.status, s.error
     ? `エラー: ${s.error}`
-    : (s.isAd ? '広告を再生中' : (playing ? '再生中' : (s.waitingForNetwork ? '電波を待っています' : isLoading ? '読み込み中' : '一時停止中')));
+    : (s.isAd ? '広告を再生中' : (playing ? '再生中' : (s.waitingForNetwork ? '電波を待っています' : isLoading ? '読み込み中' : '一時停止中'))));
   els.shuffleBtn.classList.toggle('active', !!s.shuffleActive);
   setRepeatMode(els.repeatBtn, s.repeatLabel);
   els.barShuffle.classList.toggle('active', !!s.shuffleActive);
@@ -2279,7 +2296,9 @@ window.lunar.onState((s) => {
     if (els.durTime.textContent !== durText) els.durTime.textContent = durText;
     const pct = duration > 0 ? (s.currentTime / duration) * 100 : 0;
     const expanded = document.body.classList.contains('expanded');
-    if (expanded) {
+    if (expanded && isMobileUi() && isPlayingState && viz.isRunning()) {
+      lastProgressAt = 0; // The next visualizer frame shows it.
+    } else if (expanded) {
       const t = fmt(s.currentTime);
       if (t !== lastCurTimeText) {
         lastCurTimeText = t;
@@ -2328,25 +2347,35 @@ function seekBy(deltaSec) {
   window.lunar.seek(nextPos);
 }
 let progressTickCount = 0;
-setInterval(() => {
+function showProgress(now = performance.now()) {
   if (document.hidden || !isPlayingState || !duration || playerControls.isSeeking()) return;
+  lastProgressAt = now;
   progressTickCount = (progressTickCount + 1) & 3;
   if (lowPowerSetting && progressTickCount !== 0) return;
   const est = estimatedPositionSec();
-  const pct = (est / duration) * 100;
+  let pct = (est / duration) * 100;
+  // The fill moves with the thumb, which has 1000 steps, and is left alone in between.
+  if (isMobileUi() && document.body.classList.contains('expanded')) pct = Math.round(pct * 10) / 10;
   if (document.body.classList.contains('expanded')) {
     const t = fmt(est);
     if (t !== lastCurTimeText) {
       lastCurTimeText = t;
       els.curTime.textContent = t;
     }
-    els.seek.value = String(Math.round(pct * 10));
+    const step = String(Math.round(pct * 10));
+    if (els.seek.value !== step) els.seek.value = step;
     playerControls.updateSeekFill(pct);
   } else {
     setMiniSeekPct(pct);
   }
   if (panelType === 'lyrics') lyricsPanel.updateActive(false, est);
-}, 250);
+}
+setInterval(() => {
+  // A phone redraws the whole screen for every frame, so while the visualizer runs
+  // its frames carry the progress along instead of the two taking turns.
+  if (isMobileUi() && viz.isRunning() && performance.now() - lastProgressAt < PROGRESS_EVERY_MS * 2) return;
+  showProgress();
+}, PROGRESS_EVERY_MS);
 function applyAllSettings(st) {
   if (!st) return;
   mergeSettings(st);

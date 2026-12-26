@@ -1,4 +1,4 @@
-import { fmt, fmtSpeed, fmtSemis } from './utils.js';
+import { fmt, fmtSpeed, fmtSemis, setText } from './utils.js';
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
 
@@ -51,8 +51,7 @@ export function createPlayerControls(deps) {
   function setSpeedBtnText(text) {
     if (!els.speedBtn) return;
     const label = els.speedBtn.querySelector('#speedBtnLabel');
-    if (label) label.textContent = text;
-    else els.speedBtn.textContent = text;
+    setText(label || els.speedBtn, text);
   }
 
   function applySpeedSetting(rate) {
@@ -106,6 +105,7 @@ export function createPlayerControls(deps) {
     return abLoop;
   }
 
+  let lastSeekFill = '';
   function updateSeekFill(pct) {
     const duration = getDuration();
     let bg;
@@ -128,6 +128,8 @@ export function createPlayerControls(deps) {
     } else {
       bg = `linear-gradient(90deg, var(--accent) ${pct}%, var(--seek-track) ${pct}%)`;
     }
+    if (bg === lastSeekFill) return;
+    lastSeekFill = bg;
     els.seek.style.setProperty('--seek-fill', bg);
   }
 

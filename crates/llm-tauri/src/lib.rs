@@ -722,7 +722,8 @@ pub fn run() {
                         g.auth_ytm = auth_ytm;
                     }
                 }
-                let _ = auth_state.auth_ready.send(true);
+                // `send` changes nothing while no one is subscribed, which made every wait time out.
+                auth_state.auth_ready.send_replace(true);
                 let _ = auth_handle.emit_to("main", "auth-ready", true);
 
                 // Restore last playback session (paused at saved position) after cookies are ready.

@@ -1254,6 +1254,26 @@ export function createLibraryViews(deps) {
     renderPage(res.page);
   }
 
+  // Loads the page on screen again and redraws it in place when it has changed.
+  async function refreshPage(kind, factory) {
+    const seq = getNavSeq();
+    const epoch = cacheEpoch;
+    const key = `${kind}:`;
+    const res = await factory().catch((err) => ({ ok: false, error: (err && err.message) || '不明なエラー' }));
+    if (!res || !res.ok) return res;
+    if (cacheEpoch === epoch) {
+      const entry = { at: Date.now(), res, promise: null };
+      pageCache.set(key, entry);
+      persistCacheEntry(kind, key, entry);
+    }
+    if (seq !== getNavSeq()) return res;
+    if (drawnPage && pageFingerprint(drawnPage) === pageFingerprint(res.page)) return res;
+    const chip = els.libraryChips.querySelector('.chip.active');
+    renderPage(res.page);
+    if (kind === 'library' && chip && chip.dataset.kind !== 'all') chip.click();
+    return res;
+  }
+
   const SEARCH_GROUPS = [
     ['songs', '曲'], ['videos', 'ビデオ'], ['albums', 'アルバム'],
     ['artists', 'アーティスト'], ['playlists', 'プレイリスト']
@@ -1624,6 +1644,7 @@ export function createLibraryViews(deps) {
     renderLibraryFilter,
     renderPage,
     openPage,
+    refreshPage,
     invalidatePageCache,
     doSearch,
     startSearch,

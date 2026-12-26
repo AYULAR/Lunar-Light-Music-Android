@@ -2529,6 +2529,43 @@ body.is-mobile .queue-draggable * {
     animation: mobileFadeIn .18s ease-out both;
     animation-delay: 0s !important;
   }
+  /* At the top only scrolling down is the browser's; pulling is pull-refresh.js's. */
+  body.is-mobile #pageSections.at-top,
+  body.is-mobile #pageSections.at-top .card-carousel {
+    touch-action: pan-x pan-down;
+  }
+  body.is-mobile #pageView { position: relative; }
+  #pullMoon {
+    position: absolute;
+    left: 50%;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 2;
+    background:
+      radial-gradient(circle at 66% 30%, rgba(255, 255, 255, .5) 0 9%, transparent 10%),
+      radial-gradient(circle at 34% 62%, rgba(var(--accent-rgb), .5) 0 13%, transparent 14%),
+      radial-gradient(circle at 60% 74%, rgba(var(--accent-rgb), .4) 0 7%, transparent 8%),
+      linear-gradient(145deg, #fff, rgb(var(--accent-rgb)));
+    transition: box-shadow .2s ease;
+  }
+  #pullMoon[hidden] { display: none; }
+  #pullMoon i {
+    position: absolute;
+    inset: -1px;
+    border-radius: 50%;
+    background: #1b1828;
+  }
+  body.light #pullMoon i { background: #cfc9e0; }
+  #pullMoon.full { box-shadow: 0 0 18px rgba(var(--accent-rgb), .75); }
+  #pullMoon.loading i { animation: moonPhases 1.5s linear infinite; }
+  body.is-mobile .pull-settle { transition: transform .28s var(--ease-out), opacity .28s ease; }
+  @keyframes moonPhases {
+    from { transform: translate3d(-104%, 0, 0); }
+    to { transform: translate3d(104%, 0, 0); }
+  }
   /* A page that is put back was already introduced: it only slides in as a whole. */
   body.is-mobile #pageView #pageSections .kept .search-row,
   body.is-mobile #pageView #pageSections .kept .card-item,

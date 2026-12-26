@@ -790,7 +790,16 @@ async fn fetch_lyrics_json(
 }
 
 #[tauri::command]
-pub async fn get_library(state: State<'_, Arc<TauriAppState>>) -> Result<Value, String> {
+pub async fn get_library(
+    state: State<'_, Arc<TauriAppState>>,
+    fresh: Option<bool>,
+) -> Result<Value, String> {
+    #[cfg(mobile)]
+    if fresh == Some(true) {
+        state.mobile_page_cache_invalidate("library");
+    }
+    #[cfg(not(mobile))]
+    let _ = fresh;
     #[cfg(mobile)]
     if let Some(cached) = state.mobile_page_cache_get("library", std::time::Duration::from_secs(60))
     {

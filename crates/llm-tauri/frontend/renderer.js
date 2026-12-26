@@ -22,6 +22,7 @@ import { createContextMenuController } from './modules/context-menu.js';
 import { createWindowChromeController } from './modules/window-chrome.js';
 import { installMobileGestures } from './modules/mobile-gestures.js';
 import { installRowSwipe } from './modules/row-swipe.js';
+import { installPullRefresh } from './modules/pull-refresh.js';
 
 installSmoothWheelScroll();
 /* Startup diagnostics: forwards perf marks to the Rust startup trace
@@ -2889,6 +2890,20 @@ installRowSwipe({
   playNext: (item) => contextMenu.playNext(item).catch(() => {}),
   enqueue: (item) => contextMenu.enqueue(item).catch(() => {}),
 });
+if (document.body.classList.contains('is-mobile')) {
+  const pullable = {
+    home: () => window.lunar.getHome(),
+    library: () => window.lunar.getLibrary(true)
+  };
+  installPullRefresh({
+    container: els.pageSections,
+    canPull: () => currentView === 'page' && !!currentNav && currentNav.kind in pullable,
+    refresh: async () => {
+      const res = await libraryViews.refreshPage(currentNav.kind, pullable[currentNav.kind]);
+      if (res && !res.ok) showToast({ title: '更新できませんでした', artist: res.error || '' });
+    }
+  });
+}
 window.__llmAndroidBack = () => {
   if (els.modalOverlay && !els.modalOverlay.hidden) { closeModal(); return true; }
   if (els.contextMenu && !els.contextMenu.hidden) { hideContextMenu(); return true; }

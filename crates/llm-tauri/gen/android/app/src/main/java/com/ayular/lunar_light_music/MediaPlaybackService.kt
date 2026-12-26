@@ -364,7 +364,7 @@ class MediaPlaybackService : Service() {
     val toggleLabel = if (isPlaying) "Pause" else "Play"
 
     val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_media_play)
+      .setSmallIcon(R.drawable.ic_stat_lunar)
       .setContentTitle(currentTitle.ifEmpty { getString(R.string.app_name) })
       .setContentText(currentArtist)
       .setSubText(currentAlbum.takeIf { it.isNotEmpty() })

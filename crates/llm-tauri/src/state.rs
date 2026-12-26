@@ -90,6 +90,8 @@ pub struct TauriAppState {
     pub search_cache: Mutex<Vec<(String, Instant, Value)>>,
     /// Set on Android only.
     pub lyrics_cache: Option<crate::lyrics_cache::LyricsCache>,
+    /// The coordinator thread, woken by [`Self::wake_loop`] from its longer sleeps.
+    pub loop_thread: std::sync::OnceLock<std::thread::Thread>,
     /// The rest of the last search, still being fetched: (cache key, task).
     pub search_rest: Mutex<Option<(String, tokio::task::JoinHandle<Value>)>>,
     pub inner: Mutex<InnerState>,
@@ -226,6 +228,13 @@ impl TauriAppState {
         }
     }
 
+    /// Has the coordinator look at once instead of after its sleep (mobile only).
+    pub fn wake_loop(&self) {
+        if let Some(t) = self.loop_thread.get() {
+            t.unpark();
+        }
+    }
+
     pub fn play_track(self: &Arc<Self>, track: Track) {
         let prefetch_next = {
             let mut g = self.inner.lock().unwrap();
@@ -245,6 +254,7 @@ impl TauriAppState {
         let needs_artist_id = track.artist_id.is_none();
         let played_id = track.id.clone();
         self.engine.play_track(track);
+        self.wake_loop();
         if let Some(next_t) = prefetch_next {
             self.engine.prefetch_track(next_t.id);
         }

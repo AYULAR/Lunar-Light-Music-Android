@@ -523,6 +523,7 @@ pub fn viz_active(state: State<'_, Arc<TauriAppState>>, on: bool) {
 #[tauri::command(async)]
 pub fn ui_hidden(state: State<'_, Arc<TauriAppState>>, hidden: bool) {
     state.inner.lock().unwrap().ui_hidden = hidden;
+    state.wake_loop();
 }
 
 #[tauri::command(async)]

@@ -53,6 +53,7 @@ type PlayerStateSig = (
     u32,
     u32,
     i32,
+    bool,
 );
 
 /// Process start instant for opt-in startup tracing (`LLM_STARTUP_TRACE=1`).
@@ -576,6 +577,7 @@ pub fn run() {
                 mpris_task: Mutex::new(None),
                 search_cache: Mutex::new(Vec::new()),
                 search_rest: Mutex::new(None),
+                loop_thread: std::sync::OnceLock::new(),
                 lyrics_cache: cfg!(target_os = "android")
                     .then(|| lyrics_cache::LyricsCache::new(paths.cache_dir.join("lyrics"))),
                 inner: Mutex::new(InnerState {
@@ -845,6 +847,11 @@ pub fn run() {
                     app_handle.clone(),
                     Arc::clone(&state_arc),
                 );
+
+                #[cfg(mobile)]
+                let mut loading_since: Option<Instant> = None;
+                #[cfg(mobile)]
+                let _ = state_arc.loop_thread.set(std::thread::current());
 
                 loop {
                     let now = Instant::now();
@@ -1193,10 +1200,13 @@ pub fn run() {
                         (snap.volume * 100.0).round() as u32,
                         queue_sig.4,
                         queue_sig.5,
+                        // Coming back to the screen must show the current state at once.
+                        cfg!(mobile) && ui_hidden,
                     );
                     let state_sig_changed = last_emitted_sig.as_ref() != Some(&state_sig);
                     let state_interval = if ui_hidden {
-                        Duration::from_millis(2000)
+                        // Nobody sees it; changes and the return to the screen are sent anyway.
+                        Duration::from_millis(if cfg!(mobile) { 60_000 } else { 2000 })
                     } else if is_playing {
                         Duration::from_millis(500)
                     } else {
@@ -1229,7 +1239,23 @@ pub fn run() {
                         100
                     };
                     #[cfg(mobile)]
-                    let sleep_ms = mobile_poll_ms(sleep_ms, &snap);
+                    {
+                        // Only what has to be caught in the middle of a song needs the short sleep.
+                        let relaxed = ui_hidden
+                            && ab_loop.is_none()
+                            && !discord_settings.sponsor_block_enabled
+                            && discord_settings.crossfade_secs == 0;
+                        let loading = snap.status == PlaybackStatus::Loading;
+                        loading_since = loading.then(|| loading_since.unwrap_or(now));
+                        let stuck = loading_since.is_some_and(|t| t.elapsed() > Duration::from_secs(5));
+                        let sleep_ms = match (relaxed, stuck) {
+                            (_, true) => sleep_ms.max(250),
+                            (true, _) => mobile_poll_ms(HIDDEN_SLEEP_MS, &snap),
+                            _ => mobile_poll_ms(sleep_ms, &snap),
+                        };
+                        std::thread::park_timeout(Duration::from_millis(sleep_ms));
+                    }
+                    #[cfg(not(mobile))]
                     std::thread::sleep(Duration::from_millis(sleep_ms));
                 }
             });
@@ -1259,6 +1285,11 @@ fn visualizer_payload(bands: &[f32], bass: f32) -> serde_json::Value {
     let bands: Vec<f64> = bands.iter().map(|&v| round(v)).collect();
     serde_json::json!({ "bands": bands, "bass": round(bass) })
 }
+
+/// The coordinator's sleep while the app is off screen. Below the second that the
+/// listening time counts per round at most.
+#[cfg(mobile)]
+const HIDDEN_SLEEP_MS: u64 = 900;
 
 /// Shortens the coordinator's sleep where its delay is felt: while a track loads,
 /// and around the end of a track, which this loop has to notice to start the next.

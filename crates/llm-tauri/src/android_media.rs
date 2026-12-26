@@ -218,6 +218,7 @@ pub extern "system" fn Java_com_ayular_lunar_1light_1music_MediaBridge_nativeMed
     if let Some(ms_str) = action_str.strip_prefix("seek:") {
         if let Ok(ms) = ms_str.parse::<u64>() {
             state.engine.seek(ms as f64 / 1000.0);
+            state.wake_loop();
         }
         return;
     }
@@ -235,6 +236,7 @@ pub extern "system" fn Java_com_ayular_lunar_1light_1music_MediaBridge_nativeMed
         }
         _ => {}
     }
+    state.wake_loop();
 }
 
 struct JniHandles {
@@ -326,8 +328,9 @@ impl AndroidMediaController {
         let track_id = snap.current_track.as_ref().map(|t| t.id.clone());
 
         let changed = track_id != self.last_track_id || Some(status_code) != self.last_status;
+        // The system counts the position on by itself; `seeked` catches where it is off.
         let periodic_refresh =
-            status_code == 1 && self.last_sync.elapsed() >= Duration::from_secs(5);
+            status_code == 1 && self.last_sync.elapsed() >= Duration::from_secs(30);
         // A seek must reach the lock screen at once, also while paused.
         let expected_secs = self.last_position_secs
             + if status_code == 1 {

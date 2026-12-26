@@ -7,12 +7,20 @@ use llm_core::{parse_lrc, LyricLine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::song_name::{is_cover, normalize, song_names};
+
 const TIMEOUT: Duration = Duration::from_secs(6);
 /// Without this the reply is over 600 KB, nearly all of it unrelated.
 const YTM_TIMED_FIELDS: &str = "contents.elementRenderer.newElement.type.componentType\
     .model.timedLyricsModel.lyricsData.timedLyricsData";
 /// KuGou results further than this from the track's length are another recording.
 const MAX_DURATION_DIFF_SECS: u64 = 3;
+/// LRCLIB's search alone can take several seconds.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(12);
+/// A cover sung over the same backing track is this close to the original.
+const SAME_LENGTH_SECS: f64 = 5.0;
+/// Up to here it is likely the same song with another intro or ending.
+const NEAR_LENGTH_SECS: f64 = 20.0;
 
 /// Timed lyrics for a YouTube Music lyrics id. Only the mobile app's client gets
 /// the times, and not for every video; without them this returns `None`.
@@ -180,12 +188,107 @@ async fn get_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(&body).ok()
 }
 
-/// Lowercase letters and digits only, so spacing and punctuation don't matter.
-fn normalize(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+/// One LRCLIB entry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LrcLibSong {
+    #[serde(default)]
+    pub track_name: String,
+    #[serde(default)]
+    pub artist_name: String,
+    pub duration: Option<f64>,
+    pub synced_lyrics: Option<String>,
+    pub plain_lyrics: Option<String>,
+}
+
+impl LrcLibSong {
+    fn has_times(&self) -> bool {
+        self.synced_lyrics.as_ref().is_some_and(|s| !s.is_empty())
+    }
+}
+
+/// `key` is `q` for anything, or `track_name` for names only.
+pub(crate) async fn search_lrclib(
+    http: &reqwest::Client,
+    key: &str,
+    text: &str,
+) -> Result<Vec<LrcLibSong>, String> {
+    let resp = http
+        .get("https://lrclib.net/api/search")
+        .timeout(SEARCH_TIMEOUT)
+        .query(&[(key, text)])
+        .send()
+        .await
+        .map_err(|_| "歌詞の検索に接続できませんでした".to_string())?;
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err("検索が混み合っています。少し待ってからお試しください".to_string());
+    }
+    resp.error_for_status()
+        .map_err(|e| format!("歌詞の検索に失敗しました: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("歌詞の検索結果を読めませんでした: {e}"))
+}
+
+/// Lyrics of the song that a video title names: a cover has the words of the original.
+pub(crate) async fn fetch_by_song_name(
+    http: &reqwest::Client,
+    title: &str,
+    artist: &str,
+    duration_secs: u64,
+) -> Option<LrcLibSong> {
+    let mut words_only = None;
+    for name in song_names(title, artist) {
+        let Ok(songs) = search_lrclib(http, "track_name", &name).await else {
+            break;
+        };
+        match pick_original(&songs, &name, title, duration_secs) {
+            Some(song) if song.has_times() => return Some(song),
+            found => words_only = words_only.or(found),
+        }
+    }
+    words_only
+}
+
+/// The name has to be the same. The times are used only when the length agrees too;
+/// a cover that is a little longer or shorter gets the words without times.
+fn pick_original(
+    songs: &[LrcLibSong],
+    name: &str,
+    title: &str,
+    duration_secs: u64,
+) -> Option<LrcLibSong> {
+    let (name, title_key) = (normalize(name), normalize(title));
+    let (diff, named, song) = songs
+        .iter()
+        .filter(|s| normalize(&s.track_name) == name)
+        .filter(|s| s.has_times() || s.plain_lyrics.as_ref().is_some_and(|p| !p.is_empty()))
+        .filter_map(|s| {
+            let singer = normalize(&s.artist_name);
+            // The title often names who sang the original.
+            let named = !singer.is_empty() && singer != name && title_key.contains(&singer);
+            let diff = (s.duration? - duration_secs as f64).abs();
+            Some((diff, named, s))
+        })
+        .min_by(|a, b| {
+            let rank =
+                |x: &(f64, bool, &LrcLibSong)| (!x.1, x.0 > SAME_LENGTH_SECS, !x.2.has_times());
+            rank(a).cmp(&rank(b)).then(a.0.total_cmp(&b.0))
+        })?;
+    let mut song = song.clone();
+    if diff <= SAME_LENGTH_SECS {
+        return Some(song);
+    }
+    if !named && !(is_cover(title) && diff <= NEAR_LENGTH_SECS) {
+        return None;
+    }
+    if song.plain_lyrics.as_ref().is_none_or(|p| p.is_empty()) {
+        let lines = parse_lrc(song.synced_lyrics.as_deref().unwrap_or_default());
+        let text: Vec<String> = lines.into_iter().map(|l| l.text).collect();
+        song.plain_lyrics = Some(text.join("\n"));
+    }
+    song.synced_lyrics = None;
+    Some(song)
 }
 
 fn overlaps(a: &str, b: &str) -> bool {
@@ -298,5 +401,38 @@ mod tests {
         assert_eq!(text, ["one", "two：2"]);
         assert!(parse_kugou_lrc("[00:00.00]T - A\n[00:01.00]纯音乐，请欣赏").is_none());
         assert!(parse_kugou_lrc("").is_none());
+    }
+
+    fn lrc(name: &str, artist: &str, duration: f64) -> LrcLibSong {
+        LrcLibSong {
+            track_name: name.into(),
+            artist_name: artist.into(),
+            duration: Some(duration),
+            synced_lyrics: Some("[00:01.00]a\n[00:02.00]b".into()),
+            plain_lyrics: None,
+        }
+    }
+
+    #[test]
+    fn covers_get_the_original_by_length_and_named_singer() {
+        let songs = [
+            lrc("プロポーズ", "すとぷり", 277.0),
+            lrc("プロポーズ", "なとり", 178.0),
+        ];
+        let pick = |title: &str, secs| pick_original(&songs, "プロポーズ", title, secs);
+        // The length alone tells the two songs apart.
+        let found = pick("プロポーズ cover", 180).unwrap();
+        assert_eq!(found.artist_name, "なとり");
+        assert!(found.has_times());
+        // The named singer wins over a closer length, without times.
+        let found = pick("プロポーズ / なとり cover", 270).unwrap();
+        assert_eq!(found.artist_name, "なとり");
+        assert!(!found.has_times());
+        assert_eq!(found.plain_lyrics.as_deref(), Some("a\nb"));
+        // Near is enough only for a cover, and far is not.
+        assert!(!pick("プロポーズ 歌ってみた", 190).unwrap().has_times());
+        assert!(pick("プロポーズ", 190).is_none());
+        assert!(pick("プロポーズ 歌ってみた", 225).is_none());
+        assert!(pick_original(&songs, "プロ", "プロ cover", 178).is_none());
     }
 }

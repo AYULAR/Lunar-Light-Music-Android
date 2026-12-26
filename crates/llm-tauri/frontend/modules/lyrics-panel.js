@@ -1,3 +1,4 @@
+import { createLyricsSearch } from './lyrics-search.js';
 import { fmt, computeLyricsActiveIndex, fmtOffsetSec } from './utils.js';
 
 /**
@@ -99,6 +100,31 @@ export function createLyricsPanel(deps) {
     }
   }
 
+  // Choosing lyrics by hand is for phones; the desktop panel stays as it was.
+  const search = createLyricsSearch({
+    els,
+    getPlaybackInfo,
+    onPicked: (id) => {
+      if (id === getPlaybackInfo().videoId) resetTrack();
+      open(true);
+    },
+    onBack: () => open(true),
+    showToast
+  });
+
+  function makeSearchBtn() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lyrics-btn';
+    btn.textContent = '歌詞を検索';
+    btn.addEventListener('click', () => {
+      nextPanelSeq();
+      search.open();
+    });
+    return btn;
+  }
+  const isMobile = () => document.body.classList.contains('is-mobile');
+
   function renderLines(lines, syncedEntries = null) {
     const info = getPlaybackInfo();
     els.sidePanelBody.textContent = '';
@@ -179,6 +205,7 @@ export function createLyricsPanel(deps) {
         }
       });
       bar.append(badge, offsetControls, syncBtn, makeCopyBtn());
+      if (isMobile()) bar.append(makeSearchBtn());
       els.sidePanelBody.appendChild(bar);
 
       for (const entry of syncedEntries) {
@@ -199,6 +226,7 @@ export function createLyricsPanel(deps) {
     } else {
       badge.textContent = 'テキスト歌詞';
       bar.append(badge, makeCopyBtn());
+      if (isMobile()) bar.append(makeSearchBtn());
       els.sidePanelBody.appendChild(bar);
       for (const line of lines) {
         const p = document.createElement('div');
@@ -211,6 +239,9 @@ export function createLyricsPanel(deps) {
 
   async function open(forceOpen) {
     if (!forceOpen && getPanelType() === 'lyrics') { closeSidePanel(); return; }
+    // The next song started while the user is still looking for this one's lyrics.
+    if (getPanelType() === 'lyrics' && search.isOpen()) return;
+    search.close();
     const seq = nextPanelSeq();
     openSidePanelShell('lyrics', 'Lyrics');
     const info = getPlaybackInfo();
@@ -253,6 +284,7 @@ export function createLyricsPanel(deps) {
       retryBtn.textContent = '再試行';
       retryBtn.addEventListener('click', () => open(true));
       retryWrap.appendChild(retryBtn);
+      if (isMobile()) retryWrap.appendChild(makeSearchBtn());
       els.sidePanelBody.appendChild(retryWrap);
       return;
     }

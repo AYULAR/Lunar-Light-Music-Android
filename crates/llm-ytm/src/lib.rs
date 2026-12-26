@@ -4,6 +4,7 @@ pub mod download;
 pub mod guest;
 mod lyrics;
 pub mod search_staged;
+mod song_name;
 pub mod sponsorblock;
 mod visitor;
 
@@ -973,11 +974,12 @@ pub struct YtmClient {
     visitor: visitor::SavedVisitor,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LrcLibResponse {
-    synced_lyrics: Option<String>,
-    plain_lyrics: Option<String>,
+/// One result of a lyrics search.
+pub struct LyricsMatch {
+    pub title: String,
+    pub artist: String,
+    pub duration_secs: f64,
+    pub data: LyricsData,
 }
 
 fn best_thumbnail(thumbs: &[Thumbnail]) -> Option<String> {
@@ -1621,7 +1623,7 @@ impl YtmClient {
             .await
         {
             if resp.status().is_success() {
-                if let Ok(lrc) = resp.json::<LrcLibResponse>().await {
+                if let Ok(lrc) = resp.json::<lyrics::LrcLibSong>().await {
                     Self::apply_lrclib(&mut data, lrc);
                 }
             }
@@ -1656,7 +1658,7 @@ impl YtmClient {
                 .await
             {
                 if resp.status().is_success() {
-                    if let Ok(list) = resp.json::<Vec<LrcLibResponse>>().await {
+                    if let Ok(list) = resp.json::<Vec<lyrics::LrcLibSong>>().await {
                         if let Some(best) = list
                             .into_iter()
                             .find(|r| r.synced_lyrics.as_ref().is_some_and(|s| !s.is_empty()))
@@ -1678,7 +1680,25 @@ impl YtmClient {
             }
         }
 
-        // 5. Fallback to YouTube Music plain lyrics if needed
+        // 5. A cover or a video title: the original, by the song's own name
+        if more_sources && data.synced.is_empty() {
+            if let Some(d) = duration_secs.filter(|&d| d > 0) {
+                if let Some(song) = lyrics::fetch_by_song_name(&self.http, title, artist, d).await {
+                    if data.plain.is_empty() || song.synced_lyrics.is_some() {
+                        Self::apply_lrclib(&mut data, song);
+                    }
+                }
+                let name = song_name::song_names(title, artist).into_iter().next();
+                if let Some(name) = name.filter(|n| data.synced.is_empty() && n != title) {
+                    if let Some(lines) = lyrics::fetch_kugou(&self.http, &name, "", d).await {
+                        data.synced = lines;
+                        data.source = Some("KuGou".to_string());
+                    }
+                }
+            }
+        }
+
+        // 6. Fallback to YouTube Music plain lyrics if needed
         if data.synced.is_empty() && data.plain.is_empty() {
             if ytm_lyrics_id.is_none() && !more_sources {
                 ytm_lyrics_id = self.ytm_lyrics_id(video_id).await;
@@ -1702,12 +1722,51 @@ impl YtmClient {
         Ok(data)
     }
 
+    /// LRCLIB entries for what the user typed, or for the song's own name when that is
+    /// empty. Returns the text searched for and the entries with their lyrics.
+    pub async fn search_lyrics(
+        &self,
+        query: &str,
+        title: &str,
+        artist: &str,
+    ) -> (String, Result<Vec<LyricsMatch>, String>) {
+        let query = match query.trim() {
+            "" => song_name::song_names(title, artist)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| title.trim().to_string()),
+            typed => typed.to_string(),
+        };
+        if query.is_empty() {
+            return (query, Ok(Vec::new()));
+        }
+        let found = lyrics::search_lrclib(&self.http, "q", &query).await;
+        let matches = found.map(|songs| {
+            songs
+                .into_iter()
+                .filter_map(|song| {
+                    let mut data = LyricsData::default();
+                    let (title, artist) = (song.track_name.clone(), song.artist_name.clone());
+                    let duration_secs = song.duration.unwrap_or(0.0);
+                    Self::apply_lrclib(&mut data, song);
+                    (!data.synced.is_empty() || !data.plain.is_empty()).then_some(LyricsMatch {
+                        title,
+                        artist,
+                        duration_secs,
+                        data,
+                    })
+                })
+                .collect()
+        });
+        (query, matches)
+    }
+
     async fn ytm_lyrics_id(&self, video_id: &str) -> Option<String> {
         let details = self.query().music_details(video_id).await.ok()?;
         details.lyrics_id
     }
 
-    fn apply_lrclib(data: &mut LyricsData, lrc: LrcLibResponse) {
+    fn apply_lrclib(data: &mut LyricsData, lrc: lyrics::LrcLibSong) {
         if let Some(synced_raw) = lrc.synced_lyrics {
             let parsed = parse_lrc(&synced_raw);
             if !parsed.is_empty() {
@@ -1964,6 +2023,35 @@ mod tests {
             select_stream_probe_range(Some(2_263_121)),
             "bytes=1697340-1698363"
         );
+    }
+
+    /// Needs the network: `cargo test -p llm-ytm live_cover -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_cover_lyrics() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let ytm = YtmClient::new().unwrap();
+            for (title, artist, secs) in [
+                ("プロポーズ/ なとり cover 9Lana", "9Lana", 180),
+                ("モニタリング 歌ってみた --- Aokiro!", "Aokiro!", 178),
+                ("ナンセンス文学 Cover/藪坂", "藪坂-Yabusaka", 212),
+            ] {
+                let found = lyrics::fetch_by_song_name(&ytm.http, title, artist, secs)
+                    .await
+                    .unwrap();
+                println!(
+                    "{title} -> {} / {} times: {}",
+                    found.track_name,
+                    found.artist_name,
+                    found.synced_lyrics.is_some()
+                );
+            }
+            let (query, found) = ytm
+                .search_lyrics("", "気まぐれロマンティック Cover/藪坂", "藪坂-Yabusaka")
+                .await;
+            println!("{query}: {}", found.unwrap().len());
+        });
     }
 
     /// Needs the network: `cargo test -p llm-ytm live_lyrics -- --ignored --nocapture`

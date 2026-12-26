@@ -67,6 +67,9 @@
     getQueue: (id) => invoke('get_queue', { id: id || '' }),
     getLyrics: (id, title, artist, duration) =>
       invoke('get_lyrics', { id, title: title || '', artist: artist || '', duration: duration || 0 }),
+    searchLyrics: (query, title, artist) =>
+      invoke('search_lyrics', { query: query || '', title: title || '', artist: artist || '' }),
+    pickLyrics: (id, lyrics) => invoke('pick_lyrics', { id, lyrics }),
     getLibrary: (fresh) => invoke('get_library', { fresh: fresh === true }),
     getHistory: () => invoke('get_history'),
     getStats: (range) => invoke('stats_get', { range: range || '30d' }),

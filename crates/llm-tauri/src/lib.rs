@@ -258,6 +258,8 @@ pub fn run() {
             commands::prefetch_page,
             commands::open_playlist_rest,
             commands::get_lyrics,
+            commands::search_lyrics,
+            commands::pick_lyrics,
             commands::get_library,
             commands::get_history,
             commands::stats_get,

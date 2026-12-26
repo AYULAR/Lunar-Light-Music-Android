@@ -380,7 +380,8 @@ async fn mobile_home_page(
             if !sections.is_empty() {
                 let has_more = cont.is_some();
                 state.inner.lock().unwrap().home_continuation = cont;
-                let (quick_picks, sections) = split_quick_picks(with_straplines(sections, &account_name(state)));
+                let (quick_picks, sections) =
+                    split_quick_picks(with_straplines(sections, &account_name(state)));
                 return Some(json!({
                     "title": "ホーム", "subtitle": "", "thumbnail": "", "kind": "home",
                     "quickPicks": quick_picks, "hasMore": has_more, "sections": sections
@@ -749,6 +750,60 @@ pub(crate) async fn lyrics_for(
     }
 }
 
+fn lyrics_json(data: &llm_core::LyricsData) -> Value {
+    if data.synced.is_empty() {
+        return json!({ "ok": true, "lines": data.plain, "source": data.source });
+    }
+    let synced: Vec<Value> = data
+        .synced
+        .iter()
+        .map(|l| json!({ "t": l.time_secs, "text": l.text }))
+        .collect();
+    json!({
+        "ok": true,
+        "synced": synced,
+        "lines": data.synced.iter().map(|l| l.text.clone()).collect::<Vec<_>>(),
+        "source": data.source,
+    })
+}
+
+/// Lyrics to choose from. With an empty `query` the song's own name is searched for.
+#[tauri::command]
+pub async fn search_lyrics(
+    state: State<'_, Arc<TauriAppState>>,
+    query: String,
+    title: String,
+    artist: String,
+) -> Result<Value, String> {
+    let (query, found) = state.ytm.search_lyrics(&query, &title, &artist).await;
+    Ok(match found {
+        Ok(matches) => json!({
+            "ok": true,
+            "query": query,
+            "items": matches.iter().map(|m| json!({
+                "title": m.title,
+                "artist": m.artist,
+                "duration": m.duration_secs,
+                "lyrics": lyrics_json(&m.data),
+            })).collect::<Vec<_>>(),
+        }),
+        Err(e) => json!({ "ok": false, "query": query, "error": e }),
+    })
+}
+
+/// Keeps the lyrics the user chose for a song.
+#[tauri::command]
+pub async fn pick_lyrics(
+    state: State<'_, Arc<TauriAppState>>,
+    id: String,
+    lyrics: Value,
+) -> Result<(), String> {
+    match &state.lyrics_cache {
+        Some(cache) => cache.pick(&id, &lyrics),
+        None => Err("この端末では歌詞を保存できません".to_string()),
+    }
+}
+
 async fn fetch_lyrics_json(
     state: &Arc<TauriAppState>,
     id: &str,
@@ -766,24 +821,7 @@ async fn fetch_lyrics_json(
         .fetch_lyrics(id, title, artist, dur, cfg!(mobile))
         .await
     {
-        Ok(data) if !data.synced.is_empty() => {
-            let synced: Vec<Value> = data
-                .synced
-                .iter()
-                .map(|l| json!({ "t": l.time_secs, "text": l.text }))
-                .collect();
-            json!({
-                "ok": true,
-                "synced": synced,
-                "lines": data.synced.iter().map(|l| l.text.clone()).collect::<Vec<_>>(),
-                "source": data.source,
-            })
-        }
-        Ok(data) if !data.plain.is_empty() => json!({
-            "ok": true,
-            "lines": data.plain,
-            "source": data.source,
-        }),
+        Ok(data) if !data.synced.is_empty() || !data.plain.is_empty() => lyrics_json(&data),
         Ok(_) => json!({ "ok": false, "error": "歌詞が見つかりませんでした" }),
         Err(e) => json!({ "ok": false, "error": e }),
     }

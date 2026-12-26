@@ -2,7 +2,7 @@
 //! the lyrics are opened. Android only.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -34,7 +34,24 @@ impl LyricsCache {
         is_valid_video_id(id).then(|| self.dir.join(format!("{id}.json")))
     }
 
+    /// Lyrics the user chose for this song. They come first and are never dropped.
+    fn picked_path(&self, id: &str) -> Option<PathBuf> {
+        is_valid_video_id(id).then(|| self.dir.join("picked").join(format!("{id}.json")))
+    }
+
+    pub fn pick(&self, id: &str, value: &Value) -> Result<(), String> {
+        let path = self.picked_path(id).ok_or("この曲には保存できません")?;
+        std::fs::create_dir_all(self.dir.join("picked")).map_err(|e| e.to_string())?;
+        write_whole(&path, value).map_err(|e| e.to_string())
+    }
+
     pub fn get(&self, id: &str) -> Option<Value> {
+        if let Some(picked) = std::fs::read(self.picked_path(id)?)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+        {
+            return Some(picked);
+        }
         let path = self.path(id)?;
         let value: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
         if value.get("synced").is_none() {
@@ -48,11 +65,7 @@ impl LyricsCache {
 
     pub fn put(&self, id: &str, value: &Value) {
         let Some(path) = self.path(id) else { return };
-        // Written aside first, so that a killed app leaves no half file.
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, value.to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = write_whole(&path, value);
         self.drop_oldest();
     }
 
@@ -62,6 +75,7 @@ impl LyricsCache {
         };
         let mut files: Vec<(SystemTime, PathBuf)> = entries
             .flatten()
+            .filter(|e| e.path().is_file())
             .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
             .collect();
         if files.len() <= KEEP {
@@ -93,6 +107,13 @@ impl LyricsCache {
         self.busy.lock().unwrap().remove(id);
         value
     }
+}
+
+/// Written aside first, so that a killed app leaves no half file.
+fn write_whole(path: &Path, value: &Value) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, value.to_string())?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Decides when the playing song's lyrics are fetched ahead.
@@ -155,6 +176,12 @@ mod tests {
             .await;
         assert_eq!(again, found);
         assert!(cache.busy.lock().unwrap().is_empty());
+        let chosen = json!({ "ok": true, "lines": ["mine"] });
+        cache.pick(id, &chosen).unwrap();
+        cache.put(id, &found);
+        assert_eq!(cache.get(id), Some(chosen));
+        assert!(cache.pick("../evil", &found).is_err());
+        std::fs::remove_dir_all(dir.join("picked")).unwrap();
         cache.put("../evil", &found);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);

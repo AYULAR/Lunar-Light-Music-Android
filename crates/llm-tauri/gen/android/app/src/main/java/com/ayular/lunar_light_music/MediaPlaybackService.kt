@@ -15,10 +15,12 @@ import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -36,6 +38,21 @@ class MediaPlaybackService : Service() {
   private lateinit var audioManager: AudioManager
   private val mainHandler = Handler(Looper.getMainLooper())
   private val imageExecutor = Executors.newSingleThreadExecutor()
+
+  /** Keeps the CPU on between two songs too, when no audio holds it. */
+  private val wakeLock by lazy {
+    (getSystemService(Context.POWER_SERVICE) as PowerManager)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LunarLightMusic:playback")
+      .apply { setReferenceCounted(false) }
+  }
+
+  /** Keeps Wi-Fi out of power saving, only while a song is being waited for. */
+  @Suppress("DEPRECATION")
+  private val wifiLock by lazy {
+    (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+      .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LunarLightMusic:loading")
+      .apply { setReferenceCounted(false) }
+  }
 
   private var audioFocusRequest: AudioFocusRequest? = null
   private var hasAudioFocus = false
@@ -176,8 +193,24 @@ class MediaPlaybackService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  private fun holdLocks(statusCode: Int, renew: Boolean = false) {
+    runCatching {
+      when {
+        // The time limit only matters if a release is ever missed: each song renews it.
+        statusCode == STATUS_PLAYING || statusCode == STATUS_LOADING ->
+          if (renew || !wakeLock.isHeld) wakeLock.acquire(WAKE_LOCK_MS)
+        !wakeLock.isHeld -> {}
+        // A song has ended: the next one is about to be started.
+        statusCode != STATUS_PAUSED && renew -> wakeLock.acquire(BETWEEN_SONGS_MS)
+        else -> wakeLock.release()
+      }
+      if (statusCode == STATUS_LOADING) wifiLock.acquire() else if (wifiLock.isHeld) wifiLock.release()
+    }
+  }
+
   override fun onDestroy() {
     MediaBridge.activeService = null
+    holdLocks(0)
     unregisterNoisyReceiver()
     abandonAudioFocus()
     mediaSession.isActive = false
@@ -209,6 +242,8 @@ class MediaPlaybackService : Service() {
       currentPositionMs = positionMs.coerceAtLeast(0L)
       currentDurationMs = durationMs.coerceAtLeast(0L)
 
+      holdLocks(statusCode, renew = !onlyPositionChanged)
+
       if (onlyPositionChanged) {
         publishPlaybackState()
         return@post
@@ -234,6 +269,7 @@ class MediaPlaybackService : Service() {
 
   fun stopPlaybackService() {
     mainHandler.post {
+      holdLocks(0)
       unregisterNoisyReceiver()
       abandonAudioFocus()
       if (isForeground) {
@@ -292,11 +328,14 @@ class MediaPlaybackService : Service() {
       } else {
         0
       }
-      ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
-      isForeground = true
+      // Android can refuse this to an app in the background; the music goes on all the same.
+      isForeground = runCatching {
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
+      }.onFailure { notificationManager.notify(NOTIFICATION_ID, notification) }.isSuccess
     } else if (currentStatusCode == STATUS_PAUSED) {
       notificationManager.notify(NOTIFICATION_ID, notification)
-      if (isForeground) {
+      // After a call it goes on by itself, which only a service still in front may do.
+      if (isForeground && !resumeOnFocusGain) {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         isForeground = false
       }
@@ -459,6 +498,8 @@ class MediaPlaybackService : Service() {
   }
 
   companion object {
+    private const val WAKE_LOCK_MS = 30 * 60 * 1000L
+    private const val BETWEEN_SONGS_MS = 15_000L
     const val CHANNEL_ID = "lunar_playback"
     const val NOTIFICATION_ID = 4101
 

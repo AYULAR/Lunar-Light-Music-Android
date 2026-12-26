@@ -104,7 +104,7 @@ pub fn share_android_link(url: &str, title: &str) -> Result<(), String> {
     })
 }
 
-pub fn set_android_system_bar_theme(is_light: bool) {
+pub fn set_android_system_bar_theme(is_light: bool, follow_system: bool) {
     let Some(handles) = bridge() else {
         return;
     };
@@ -113,8 +113,11 @@ pub fn set_android_system_bar_theme(is_light: bool) {
         let res = env.call_static_method(
             cls,
             "setSystemBarAppearance",
-            "(Z)V",
-            &[JValue::Bool(if is_light { 1 } else { 0 })],
+            "(ZZ)V",
+            &[
+                JValue::Bool(is_light.into()),
+                JValue::Bool(follow_system.into()),
+            ],
         );
         if res.is_err() {
             let _ = env.exception_clear();

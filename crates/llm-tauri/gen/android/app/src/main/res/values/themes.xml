@@ -3,4 +3,10 @@
     <style name="Theme.llm_tauri" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">#FFEFEDF6</item>
     </style>
+    <style name="Theme.llm_tauri.Dark">
+        <item name="android:windowBackground">#FF0D0C13</item>
+    </style>
+    <style name="Theme.llm_tauri.Light">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+    </style>
 </resources>

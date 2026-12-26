@@ -267,7 +267,7 @@ function applyTheme(mode) {
   document.body.classList.toggle('light', effective === 'light');
   syncRootBackground();
   if (document.body.classList.contains('is-mobile') && window.lunar && typeof window.lunar.setSystemBarTheme === 'function') {
-    window.lunar.setSystemBarTheme(effective === 'light').catch(() => {});
+    window.lunar.setSystemBarTheme(effective === 'light', themeMode === 'system').catch(() => {});
   }
   try { localStorage.setItem('lunar-theme', effective); } catch {}
 }

@@ -109,7 +109,8 @@
     onMiniMode: (cb) => listenEvent('mini-mode-changed', cb),
     setAlwaysOnTop: (on) => invoke('window_set_always_on_top', { on: !!on }),
     shareLink: (url, title) => invoke('share_link', { url, title: title || '' }),
-    setSystemBarTheme: (light) => invoke('window_set_system_bar_theme', { light: !!light }),
+    setSystemBarTheme: (light, followSystem) =>
+      invoke('window_set_system_bar_theme', { light: !!light, followSystem: !!followSystem }),
     setHighRefreshRate: (on) => invoke('window_set_high_refresh_rate', { on: !!on }),
     onMiniAlwaysOnTop: (cb) => listenEvent('mini-always-on-top-changed', cb),
     minimize: () => tauri.window.getCurrentWindow().minimize(),

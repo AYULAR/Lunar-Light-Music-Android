@@ -33,9 +33,12 @@ object MediaBridge {
   }
 
   @JvmStatic
-  fun setSystemBarAppearance(isLight: Boolean) {
+  fun setSystemBarAppearance(isLight: Boolean, followSystem: Boolean) {
     lastLightBars = isLight
-    activeActivity?.get()?.setSystemBarAppearance(isLight)
+    activeActivity?.get()?.let {
+      it.setSystemBarAppearance(isLight)
+      it.rememberTheme(isLight, followSystem)
+    }
   }
 
   fun safeAction(action: String) {

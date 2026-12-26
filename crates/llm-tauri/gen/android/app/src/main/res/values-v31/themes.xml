@@ -5,4 +5,15 @@
         <item name="android:windowSplashScreenBackground">#FFEFEDF6</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
     </style>
+    <!-- The splash when the app's own theme is set, whatever the system's is. -->
+    <style name="Theme.llm_tauri.Dark">
+        <item name="android:windowBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+    <style name="Theme.llm_tauri.Light">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
 </resources>

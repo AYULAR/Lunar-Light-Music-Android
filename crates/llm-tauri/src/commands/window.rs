@@ -107,11 +107,11 @@ pub fn share_link(url: String, title: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn window_set_system_bar_theme(light: bool) {
+pub fn window_set_system_bar_theme(light: bool, follow_system: bool) {
     #[cfg(target_os = "android")]
-    crate::android_media::set_android_system_bar_theme(light);
+    crate::android_media::set_android_system_bar_theme(light, follow_system);
     #[cfg(not(target_os = "android"))]
-    let _ = light;
+    let _ = (light, follow_system);
 }
 
 /// Requests the display's highest refresh rate. Only Android needs asking.

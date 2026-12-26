@@ -26,6 +26,13 @@ contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.co
 contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.contents.continuationItemRenderer,\
 contents.twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents.musicPlaylistShelfRenderer.contents.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData)";
 
+/// The same for the later tracks of a playlist.
+const PLAYLIST_REST_FIELDS: &str = "\
+continuationContents.musicPlaylistShelfContinuation.continuations,\
+continuationContents.musicPlaylistShelfContinuation.contents.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData),\
+onResponseReceivedActions.appendContinuationItemsAction.continuationItems.continuationItemRenderer,\
+onResponseReceivedActions.appendContinuationItemsAction.continuationItems.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData)";
+
 pub(crate) const WEB_REMIX_CLIENT_VERSION: &str = "1.20260101.01.00";
 pub(crate) const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -978,33 +985,26 @@ impl AuthenticatedYtmClient {
                 break;
             }
             guard += 1;
-            let Ok(next) = self
-                .post_innertube(
-                    "browse",
-                    json!({
-                        "context": Self::web_remix_context(),
-                        "continuation": tok
-                    }),
-                )
-                .await
-            else {
+            let body = json!({
+                "context": Self::web_remix_context(),
+                "continuation": tok
+            });
+            let before = tracks.len();
+            if cfg!(target_os = "android") {
+                if let Ok(next) = self
+                    .post_innertube_fields("browse", body.clone(), Some(PLAYLIST_REST_FIELDS))
+                    .await
+                {
+                    token = parse_playlist_rest(&next, seen, &mut tracks);
+                    if tracks.len() > before {
+                        continue;
+                    }
+                }
+            }
+            let Ok(next) = self.post_innertube("browse", body).await else {
                 return (tracks, false);
             };
-            let before = tracks.len();
-            token = if let Some(shelf) =
-                find_first_object_by_key(&next, "musicPlaylistShelfContinuation")
-            {
-                parse_playlist_tracks(shelf, seen, &mut tracks);
-                find_continuation_token(shelf)
-            } else if let Some(items) =
-                find_first_object_by_key(&next, "appendContinuationItemsAction")
-            {
-                parse_playlist_tracks(items, seen, &mut tracks);
-                find_continuation_token(items)
-            } else {
-                parse_playlist_tracks(&next, seen, &mut tracks);
-                find_continuation_token(&next)
-            };
+            token = parse_playlist_rest(&next, seen, &mut tracks);
             if tracks.len() == before {
                 break;
             }
@@ -2651,6 +2651,19 @@ fn parse_ytm_history_items(val: &Value, seen: &mut HashSet<String>, out: &mut Ve
     }
 }
 
+/// Adds the tracks of a playlist's later page and returns the token for the next one.
+fn parse_playlist_rest(
+    page: &Value,
+    seen: &mut HashSet<String>,
+    tracks: &mut Vec<YtmPlaylistTrack>,
+) -> Option<String> {
+    let part = find_first_object_by_key(page, "musicPlaylistShelfContinuation")
+        .or_else(|| find_first_object_by_key(page, "appendContinuationItemsAction"))
+        .unwrap_or(page);
+    parse_playlist_tracks(part, seen, tracks);
+    find_continuation_token(part)
+}
+
 fn parse_playlist_tracks(val: &Value, seen: &mut HashSet<String>, out: &mut Vec<YtmPlaylistTrack>) {
     match val {
         Value::Object(map) => {
@@ -3243,5 +3256,32 @@ mod tests {
         assert!(wt_url.contains("et=10.500"));
         assert!(wt_url.contains("state=paused"));
         assert!(wt_url.contains("final=1"));
+    }
+
+    /// Needs the network: the field list leaves out nothing of a later playlist page.
+    #[tokio::test]
+    #[ignore]
+    async fn the_rest_field_list_covers_the_page() {
+        let y = crate::YtmClient::new().unwrap();
+        let body = json!({ "browseId": "VLPLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI" });
+        let first = y
+            .post_guest_in("browse", body, "", ("ja", "JP"))
+            .await
+            .unwrap();
+        let token = find_continuation_token(&first).expect("more than one page");
+        let mut read = Vec::new();
+        for fields in [None, Some(PLAYLIST_REST_FIELDS)] {
+            let body = json!({ "continuation": token });
+            let page = y
+                .post_guest_fields("browse", body, "", ("ja", "JP"), fields)
+                .await
+                .unwrap();
+            let mut tracks = Vec::new();
+            let next = parse_playlist_rest(&page, &mut HashSet::new(), &mut tracks);
+            println!("{} bytes, {} tracks", page.to_string().len(), tracks.len());
+            assert!(!tracks.is_empty());
+            read.push(format!("{tracks:?} {}", next.is_some()));
+        }
+        assert_eq!(read[0], read[1]);
     }
 }

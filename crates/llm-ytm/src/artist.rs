@@ -9,14 +9,35 @@ use serde_json::{json, Value};
 use crate::cookies::{extract_last_thumbnail, extract_runs_text, parse_list_item_track};
 use crate::YtmClient;
 
+/// The parts of an artist page that are read here.
+const ARTIST_FIELDS: &str = "header.musicImmersiveHeaderRenderer(title,description,thumbnail),\
+header.musicVisualHeaderRenderer(title,thumbnail),\
+contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicShelfRenderer.contents.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData),\
+contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicCarouselShelfRenderer.contents.musicResponsiveListItemRenderer(thumbnail,flexColumns,fixedColumns,playlistItemData),\
+contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicCarouselShelfRenderer.contents.musicTwoRowItemRenderer(title,subtitle,thumbnailRenderer,navigationEndpoint)";
+
 impl YtmClient {
     /// The artist page, or an error when it is not laid out as a normal artist's.
     pub async fn fetch_artist_once(&self, artist_id: &str) -> Result<ArtistDetail, String> {
-        let page = self
-            .post_guest_in("browse", json!({ "browseId": artist_id }), "", ("en", "US"))
-            .await?;
+        if let Ok(page) = self.artist_page(artist_id, Some(ARTIST_FIELDS)).await {
+            if let Some(a) = parse_artist_page(&page, artist_id).filter(|a| !a.tracks.is_empty()) {
+                return Ok(a);
+            }
+        }
+        // Without songs the answer may have a shape the field list doesn't cover.
+        let page = self.artist_page(artist_id, None).await?;
         parse_artist_page(&page, artist_id)
             .ok_or_else(|| format!("Unexpected artist page: {artist_id}"))
+    }
+
+    async fn artist_page(
+        &self,
+        artist_id: &str,
+        fields: Option<&'static str>,
+    ) -> Result<Value, String> {
+        let body = json!({ "browseId": artist_id });
+        self.post_guest_fields("browse", body, "", ("en", "US"), fields)
+            .await
     }
 }
 
@@ -205,6 +226,26 @@ mod tests {
         assert_eq!(a.playlists[0].id, "RD1");
         assert_eq!(a.playlists[0].author, None);
         assert_eq!(a.similar_artists[0].id, "UC2");
+    }
+
+    /// Needs the network: the field list leaves out nothing that is read.
+    #[tokio::test]
+    #[ignore]
+    async fn the_field_list_covers_the_page() {
+        let y = YtmClient::new().unwrap();
+        for id in ["UCI6B8NkZKqlFWoiC_xE-hzA", "UCQvm0E8dQ9tSyTtq6mnHaCQ"] {
+            let full = y.artist_page(id, None).await.unwrap();
+            let part = y.artist_page(id, Some(ARTIST_FIELDS)).await.unwrap();
+            println!("{} -> {}", full.to_string().len(), part.to_string().len());
+            let read = |page: &Value| {
+                let mut a = parse_artist_page(page, id).unwrap();
+                assert!(!a.tracks.is_empty());
+                // These come in a new order each time.
+                a.similar_artists.sort_by(|x, y| x.id.cmp(&y.id));
+                format!("{a:?}")
+            };
+            assert_eq!(read(&full), read(&part));
+        }
     }
 
     /// Needs the network: the same page as `rustypipe` reads, for each kind of channel.

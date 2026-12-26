@@ -32,9 +32,22 @@ impl YtmClient {
     pub(crate) async fn post_guest_in(
         &self,
         endpoint: &str,
+        body: Value,
+        visitor: &str,
+        lang: (&str, &str),
+    ) -> Result<Value, String> {
+        self.post_guest_fields(endpoint, body, visitor, lang, None)
+            .await
+    }
+
+    /// [`Self::post_guest_in`], answered with only the parts that `fields` names.
+    pub(crate) async fn post_guest_fields(
+        &self,
+        endpoint: &str,
         mut body: Value,
         visitor: &str,
         (hl, gl): (&str, &str),
+        fields: Option<&'static str>,
     ) -> Result<Value, String> {
         let mut client = json!({
             "clientName": "WEB_REMIX",
@@ -56,6 +69,9 @@ impl YtmClient {
             .header("Origin", "https://music.youtube.com");
         if !visitor.is_empty() {
             req = req.header("X-Goog-Visitor-Id", visitor);
+        }
+        if let Some(fields) = fields {
+            req = req.header("X-Goog-FieldMask", fields);
         }
         let resp = req
             .json(&body)

@@ -323,8 +323,10 @@ impl TauriAppState {
         };
         let liked = !video_id.is_empty() && g.liked_ids.contains(video_id);
         let paused_intent = self.engine.is_paused_intent();
-        let loading = matches!(snap.status, PlaybackStatus::Loading) && !paused_intent;
-        let paused = snap.status != PlaybackStatus::Playing;
+        let waiting = snap.waiting_for_network;
+        let loading =
+            waiting || (matches!(snap.status, PlaybackStatus::Loading) && !paused_intent);
+        let paused = waiting || snap.status != PlaybackStatus::Playing;
         let error_msg = match &snap.status {
             PlaybackStatus::Error(e) => Some(e.clone()),
             _ => None,
@@ -341,6 +343,7 @@ impl TauriAppState {
             "artwork": artwork,
             "paused": paused,
             "loading": loading,
+            "waitingForNetwork": waiting,
             "isAd": false,
             "currentTime": snap.position_secs,
             "duration": snap.duration_secs,

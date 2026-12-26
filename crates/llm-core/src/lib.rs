@@ -634,6 +634,8 @@ pub struct PlaybackSnapshot {
     pub underrun_count: u64,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
+    /// Silent because the connection is gone; goes on by itself once it is back.
+    pub waiting_for_network: bool,
 }
 
 impl Default for PlaybackSnapshot {
@@ -650,6 +652,7 @@ impl Default for PlaybackSnapshot {
             underrun_count: 0,
             downloaded_bytes: 0,
             total_bytes: None,
+            waiting_for_network: false,
         }
     }
 }

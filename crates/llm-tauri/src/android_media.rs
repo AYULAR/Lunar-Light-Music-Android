@@ -314,6 +314,7 @@ impl AndroidMediaController {
 
     pub fn sync(&mut self, snap: &PlaybackSnapshot) {
         let status_code: i32 = match snap.status {
+            PlaybackStatus::Playing if snap.waiting_for_network => 3,
             PlaybackStatus::Playing => 1,
             PlaybackStatus::Paused => 2,
             PlaybackStatus::Loading => 3,

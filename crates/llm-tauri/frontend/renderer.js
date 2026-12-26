@@ -2245,7 +2245,7 @@ window.lunar.onState((s) => {
   currentPlaybackHasError = !!s.error;
   els.status.textContent = s.error
     ? `エラー: ${s.error}`
-    : (s.isAd ? '広告を再生中' : (playing ? '再生中' : (isLoading ? '読み込み中' : '一時停止中')));
+    : (s.isAd ? '広告を再生中' : (playing ? '再生中' : (s.waitingForNetwork ? '電波を待っています' : isLoading ? '読み込み中' : '一時停止中')));
   els.shuffleBtn.classList.toggle('active', !!s.shuffleActive);
   setRepeatMode(els.repeatBtn, s.repeatLabel);
   els.barShuffle.classList.toggle('active', !!s.shuffleActive);

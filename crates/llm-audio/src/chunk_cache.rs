@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use symphonia::core::io::MediaSource;
@@ -18,6 +18,14 @@ pub const STREAM_WINDOW_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB bounded Range req
 pub const INITIAL_READY_BYTES: u64 = 64 * 1024;
 #[cfg(not(target_os = "android"))]
 pub const INITIAL_READY_BYTES: u64 = CHUNK_SIZE;
+/// How long a download outlives a lost connection. A phone loses it in tunnels and
+/// lifts, and between Wi-Fi and mobile data.
+#[cfg(target_os = "android")]
+pub const OUTAGE_PATIENCE: Duration = Duration::from_secs(600);
+#[cfg(not(target_os = "android"))]
+pub const OUTAGE_PATIENCE: Duration = Duration::ZERO;
+/// Pause between attempts while the connection is gone.
+pub const OUTAGE_RETRY: Duration = Duration::from_secs(2);
 pub const MAX_IN_MEMORY_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB cap for in-memory chunk buffers
 
 pub struct CacheState {
@@ -32,6 +40,8 @@ pub struct CacheState {
     pub finished_all: bool,
     pub error: Option<String>,
     pub cancelled: bool,
+    /// The download is waiting for the connection to come back.
+    pub outage: bool,
 }
 
 impl CacheState {
@@ -47,6 +57,7 @@ impl CacheState {
             finished_all: false,
             error: None,
             cancelled: false,
+            outage: false,
         }
     }
 }
@@ -78,6 +89,10 @@ impl ChunkedRangeCache {
             cvar.notify_all();
         }
         self.notify.notify_one();
+    }
+
+    pub fn in_outage(&self) -> bool {
+        self.shared.0.lock().unwrap().outage
     }
 
     pub fn stats(&self) -> (u64, Option<u64>, Option<String>) {
@@ -232,13 +247,52 @@ fn insert_chunk_locked(state: &mut CacheState, chunk_idx: u64, chunk_vec: Vec<u8
     cvar.notify_all();
 }
 
+/// Waits before trying again during an outage that began at `since`. False once
+/// `patience` is used up. The caller checks for a cancelled download.
+async fn sit_out_outage(
+    shared: &(Mutex<CacheState>, Condvar),
+    notify: &Notify,
+    since: &mut Option<Instant>,
+    patience: Duration,
+) -> bool {
+    if since.get_or_insert_with(Instant::now).elapsed() >= patience {
+        return false;
+    }
+    shared.0.lock().unwrap().outage = true;
+    let pause = tokio::time::sleep(OUTAGE_RETRY.min(patience));
+    tokio::pin!(pause);
+    loop {
+        tokio::select! {
+            _ = &mut pause => return true,
+            // The reader asks for its chunk over and over; only cancelling ends the wait.
+            _ = notify.notified() => {
+                if shared.0.lock().unwrap().cancelled {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 pub async fn download_chunks_task(
+    http: StreamHttp,
+    url: String,
+    shared: Arc<(Mutex<CacheState>, Condvar)>,
+    notify: Arc<Notify>,
+    refresher: Option<StreamRefreshFn>,
+) {
+    download_chunks(http, url, shared, notify, refresher, OUTAGE_PATIENCE).await
+}
+
+async fn download_chunks(
     mut http: StreamHttp,
     mut url: String,
     shared: Arc<(Mutex<CacheState>, Condvar)>,
     notify: Arc<Notify>,
     refresher: Option<StreamRefreshFn>,
+    patience: Duration,
 ) {
+    let mut outage_since: Option<Instant> = None;
     let mut same_url_403_retries: u32 = 0;
     let mut refresh_count: u32 = 0;
     let mut transient_retries: u32 = 0;
@@ -302,6 +356,9 @@ pub async fn download_chunks_task(
                         _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
                         _ = notify.notified() => {}
                     }
+                    continue;
+                }
+                if sit_out_outage(&shared, &notify, &mut outage_since, patience).await {
                     continue;
                 }
                 let (lock, cvar) = &*shared;
@@ -372,6 +429,14 @@ pub async fn download_chunks_task(
                             break;
                         }
                         _ if refresh_count < MAX_403_REFRESHES => {
+                            continue;
+                        }
+                        // The new network may not carry anything yet.
+                        Ok(Err(_))
+                            if sit_out_outage(&shared, &notify, &mut outage_since, patience)
+                                .await =>
+                        {
+                            refresh_count -= 1;
                             continue;
                         }
                         _ => {
@@ -448,6 +513,7 @@ pub async fn download_chunks_task(
         }
 
         same_url_403_retries = 0;
+        shared.0.lock().unwrap().outage = false;
 
         // If server ignored Range on a non-zero start and returned 200 OK,
         // stream from byte 0 (chunk 0) instead of overwriting chunk_idx.
@@ -497,6 +563,7 @@ pub async fn download_chunks_task(
                         let full_chunk = std::mem::replace(&mut pending, tail);
                         insert_chunk_locked(&mut state, cur_chunk_idx, full_chunk, cvar);
                         transient_retries = 0;
+                        outage_since = None;
                         cur_chunk_idx += 1;
                         if let Some(prio) = state.priority_chunk {
                             if !state.chunks.contains_key(&prio)
@@ -549,6 +616,9 @@ pub async fn download_chunks_task(
                             _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
                             _ = notify.notified() => {}
                         }
+                        continue 'outer;
+                    }
+                    if sit_out_outage(&shared, &notify, &mut outage_since, patience).await {
                         continue 'outer;
                     }
                     let (lock, cvar) = &*shared;
@@ -883,6 +953,55 @@ mod tests {
             }
         });
         (bad_url, good_url, req_count, handle)
+    }
+
+    #[tokio::test]
+    async fn download_resumes_after_an_outage() {
+        let data: Vec<u8> = (0..2048u32).map(|i| (i % 251) as u8).collect();
+        let (_bad, good_url, _reqs, server) =
+            spawn_range_test_server(data.clone(), None, None).await;
+        // Nothing listens here, like a phone without signal.
+        let dead_url = "http://127.0.0.1:1/x".to_string();
+        let cache = Arc::new(ChunkedRangeCache::new(Some(data.len() as u64)));
+
+        let mut since = None;
+        let short = Duration::from_millis(50);
+        assert!(sit_out_outage(&cache.shared, &cache.notify, &mut since, short).await);
+        assert!(cache.in_outage());
+        assert!(!sit_out_outage(&cache.shared, &cache.notify, &mut since, short).await);
+
+        download_chunks(
+            reqwest::Client::new().into(),
+            good_url,
+            Arc::clone(&cache.shared),
+            Arc::clone(&cache.notify),
+            None,
+            short,
+        )
+        .await;
+        assert!(!cache.in_outage());
+        assert_eq!(cache.assemble_complete_bytes(), Some(data));
+
+        // A cancelled download does not wait for the signal.
+        let gone = Arc::new(ChunkedRangeCache::new(None));
+        let task = tokio::spawn(download_chunks(
+            reqwest::Client::new().into(),
+            dead_url,
+            Arc::clone(&gone.shared),
+            Arc::clone(&gone.notify),
+            None,
+            Duration::from_secs(60),
+        ));
+        while !gone.in_outage() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone.stats().2.is_none());
+        gone.cancel();
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("stops at once")
+            .unwrap();
+        server.abort();
     }
 
     #[tokio::test]

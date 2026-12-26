@@ -29,7 +29,7 @@ use tokio::task::JoinHandle as TokioJoinHandle;
 
 use crate::chunk_cache::{
     download_chunks_task, ChunkedMediaSource, ChunkedRangeCache, RefreshedStream, StreamHttp,
-    StreamRefreshFn,
+    StreamRefreshFn, OUTAGE_PATIENCE, OUTAGE_RETRY,
 };
 use crate::crossfade::equal_power_gains;
 use crate::dsp::MasterDspChain;
@@ -680,6 +680,32 @@ impl AudioEngine {
         }
     }
 
+    /// Like [`Self::resolve_with_fallback`], but on a phone without a connection it
+    /// keeps trying until there is one again.
+    async fn resolve_through_outage(
+        shared: &SharedControl,
+        resolver: &Arc<dyn AudioSourceResolver>,
+        video_id: &str,
+        pref: AudioCodecPreference,
+        quality: StreamQuality,
+    ) -> Result<ResolvedAudioStream, String> {
+        let started = Instant::now();
+        loop {
+            let err = match Self::resolve_with_fallback(resolver, video_id, pref, quality).await {
+                Ok(stream) => return Ok(stream),
+                Err(e) => e,
+            };
+            let offline = shared
+                .mobile_data_check
+                .get()
+                .is_some_and(|check| check().is_none());
+            if started.elapsed() >= OUTAGE_PATIENCE || !(offline || is_connection_error(&err)) {
+                return Err(err);
+            }
+            tokio::time::sleep(OUTAGE_RETRY).await;
+        }
+    }
+
     pub fn play_track(&self, track: Track) {
         self.start_track_internal(track, 0);
     }
@@ -767,7 +793,9 @@ impl AudioEngine {
         let pref = self.current_preferred_codec();
         let task = self.rt.spawn(async move {
             let resolved =
-                match Self::resolve_with_fallback(&resolver, &track.id, pref, quality).await {
+                match Self::resolve_through_outage(&shared, &resolver, &track.id, pref, quality)
+                    .await
+                {
                     Ok(stream) => stream,
                     Err(err) => {
                         Self::set_session_error(&state_arc, session_id, err);
@@ -1291,6 +1319,11 @@ impl AudioEngine {
         let out_rate = self.out_rate.load(Ordering::Relaxed).max(1) as f64;
         let out_ch = self.out_channels.load(Ordering::Relaxed).max(1) as f64;
 
+        let in_outage = st
+            .session
+            .as_ref()
+            .and_then(|s| s.cache.as_ref())
+            .is_some_and(|c| c.in_outage());
         let (position_secs, buffered_secs, underrun_count, downloaded_bytes, total_bytes) =
             if let Some(ref sess) = st.session {
                 let pos = sess.metrics.played_milli_frames.load(Ordering::Relaxed) as f64
@@ -1320,8 +1353,16 @@ impl AudioEngine {
             underrun_count,
             downloaded_bytes,
             total_bytes,
+            waiting_for_network: in_outage
+                && buffered_secs < 0.1
+                && st.status == PlaybackStatus::Playing,
         }
     }
+}
+
+/// Whether resolving failed on the way to the server, not because of its answer.
+fn is_connection_error(err: &str) -> bool {
+    err.contains("error sending request") && !err.contains("unplayable")
 }
 
 impl Drop for AudioEngine {

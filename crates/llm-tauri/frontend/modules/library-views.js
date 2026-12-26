@@ -573,9 +573,6 @@ export function createLibraryViews(deps) {
     // Tracks that arrived while the page was away.
     if (page.kind === 'playlist' && growRows) growRows();
     syncCurrentHighlight();
-    els.pageSections.classList.remove('page-return');
-    void els.pageSections.offsetWidth;
-    els.pageSections.classList.add('page-return');
     return kept;
   }
 
@@ -1089,7 +1086,6 @@ export function createLibraryViews(deps) {
     stopHomeMore();
     homeRenderToken++;
     clearChunkObservers();
-    els.pageSections.classList.remove('page-return');
     els.pageSections.textContent = '';
     els.pageStatus.textContent = '';
     els.pageHero.classList.remove('artist-hero');

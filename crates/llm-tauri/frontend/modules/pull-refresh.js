@@ -1,10 +1,9 @@
 /**
  * Pull down at the top of a page to load it again (mobile).
  *
- * The indicator is a moon: it waxes with the finger, is full when letting go will
- * refresh, and runs through its phases while loading. While the list is at its top the
- * CSS leaves only downward scrolling to the browser (`at-top`), so every listener
- * here can be passive and scrolling is never held up.
+ * The whole page follows the finger, header included, and uncovers a small spinner.
+ * While the list is at its top the CSS leaves only downward scrolling to the browser
+ * (`at-top`), so every listener here can be passive and scrolling is never held up.
  */
 
 export const PULL_TRIGGER = 64;
@@ -18,19 +17,17 @@ export function pullOffset(dy) {
   return PULL_MAX * (1 - Math.exp((-dy * 0.62) / PULL_MAX));
 }
 
-/** 0 for a new moon, 1 for a full one. */
-export function moonPhase(offset) {
+/** 1 once letting go refreshes. */
+export function pullProgress(offset) {
   return Math.max(0, Math.min(1, offset / PULL_TRIGGER));
 }
 
-export function installPullRefresh({ container, canPull, refresh }) {
-  const moon = document.createElement('div');
-  moon.id = 'pullMoon';
-  moon.setAttribute('aria-hidden', 'true');
-  const shade = document.createElement('i');
-  moon.appendChild(shade);
-  moon.hidden = true;
-  container.before(moon);
+export function installPullRefresh({ page, container, canPull, refresh }) {
+  const spinner = document.createElement('div');
+  spinner.id = 'pullSpinner';
+  spinner.setAttribute('aria-hidden', 'true');
+  spinner.hidden = true;
+  page.before(spinner);
 
   let startX = 0;
   let startY = 0;
@@ -44,25 +41,23 @@ export function installPullRefresh({ container, canPull, refresh }) {
 
   const draw = () => {
     frame = 0;
-    const phase = moonPhase(offset);
-    container.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : '';
-    moon.style.transform = `translate3d(-50%, ${offset / 2 - 15}px, 0) scale(${0.7 + phase * 0.3})`;
-    moon.style.opacity = String(Math.min(1, phase * 1.6));
-    shade.style.transform = `translate3d(${phase * 104}%, 0, 0)`;
-    moon.classList.toggle('full', phase >= 1);
+    const progress = pullProgress(offset);
+    page.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : '';
+    spinner.style.transform = `translate3d(-50%, ${offset / 2 - 11}px, 0) rotate(${progress * 270}deg)`;
+    spinner.style.opacity = String(progress);
   };
 
   const settle = (to) => {
     cancelAnimationFrame(frame);
     clearTimeout(settleTimer);
-    container.classList.add('pull-settle');
-    moon.classList.add('pull-settle');
+    page.classList.add('pull-settle');
+    spinner.classList.add('pull-settle');
     offset = to;
     draw();
     settleTimer = setTimeout(() => {
-      container.classList.remove('pull-settle');
-      moon.classList.remove('pull-settle');
-      if (!offset) moon.hidden = true;
+      page.classList.remove('pull-settle');
+      spinner.classList.remove('pull-settle');
+      if (!offset) spinner.hidden = true;
     }, SETTLE_MS);
   };
 
@@ -84,10 +79,10 @@ export function installPullRefresh({ container, canPull, refresh }) {
       mode = 'pull';
       startY += 8;
       clearTimeout(settleTimer);
-      container.classList.remove('pull-settle');
-      moon.classList.remove('pull-settle');
-      moon.style.top = `${container.offsetTop}px`;
-      moon.hidden = false;
+      page.classList.remove('pull-settle');
+      spinner.classList.remove('pull-settle');
+      spinner.style.top = `${page.offsetTop}px`;
+      spinner.hidden = false;
     }
     offset = pullOffset(e.touches[0].clientY - startY);
     if (!frame) frame = requestAnimationFrame(draw);
@@ -102,12 +97,11 @@ export function installPullRefresh({ container, canPull, refresh }) {
     }
     mode = 'busy';
     settle(HOLD_AT);
-    shade.style.transform = '';
-    moon.classList.add('loading');
+    spinner.classList.add('loading');
     try {
       await refresh();
     } finally {
-      moon.classList.remove('loading');
+      spinner.classList.remove('loading');
       mode = 'idle';
       settle(0);
       markTop();

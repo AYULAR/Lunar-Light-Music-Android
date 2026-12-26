@@ -1907,10 +1907,6 @@ body.is-mobile .mobile-backdrop-ctx {
 body.is-mobile.light .mobile-backdrop:not([hidden]) {
   background: rgba(20, 18, 32, .28);
 }
-@keyframes pageReturn {
-  from { opacity: .35; transform: translate3d(-14px, 0, 0); }
-  to { opacity: 1; transform: none; }
-}
 @keyframes mobileFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -2534,46 +2530,31 @@ body.is-mobile .queue-draggable * {
   body.is-mobile #pageSections.at-top .card-carousel {
     touch-action: pan-x pan-down;
   }
-  body.is-mobile #pageView { position: relative; }
-  #pullMoon {
+  #pullSpinner {
     position: absolute;
     left: 50%;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    overflow: hidden;
+    width: 22px;
+    height: 22px;
     pointer-events: none;
-    z-index: 2;
-    background:
-      radial-gradient(circle at 66% 30%, rgba(255, 255, 255, .5) 0 9%, transparent 10%),
-      radial-gradient(circle at 34% 62%, rgba(var(--accent-rgb), .5) 0 13%, transparent 14%),
-      radial-gradient(circle at 60% 74%, rgba(var(--accent-rgb), .4) 0 7%, transparent 8%),
-      linear-gradient(145deg, #fff, rgb(var(--accent-rgb)));
-    transition: box-shadow .2s ease;
   }
-  #pullMoon[hidden] { display: none; }
-  #pullMoon i {
+  #pullSpinner[hidden] { display: none; }
+  /* A layer of its own turns, so that it stays where the spinner was put. */
+  #pullSpinner::before {
+    content: '';
     position: absolute;
-    inset: -1px;
+    inset: 0;
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
     border-radius: 50%;
-    background: #1b1828;
   }
-  body.light #pullMoon i { background: #cfc9e0; }
-  #pullMoon.full { box-shadow: 0 0 18px rgba(var(--accent-rgb), .75); }
-  #pullMoon.loading i { animation: moonPhases 1.5s linear infinite; }
+  #pullSpinner.loading::before { animation: pullSpin .8s linear infinite; }
   body.is-mobile .pull-settle { transition: transform .28s var(--ease-out), opacity .28s ease; }
-  @keyframes moonPhases {
-    from { transform: translate3d(-104%, 0, 0); }
-    to { transform: translate3d(104%, 0, 0); }
-  }
-  /* A page that is put back was already introduced: it only slides in as a whole. */
+  @keyframes pullSpin { to { transform: rotate(360deg); } }
+  /* A page that is put back was already introduced: it is simply there. */
   body.is-mobile #pageView #pageSections .kept .search-row,
   body.is-mobile #pageView #pageSections .kept .card-item,
   body.is-mobile #pageView #pageSections .kept .quick-tile {
     animation: none;
-  }
-  body.is-mobile:not(.low-power):not(.reduced-motion) #pageSections.page-return {
-    animation: pageReturn .2s var(--ease-out);
   }
   /* Room for the floating mini player, so the last item can scroll clear of it. */
   body.is-mobile.browsing #pageSections,

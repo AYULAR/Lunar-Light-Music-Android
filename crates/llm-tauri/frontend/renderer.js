@@ -2896,6 +2896,7 @@ if (document.body.classList.contains('is-mobile')) {
     library: () => window.lunar.getLibrary(true)
   };
   installPullRefresh({
+    page: els.pageView,
     container: els.pageSections,
     canPull: () => currentView === 'page' && !!currentNav && currentNav.kind in pullable,
     refresh: async () => {

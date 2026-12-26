@@ -2514,6 +2514,11 @@ body.is-mobile .queue-draggable * {
   body.is-mobile #pageView.hero-inline { margin-top: -14px; }
   body.is-mobile #pageView.hero-inline .search-head { display: none; }
   body.is-mobile #pageView.hero-inline .page-hero { margin-top: 53px; }
+  /* The list clips its content: widen it to the screen so the cover's glow isn't cut. */
+  body.is-mobile #pageView.hero-inline #pageSections {
+    margin-inline: -12px;
+    padding-inline: 12px 16px;
+  }
   /* Their rows come in together, so a loaded list is there at once. */
   body.is-mobile:not(.low-power):not(.reduced-motion) #pageView.hero-inline .search-row,
   body.is-mobile:not(.low-power):not(.reduced-motion) #pageView.hero-inline .card-item {

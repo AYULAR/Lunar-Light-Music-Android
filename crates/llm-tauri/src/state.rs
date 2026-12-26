@@ -88,6 +88,8 @@ pub struct TauriAppState {
     /// Small in-memory search cache: (key, saved_at, response json).
     /// Mirrors the predecessor's 5-minute search cache.
     pub search_cache: Mutex<Vec<(String, Instant, Value)>>,
+    /// The rest of the last search, still being fetched: (cache key, task).
+    pub search_rest: Mutex<Option<(String, tokio::task::JoinHandle<Value>)>>,
     pub inner: Mutex<InnerState>,
 }
 

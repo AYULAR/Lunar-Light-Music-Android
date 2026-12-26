@@ -1169,14 +1169,18 @@ export function createLibraryViews(deps) {
     renderPage(res.page);
   }
 
+  const SEARCH_GROUPS = [
+    ['songs', '曲'], ['videos', 'ビデオ'], ['albums', 'アルバム'],
+    ['artists', 'アーティスト'], ['playlists', 'プレイリスト']
+  ];
+  // The list that shows each group, and how many of the group's items are in it.
+  const searchGroupEls = new Map();
+
   function renderSearchAll(data) {
     els.searchList.textContent = '';
-    const groups = [
-      ['songs', '曲'], ['videos', 'ビデオ'], ['albums', 'アルバム'],
-      ['artists', 'アーティスト'], ['playlists', 'プレイリスト']
-    ];
+    searchGroupEls.clear();
     let total = 0;
-    for (const [key, label] of groups) {
+    for (const [key, label] of SEARCH_GROUPS) {
       const items = (data.groups && data.groups[key]) || [];
       total += items.length;
       if (!items.length) continue;
@@ -1185,6 +1189,7 @@ export function createLibraryViews(deps) {
       if (key === 'albums' || key === 'playlists') {
         const car = makeCarousel(items);
         block.append(sectionHead(label, car), car);
+        searchGroupEls.set(key, { el: car, count: items.length });
       } else {
         const h = document.createElement('h3');
         h.className = 'section-title';
@@ -1193,14 +1198,46 @@ export function createLibraryViews(deps) {
         list.className = 'section-items';
         items.forEach((item) => list.appendChild(makeRow(item)));
         block.append(h, list);
+        searchGroupEls.set(key, { el: list, count: items.length });
       }
       els.searchList.appendChild(block);
     }
     return total;
   }
 
-  async function doSearch(q, filter) {
+  // Adds what the full result has beyond the first pages, one group per frame.
+  async function growSearch(data, isCurrent) {
+    let total = 0;
+    for (const [key] of SEARCH_GROUPS) {
+      const items = (data.groups && data.groups[key]) || [];
+      total += items.length;
+      const shown = searchGroupEls.get(key);
+      if (!shown || items.length <= shown.count) continue;
+      const frag = document.createDocumentFragment();
+      for (const item of items.slice(shown.count)) {
+        frag.appendChild(shown.el.classList.contains('card-carousel') ? makeCard(item) : makeRow(item));
+      }
+      shown.count = items.length;
+      shown.el.appendChild(frag);
+      await new Promise((r) => requestAnimationFrame(r));
+      if (!isCurrent()) return;
+    }
+    els.searchStatus.textContent = `${total}件`;
+  }
+
+  let shownSearch = '';
+
+  async function doSearch(q, filter, opts = {}) {
     const seq = nextNavSeq();
+    const searchKey = `${filter}:${q}`;
+    if (opts.back && isMobileViewport() && shownSearch === searchKey) {
+      // Still in the page from before.
+      setLastQuery(q);
+      setCurrentFilter(filter);
+      els.searchList.scrollTop = getSavedSearchScroll();
+      return;
+    }
+    shownSearch = '';
     setLastQuery(q);
     setCurrentFilter(filter);
     const currentNav = getCurrentNav();
@@ -1226,6 +1263,13 @@ export function createLibraryViews(deps) {
     const total = renderSearchAll(res.data);
     els.searchStatus.textContent = total ? `${total}件` : '結果が見つかりませんでした';
     if (q === getSavedSearchQuery() && getSavedSearchScroll()) els.searchList.scrollTop = getSavedSearchScroll();
+    if (!isMobileViewport()) return;
+    shownSearch = searchKey;
+    if (!res.more) return;
+    const full = await window.lunar.searchAllRest(q, filter).catch(() => null);
+    // Also when another page is open by now: this one is kept for the way back.
+    const isCurrent = () => shownSearch === searchKey;
+    if (full && full.ok && isCurrent()) await growSearch(full.data, isCurrent);
   }
 
   function hideSuggestions() {

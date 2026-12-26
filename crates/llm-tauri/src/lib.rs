@@ -244,6 +244,7 @@ pub fn run() {
             commands::player_like,
             commands::player_play_video,
             commands::search_all,
+            commands::search_all_rest,
             commands::search_suggestions,
             commands::get_home,
             commands::get_home_cached,
@@ -572,6 +573,7 @@ pub fn run() {
                 discord_status,
                 mpris_task: Mutex::new(None),
                 search_cache: Mutex::new(Vec::new()),
+                search_rest: Mutex::new(None),
                 inner: Mutex::new(InnerState {
                     settings: initial_settings.clone(),
                     queue: QueueState::new(),

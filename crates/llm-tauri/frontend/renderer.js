@@ -931,7 +931,7 @@ async function restoreNav(entry) {
     if (els.searchClearBtn) els.searchClearBtn.hidden = !(entry.query || '');
     if (entry.query) {
       els.searchTitle.textContent = `「${entry.query}」の検索結果`;
-      doSearch(entry.query, entry.filter || 'all');
+      doSearch(entry.query, entry.filter || 'all', { back: true });
     }
     return;
   }

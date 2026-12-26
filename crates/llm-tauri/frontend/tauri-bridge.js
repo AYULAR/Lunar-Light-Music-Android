@@ -53,6 +53,7 @@
     playVideo: (id, playlistId, meta) =>
       invoke('player_play_video', { id, playlistId: playlistId || '', meta: meta || null }),
 
+    searchAllRest: (q, filter) => invoke('search_all_rest', { q, filter }),
     searchAll: (q, filter) => invoke('search_all', { q, filter: filter || 'all' }),
     searchSuggestions: (q) => invoke('search_suggestions', { q }),
     openArtist: (id) => invoke('open_artist', { id }),

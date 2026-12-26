@@ -3,6 +3,7 @@ pub mod cookies;
 pub mod download;
 pub mod guest;
 mod lyrics;
+pub mod search_staged;
 pub mod sponsorblock;
 mod visitor;
 

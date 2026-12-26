@@ -32,19 +32,36 @@ pub async fn search_all(
 ) -> Result<Value, String> {
     let q = q.trim().to_string();
     let filter_str = filter.unwrap_or_else(|| "all".to_string());
-    let (f, canonical_filter) = match filter_str.as_str() {
-        "song" | "songs" => (SearchFilter::Tracks, "songs"),
-        "video" | "videos" => (SearchFilter::Videos, "videos"),
-        "album" | "albums" => (SearchFilter::Albums, "albums"),
-        "artist" | "artists" => (SearchFilter::Artists, "artists"),
-        "playlist" | "playlists" => (SearchFilter::Playlists, "playlists"),
-        _ => (SearchFilter::All, "all"),
-    };
+    let (f, _) = parse_search_filter(&filter_str);
 
     // 5-minute in-memory cache, mirroring the predecessor's search cache.
-    let cache_key = format!("{}:{}", canonical_filter, q.to_lowercase());
+    let cache_key = search_cache_key(&q, &filter_str);
     if let Some(cached) = state.search_cache_get(&cache_key) {
         return Ok(cached);
+    }
+
+    // Mobile shows the first page of each category at once and asks for the rest after.
+    if cfg!(mobile) {
+        let (groups, more) = state.ytm.search_first(&q, f).await?;
+        let mut result = search_groups_json(&groups);
+        if more.is_empty() {
+            state.search_cache_put(cache_key, result.clone());
+            return Ok(result);
+        }
+        result["more"] = json!(true);
+        let task = {
+            let state = Arc::clone(state.inner());
+            let key = cache_key.clone();
+            let mut groups = groups;
+            state.rt.clone().spawn(async move {
+                state.ytm.search_more(&mut groups, more).await;
+                let full = search_groups_json(&groups);
+                state.search_cache_put(key, full.clone());
+                full
+            })
+        };
+        *state.search_rest.lock().unwrap() = Some((cache_key, task));
+        return Ok(result);
     }
 
     let result = if f == SearchFilter::All {
@@ -58,9 +75,55 @@ pub async fn search_all(
     Ok(result)
 }
 
+/// Everything `search_all` found, once the pages it left out have arrived.
+#[tauri::command]
+pub async fn search_all_rest(
+    state: State<'_, Arc<TauriAppState>>,
+    q: String,
+    filter: String,
+) -> Result<Value, String> {
+    let key = search_cache_key(&q, &filter);
+    let task = state
+        .search_rest
+        .lock()
+        .unwrap()
+        .take_if(|(k, _)| *k == key);
+    if let Some((_, task)) = task {
+        if let Ok(full) = task.await {
+            return Ok(full);
+        }
+    }
+    Ok(state
+        .search_cache_get(&key)
+        .unwrap_or_else(|| json!({ "ok": false })))
+}
+
+fn parse_search_filter(filter: &str) -> (SearchFilter, &'static str) {
+    match filter {
+        "song" | "songs" => (SearchFilter::Tracks, "songs"),
+        "video" | "videos" => (SearchFilter::Videos, "videos"),
+        "album" | "albums" => (SearchFilter::Albums, "albums"),
+        "artist" | "artists" => (SearchFilter::Artists, "artists"),
+        "playlist" | "playlists" => (SearchFilter::Playlists, "playlists"),
+        _ => (SearchFilter::All, "all"),
+    }
+}
+
+fn search_cache_key(q: &str, filter: &str) -> String {
+    format!(
+        "{}:{}",
+        parse_search_filter(filter).1,
+        q.trim().to_lowercase()
+    )
+}
+
 /// "All" view: composed full result sets per category.
 async fn search_all_groups_response(state: Arc<TauriAppState>, q: &str) -> Result<Value, String> {
     let g = state.ytm.search_all_groups(q).await?;
+    Ok(search_groups_json(&g))
+}
+
+fn search_groups_json(g: &llm_core::SearchGroups) -> Value {
     let videos = g
         .videos
         .iter()
@@ -72,7 +135,7 @@ async fn search_all_groups_response(state: Arc<TauriAppState>, q: &str) -> Resul
             v
         })
         .collect::<Vec<_>>();
-    Ok(json!({
+    json!({
         "ok": true,
         "data": {
             "groups": {
@@ -83,7 +146,7 @@ async fn search_all_groups_response(state: Arc<TauriAppState>, q: &str) -> Resul
                 "playlists": g.playlists.iter().map(playlist_to_js_item).collect::<Vec<_>>(),
             }
         }
-    }))
+    })
 }
 
 /// Filtered view: one category, first page + continuations.

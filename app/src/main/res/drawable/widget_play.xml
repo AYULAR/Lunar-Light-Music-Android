@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 50dp disc with a 26dp sign, as one picture. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="50dp" android:height="50dp" android:viewportWidth="50" android:viewportHeight="50">
+    <path android:fillColor="#FFF6F3FF" android:pathData="M0 25a25 25 0 1 0 50 0a25 25 0 1 0 -50 0Z" />
+    <group android:translateX="12" android:translateY="12" android:scaleX="1.0833" android:scaleY="1.0833">
+        <path android:fillColor="#FF221E2E" android:pathData="M8 5v14l11-7z" />
+    </group>
+</vector>

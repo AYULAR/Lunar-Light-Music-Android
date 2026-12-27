@@ -256,6 +256,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     var ahead: (Track) -> Unit = {}
     /** Opens a page in the browser. */
     var onOpen: (String) -> Unit = {}
+    /** Shares a picture of the song. */
+    var onCard: (Track) -> Unit = {}
     var onLogin: () -> Unit = {}; var onLogout: () -> Unit = {}; var syncLogin: () -> Boolean = { false }
     /** What the kept songs take, and how many they are. */
     var kept: () -> Pair<Long, Int> = { 0L to 0 }; var dropKept: () -> Unit = {}

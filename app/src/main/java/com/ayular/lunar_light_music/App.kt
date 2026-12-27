@@ -409,7 +409,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 }
             }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
-                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let(::share) }
+                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let { t -> sheet = ShareCard.ways(m, t) { share(t) } } }
             }
             if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, ways(t.known("artistId"), t.known("albumId"))) }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
@@ -626,7 +626,7 @@ private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MenuButton("menu-sleep", "スリープタイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
-            MenuButton("menu-share", "リンクを共有", Icons.share, null, false, m.accent, touch) { onShare() }
+            MenuButton("menu-share", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
             MenuButton("menu-radio", "ラジオを開始", Icons.radio, null, false, m.accent, touch) { onRadio() }
         }
     }

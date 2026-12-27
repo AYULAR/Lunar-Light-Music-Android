@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Lunar Light Music</string>
+    <string name="widget_name">再生中の曲</string>
+    <string name="widget_about">ジャケットを眺めながら、アプリを開かずに再生と曲送りができます</string>
 </resources>

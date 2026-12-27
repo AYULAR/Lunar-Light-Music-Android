@@ -61,7 +61,11 @@ class Core private constructor(app: Context, intent: Intent) {
             scope.launch { kotlinx.coroutines.delay(4000); browse.renew("library") } } }; model.account?.onChanged = { browse.forgetAll(); model.account = model.account }
         stats = model.account?.let { HeardBook(app, model, it) }
         splash = !demo && set.on("showSplash") && !set.on("reduceMotion") && !set.on("lowPowerMode")
-        NowPlaying(app, this)
+        NowPlaying(app, this); PlayerWidget.Follower(app, this)
+        model.onCard = { t -> scope.launch {
+            val c = Covers().load(t)
+            if (c == null || runCatching { ShareCard.share(app, t, c) }.isFailure) model.showToast(ToastInfo("カードを作れませんでした", if (c == null) "ジャケットを読み込めません" else t.title, null, false))
+        } }
     }
 
     /** A link that was opened with the app, or a text that was shared with it. */

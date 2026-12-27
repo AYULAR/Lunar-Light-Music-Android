@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_round" android:clipToOutline="true">
+    <ImageView android:id="@+id/art" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:src="@drawable/widget_sample" android:importantForAccessibility="no" />
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/widget_shade_tall" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="6dp" android:paddingBottom="12dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="金木犀のあと" android:textColor="#FFF6F3FF" android:textSize="16sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+            <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="見本の歌い手" android:textColor="#C4F6F3FF" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+        </LinearLayout>
+        <ImageView android:id="@+id/prev" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:src="@drawable/widget_prev" android:contentDescription="前の曲" />
+        <ImageView android:id="@+id/toggle" android:layout_width="50dp" android:layout_height="50dp" android:padding="0dp" android:src="@drawable/widget_play" android:contentDescription="再生" />
+        <ImageView android:id="@+id/next" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp" android:src="@drawable/widget_next" android:contentDescription="次の曲" />
+    </LinearLayout>
+</FrameLayout>

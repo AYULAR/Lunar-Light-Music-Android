@@ -73,10 +73,10 @@ class BehaviourTest {
         tap(206f, 480f); s.settle(300); rule.onNode(hasContentDescription("再生速度")).assertDoesNotExist()
         tap(346f, 837f); s.settle(300); tap(48f, 733f); s.settle(300); assertFalse("shuffle untouched", s.m.shuffle); rule.onNode(hasContentDescription("再生速度")).assertDoesNotExist()
         tap(48f, 733f); s.settle(300); assertTrue(s.m.shuffle)
-        tap(346f, 837f); s.settle(300); tap(215f, 767f); s.settle(500); assertEquals(2, rule.onAllNodes(hasContentDescription("閉じる")).fetchSemanticsNodes().size)
+        tap(346f, 837f); s.settle(300); tap(163f, 767f); s.settle(500); assertEquals(2, rule.onAllNodes(hasContentDescription("閉じる")).fetchSemanticsNodes().size)
         // Unlike the current app, where the menu stays open under the window and swallows its first tap.
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; s.settle(400); assertTrue("back closes the window", s.m.expanded); rule.onNode(hasContentDescription("再生速度")).assertDoesNotExist()
-        tap(346f, 837f); s.settle(300); tap(215f, 767f); s.settle(500); rule.onNode(hasContentDescription("15分")).performTouchInput { click() }; s.settle(400); assertNotNull("the first tap counts", s.m.sleepLabel)
+        tap(346f, 837f); s.settle(300); tap(163f, 767f); s.settle(500); rule.onNode(hasContentDescription("15分")).performTouchInput { click() }; s.settle(400); assertNotNull("the first tap counts", s.m.sleepLabel)
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; s.settle(400); assertFalse(s.m.expanded) }
 
     @Test fun controls() { val s = Stage(rule)

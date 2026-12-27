@@ -160,7 +160,7 @@ fun Art(id: String, art: Picture?, width: Dp, height: Dp, radius: Dp, modifier: 
 @Composable
 private fun Dots(i: Item, key: String, touch: Touch, size: Dp, height: Dp, a: Actions, modifier: Modifier = Modifier, card: Boolean = false) {
     val pal = LocalPalette.current
-    Box(modifier.size(size, height).cssTap("dots-$key", touch, "メニュー ${i.title}", rememberTap { a.menu(i) }).graphicsLayer { alpha = if (card) .88f else .72f }
+    Box(modifier.size(size, height).cssTapNear(if (card) 6.dp else 5.dp, if (card) 6.dp else 11.dp, "dots-$key", touch, "メニュー ${i.title}", rememberTap { a.menu(i) }).graphicsLayer { alpha = if (card) .88f else .72f }
         .drawBehind { if (card) drawCircle(rgba(10, 9, 16, .55f)) }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
 }
 
@@ -541,7 +541,7 @@ fun Toolbar(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, focus: FocusR
                 singleLine = true, textStyle = TextStyle(color = pal.text, fontSize = cssSp(14f), platformStyle = PlatformTextStyle(includeFontPadding = false)), cursorBrush = SolidColor(pal.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onAny = { fm.clearFocus(); b.search(b.typed.trim()) }),
                 decorationBox = { inner -> Box(Modifier.fillMaxSize(), Alignment.CenterStart) { if (v.text.isEmpty()) CssText("曲・アーティスト・アルバムを検索", 14f, pal.sub, Modifier.offset(y = ((lineOf(14f, "a") - lineOf(14f)) * .45f).dp)); inner() } })
-            if (v.text.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(22.dp).cssTap("search-clear", touch, "検索をクリア", rememberTap { fm.clearFocus(); b.typed = "" }), Alignment.Center) { CssText("×", 16f, pal.sub) }
+            if (v.text.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(22.dp).cssTapNear(10.dp, 11.dp, "search-clear", touch, "検索をクリア", rememberTap { fm.clearFocus(); b.typed = "" }), Alignment.Center) { CssText("×", 16f, pal.sub) }
         }
     }
 }
@@ -562,7 +562,7 @@ fun Suggestions(m: PlayerModel, b: Browse, met: Metrics, behind: GraphicsLayer, 
             Row(Modifier.row(k, rememberTap { onDone(); b.search(text) }).semantics { contentDescription = "検索 $text" }.height(h).padding(horizontal = 10.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
                 Box(Modifier.width(18.dp), Alignment.Center) { CssText(sign, 15f, pal.sub) }
                 CssText(text, 13.5f, pal.text, Modifier.weight(1f), weight = 600, lineHeight = 1.35f)
-                if (drop != null) Box(Modifier.size(28.dp).cssTap("$k-x", touch, "履歴から削除 $text", rememberTap(drop)), Alignment.Center) { CssText("×", 16f, pal.sub) }
+                if (drop != null) Box(Modifier.size(28.dp).cssTapNear(9.dp, 8.dp, "$k-x", touch, "履歴から削除 $text", rememberTap(drop)), Alignment.Center) { CssText("×", 16f, pal.sub) }
             }
         }
         val song = @Composable { k: String, i: Item ->
@@ -574,7 +574,7 @@ fun Suggestions(m: PlayerModel, b: Browse, met: Metrics, behind: GraphicsLayer, 
         if (blank) {
             if (b.recents.isNotEmpty()) Row(Modifier.fillMaxWidth().height(35.62.dp).padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 CssText("検索履歴", 10.5f, pal.sub, spacing = .16f)
-                Box(Modifier.cssTap("recent-clear", touch, "検索履歴をすべて削除", rememberTap { b.remember(emptyList()) }).padding(horizontal = 8.dp, vertical = 4.dp)) { CssText("すべて削除", 11f, pal.sub) }
+                Box(Modifier.cssTapNear(8.dp, 6.dp, "recent-clear", touch, "検索履歴をすべて削除", rememberTap { b.remember(emptyList()) }).padding(horizontal = 8.dp, vertical = 4.dp)) { CssText("すべて削除", 11f, pal.sub) }
             }
             b.recents.forEach { t -> term("recent-$t", "◷", t, 44.dp) { b.remember(b.recents - t) } }
             if (b.lately.isNotEmpty()) CssText("最近再生した曲", 10.5f, pal.sub, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), spacing = .16f)

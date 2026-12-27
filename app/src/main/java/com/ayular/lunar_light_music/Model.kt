@@ -113,7 +113,7 @@ class Covers {
 }
 
 enum class Repeat { Off, All, One }
-class ToastInfo(val title: String, val artist: String, val art: ImageBitmap?, val isTrack: Boolean, val track: Track? = null)
+class ToastInfo(val title: String, val artist: String, val art: ImageBitmap?, val isTrack: Boolean, val track: Track? = null, val undo: (() -> Unit)? = null)
 class NextUp(val title: String, val artist: String, val art: ImageBitmap?, val from: String)
 class AbLoop(val a: Double, val b: Double?)
 
@@ -352,7 +352,13 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     }
     fun seekToLyric(l: LyricLine) { val to = (l.at + (track?.let { lyricOffsets[it.id] } ?: 0.0)).coerceIn(0.0, if (duration > 0) duration else Double.MAX_VALUE); show(to); leaveAb(to); playback.seek(to); followLyrics(to); lyricJump++ }
     fun move(from: Int, to: Int) { queue.add(to, queue.removeAt(from)) }
-    fun clearUpcoming() { val i = queue.indexOf(track); if (i < 0) queue.clear() else queue.removeRange(i + 1, queue.size) }
+    fun clearUpcoming() {
+        val before = queue.toList(); val i = queue.indexOf(track); fillJob?.cancel(); aheadJob?.cancel()
+        if (i < 0) queue.clear() else queue.removeRange(i + 1, queue.size)
+        val gone = before.drop(i + 1); if (gone.isEmpty()) return
+        // Put back behind whatever plays by then.
+        showToast(ToastInfo("キューの曲を削除しました", "${gone.size}曲", null, false) { dismissToast(); queue.addAll(gone.filter { it !in queue }); prepareNext() })
+    }
     private fun told(title: String, text: String, t: Track?) = showToast(ToastInfo(title, text, t?.let { covers.cached(it)?.thumb }, false, t))
     fun playNext(t: Track) { val n = t.again(); queue.add(queue.indexOf(track) + 1, n); flash = n; told("次に再生に追加しました", t.title, t) }
     fun enqueue(t: Track) { val n = t.again(); queue.add(n); flash = n; told("キューに追加しました", t.title, t) }
@@ -437,7 +443,10 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
                 sleepAtEnd -> { clearSleep(); playback.seek(0.0); playback.setPlaying(false) }
                 repeat == Repeat.One -> { playback.seek(0.0); playback.setPlaying(true) }
                 // The last song: it stays at its end.
-                else -> neighbour(1).let { if (it != null) select(it, true, asked = false) else playback.setPlaying(false) }
+                else -> neighbour(1).let { if (it != null) select(it, true, asked = false) else {
+                    playback.setPlaying(false); val t = track
+                    aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t && ended && !playing) neighbour(1)?.let { n -> select(n, true, asked = false) } }
+                } }
             }
         }
         set.onChange = { applySettings(); watchEnd() }; applySettings()
@@ -501,7 +510,17 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** A little into a song, the start of the next one is fetched. */
     private fun prepareNext() {
         if (account == null) return
-        aheadJob?.cancel(); aheadJob = scope.launch { delay(4000); if (repeat != Repeat.One) neighbour(1)?.let { if (it !== track && it !== aheadOf) { aheadOf = it; ahead(it) } } }
+        aheadJob?.cancel(); aheadJob = scope.launch { delay(4000); if (repeat != Repeat.One && neighbour(1) == null) goOn(); if (repeat != Repeat.One) neighbour(1)?.let { if (it !== track && it !== aheadOf) { aheadOf = it; ahead(it) } } }
+    }
+
+    /** Behind the last song come songs like it. True when some were found. */
+    private suspend fun goOn(): Boolean {
+        val t = track ?: return false; val a = account ?: return false
+        if (!t.remote || !set.on("autoContinue") || repeat != Repeat.Off || fillJob?.isActive == true) return false
+        val l = try { a.upNext(t.id, "RDAMVM${t.id}") } catch (_: java.io.IOException) { return false }
+        if (track !== t || neighbour(1) != null) return false
+        val known = queue.mapTo(HashSet()) { it.id }
+        return queue.addAll(l.filter { known.add(it.id) }.take(25))
     }
 
     /** Which list the queue was made from. */
@@ -724,7 +743,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         noteJob?.cancel(); note = text
         if (clear) noteJob = scope.launch { delay(5000); note = "" }
     }
-    fun showToast(t: ToastInfo) { toast = t; toastJob?.cancel(); toastJob = scope.launch { delay(4500); toast = null } }
+    fun showToast(t: ToastInfo) { toast = t; toastJob?.cancel(); toastJob = scope.launch { delay(if (t.undo != null) 8000 else 4500); toast = null } }
     fun dismissToast() { toastJob?.cancel(); toast = null }
 
     // ---- A-B repeat ----

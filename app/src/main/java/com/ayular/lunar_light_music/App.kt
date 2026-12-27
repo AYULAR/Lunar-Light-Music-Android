@@ -386,7 +386,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                             { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }) }
                         CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = null; modal = "create" }, {
                             managing = if (m.account != null) nav.page?.let { Playlist(nav.place.id, it.title, it.description, "", emptyList()) } else m.playlists.firstOrNull { it.id == nav.place.id }; if (managing != null) modal = "manage" else m.notYet("見本のプレイリストの管理")
-                        }, { groups.clear(); groups.add(7); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
+                        }, { groups.clear(); groups.add(0); nav.list("settings:").requestScrollToItem(0); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
                     }
                 }
                 val covered = if (motion.expanded) Modifier.clearAndSetSemantics { } else Modifier // Not read out behind the player.
@@ -619,32 +619,35 @@ private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor
         val ab = m.ab
         val abText = ab?.let { if (it.b == null) "A ${fmtTime(it.a)}" else "${fmtTime(it.a)}–${fmtTime(it.b)}" }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MenuButton("menu-pitch", "音程（キー変更）", Icons.pitch, if (m.semitones != 0) fmtSemis(m.semitones) else null, true, m.accent, touch) { onModal("pitch") }
-            MenuButton("menu-ab", "A-Bリピート", Icons.abLoop, abText, true, m.accent, touch) { m.tapAb() }
-            MenuButton("menu-speed", "再生速度", null, fmtSpeed(m.speed), false, m.accent, touch) { m.cycleSpeed() }
+            MenuButton("menu-pitch", "音程（キー変更）", "音程", Icons.pitch, if (m.semitones != 0) fmtSemis(m.semitones) else null, true, m.accent, touch) { onModal("pitch") }
+            MenuButton("menu-ab", "A-Bリピート", "A-Bリピート", Icons.abLoop, abText, true, m.accent, touch) { m.tapAb() }
+            MenuButton("menu-speed", "再生速度", "再生速度", null, fmtSpeed(m.speed), false, m.accent, touch) { m.cycleSpeed() }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MenuButton("menu-sleep", "スリープタイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
-            MenuButton("menu-share", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
-            MenuButton("menu-radio", "ラジオを開始", Icons.radio, null, false, m.accent, touch) { onRadio() }
+            MenuButton("menu-sleep", "スリープタイマー", "タイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
+            MenuButton("menu-share", "共有", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
+            MenuButton("menu-radio", "ラジオを開始", "ラジオ", Icons.radio, null, false, m.accent, touch) { onRadio() }
         }
     }
 }
 
 @Composable
-private fun MenuButton(key: String, label: String, icon: List<IconPart>?, text: String?, tinted: Boolean, accent: Color, touch: Touch, onTap: () -> Unit) {
+private fun MenuButton(key: String, label: String, name: String, icon: List<IconPart>?, text: String?, tinted: Boolean, accent: Color, touch: Touch, onTap: () -> Unit) {
     val pal = LocalPalette.current
     val on = tinted && text != null
     val hover = touch.hovered == key; val active = touch.active == key
     val bg by animateColorAsState(if (!hover) pal.glass else if (pal.light) ink(.07f) else white(.14f), tween(250, easing = EaseCss), label = "bg")
     val s by animateFloatAsState(if (active) .97f else 1f, tween(180, easing = EaseOut), label = "scale")
     val tint = if (pal.light) Color(0xFF6D3FD4) else accent
-    Box(Modifier.size(56.dp, 44.dp).cssTap(key, touch, label, rememberTap(onTap)).graphicsLayer { scaleX = s; scaleY = s }
-        .cssBox(12.dp, bg, if (on) (if (pal.light) rgba(109, 63, 212, .55f) else accent.copy(alpha = .6f)) else pal.line, white(.10f)), Alignment.Center) {
+    Box(Modifier.size(76.dp, 58.dp).cssTap(key, touch, label, rememberTap(onTap)).graphicsLayer { scaleX = s; scaleY = s }
+        .cssBox(12.dp, bg, if (on) (if (pal.light) rgba(109, 63, 212, .55f) else accent.copy(alpha = .6f)) else pal.line, white(.10f)), Alignment.TopCenter) {
+        Box(Modifier.padding(top = 7.dp).height(28.dp), Alignment.Center) {
         // Every tile keeps its width: a label squeezes the icon out (its gap stays) and may run over the edge.
         if (text != null) CssText(text, 13.5f, if (on) pal.readable(tint) else pal.text, Modifier.wrapContentWidth(unbounded = true).padding(start = if (on) 6.dp else 0.dp), tabular = !on)
         else if (icon != null) Icon(icon, 20.dp, pal.text)
+        }
+        CssText(name, 10.5f, pal.sub, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
     }
 }
 
@@ -659,6 +662,7 @@ private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: B
             .cssTap("toast", touch, null, rememberTap(onTap)).padding(start = 8.dp + hair, top = 8.dp + hair, bottom = 8.dp + hair, end = 14.dp + hair), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             if (t.art != null) Thumb(t.art, 38.dp, 10.dp, .07f) else if (t.track?.remote == true) Art(t.track.id, t.track.art, 38.dp, 38.dp, 10.dp, bg = white(.07f))
             Column(Modifier.weight(1f)) { CssText(t.title, 14f, pal.text, weight = 600); CssText(t.artist, 12f, pal.sub) }
+            t.undo?.let { f -> Box(Modifier.cssTapNear(6.dp, 8.dp, "toast-undo", touch, "元に戻す", rememberTap(f)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 13.dp, vertical = 7.dp)) { CssText("元に戻す", 12.5f, pal.readable(LocalAccent.current), weight = 600) } }
         }
     }
 }

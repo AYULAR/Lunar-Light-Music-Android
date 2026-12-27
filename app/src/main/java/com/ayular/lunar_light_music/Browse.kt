@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -172,7 +174,8 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
         }
         val kept = if (again) null else pages[p.key]; val keep = catalog.keeps(p.kind)
         page = kept?.page; if (kept == null) entrance++
-        if (kept != null && keep != null && now() - kept.at < keep) return
+        // Left before all of a long list was there: the rest is still wanted.
+        if (kept != null && keep != null && now() - kept.at < keep && (p.kind == "home" || kept.page.more == null)) return
         job = scope.launch {
             try {
                 if (kept == null && !again) page = catalog.kept(p.kind, p.id)
@@ -180,9 +183,22 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
                 if (keep != null) pages[p.key] = Kept(got, now())
                 // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
                 val l = list(p.key); if (page == null || !l.isScrollInProgress && l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) page = got
-                if (p.kind != "home" && got.more != null) { got = catalog.more(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
+                if (p.kind != "home" && got.more != null) { got = whole(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
             } catch (e: IOException) { if (page == null) { needsLogin = e is LoginNeeded; error = e.message ?: "不明なエラー" } }
         }
+    }
+    private var ending: Pair<Page, Deferred<Result<Page>>>? = null
+    /** All of a long list. Fetched once for the screen and the queue, and to its end even if the screen is left. */
+    private suspend fun whole(p: Page, id: String): Page {
+        val d = ending?.takeIf { it.first === p }?.second ?: scope.async { try { Result.success(catalog.more(p, id)) } catch (e: IOException) { Result.failure(e) } }.also { ending = p to it }
+        return d.await().getOrThrow()
+    }
+    /** The songs of the list on screen, if it is this one. */
+    fun listed(list: String): Listed? {
+        val at = place; val p = page ?: return null
+        if (at.kind != "playlist" && at.kind != "album" || bare(at.id) != list) return null
+        fun Page.songs() = sections.flatMap { it.items }.mapNotNull { it.track }
+        return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } })
     }
     private var moreJob: Job? = null
     /** The end of the home screen is near. */

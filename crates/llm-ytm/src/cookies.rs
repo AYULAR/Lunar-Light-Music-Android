@@ -17,6 +17,10 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(230);
 #[cfg(not(target_os = "android"))]
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// How many pages of 100 tracks are fetched after a playlist's first one. YouTube Music
+/// lets a playlist hold 5000 tracks.
+pub(crate) const PLAYLIST_PAGES: usize = 50;
+
 /// The parts of a playlist page that are read here, about a third of the whole answer.
 const PLAYLIST_FIELDS: &str = "header,\
 contents.singleColumnBrowseResultsRenderer,\
@@ -939,7 +943,7 @@ impl AuthenticatedYtmClient {
     pub async fn fetch_playlist_page(&self, playlist_id: &str) -> Result<YtmPlaylistPage, String> {
         let (mut page, token) = self.fetch_playlist_start(playlist_id).await?;
         if let Some(token) = token {
-            let mut seen = page.tracks.iter().map(|t| t.track.id.clone()).collect();
+            let mut seen = page.tracks.iter().map(entry_key).collect();
             let (rest, _) = self.fetch_playlist_rest(token, &mut seen).await;
             page.tracks.extend(rest);
         }
@@ -1021,7 +1025,7 @@ impl AuthenticatedYtmClient {
         let mut token = Some(token);
         let mut guard = 0usize;
         while let Some(tok) = token {
-            if guard >= 12 || seen.len() >= 1000 {
+            if guard >= PLAYLIST_PAGES {
                 break;
             }
             guard += 1;
@@ -1183,33 +1187,47 @@ impl AuthenticatedYtmClient {
         }
         let page = self.fetch_playlist_page(playlist_id).await?;
         let target: HashSet<&str> = video_ids.iter().map(|s| s.as_str()).collect();
-        let actions: Vec<Value> = page
+        let entries: Vec<(String, String)> = page
             .tracks
             .iter()
             .filter(|t| target.contains(t.track.id.as_str()))
             .filter_map(|t| {
-                let svid = t.set_video_id.as_deref().filter(|s| !s.is_empty())?;
-                Some(json!({
-                    "action": "ACTION_REMOVE_VIDEO",
-                    "setVideoId": svid,
-                    "removedVideoId": t.track.id
-                }))
+                let set = t.set_video_id.clone().filter(|s| !s.is_empty())?;
+                Some((set, t.track.id.clone()))
             })
             .collect();
-        if actions.is_empty() {
+        if entries.is_empty() {
             return Err("プレイリスト内に該当の曲が見つかりませんでした".to_string());
         }
-        let _ = self
-            .post_innertube(
-                "browse/edit_playlist",
+        self.remove_playlist_entries(playlist_id, &entries).await
+    }
+
+    /// Removes places of a playlist that are known already, as `(setVideoId, videoId)`.
+    pub async fn remove_playlist_entries(
+        &self,
+        playlist_id: &str,
+        entries: &[(String, String)],
+    ) -> Result<(), String> {
+        let actions: Vec<Value> = entries
+            .iter()
+            .map(|(set, video)| {
                 json!({
-                    "context": Self::web_remix_context(),
-                    "playlistId": bare_playlist_id(playlist_id),
-                    "actions": actions
-                }),
-            )
-            .await?;
-        Ok(())
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "setVideoId": set,
+                    "removedVideoId": video
+                })
+            })
+            .collect();
+        self.post_innertube(
+            "browse/edit_playlist",
+            json!({
+                "context": Self::web_remix_context(),
+                "playlistId": bare_playlist_id(playlist_id),
+                "actions": actions
+            }),
+        )
+        .await
+        .map(|_| ())
     }
 
     pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), String> {
@@ -2754,17 +2772,22 @@ fn parse_playlist_rest(
     find_continuation_token(part)
 }
 
+/// One place in a playlist: the same song can stand there twice.
+fn entry_key(t: &YtmPlaylistTrack) -> String {
+    t.set_video_id.clone().unwrap_or_else(|| t.track.id.clone())
+}
+
 fn parse_playlist_tracks(val: &Value, seen: &mut HashSet<String>, out: &mut Vec<YtmPlaylistTrack>) {
     match val {
         Value::Object(map) => {
             if let Some(r) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(track) = parse_list_item_track(r) {
-                    if seen.insert(track.id.clone()) {
-                        let set_video_id = extract_set_video_id(r);
-                        out.push(YtmPlaylistTrack {
-                            track,
-                            set_video_id,
-                        });
+                    let entry = YtmPlaylistTrack {
+                        track,
+                        set_video_id: extract_set_video_id(r),
+                    };
+                    if seen.insert(entry_key(&entry)) {
+                        out.push(entry);
                     }
                 }
             }
@@ -3414,5 +3437,26 @@ mod tests {
         let (sections, _) = parse_shelves_from_browse(&next);
         assert_eq!(sections[0]["items"].as_array().unwrap().len(), 2);
         assert_eq!(find_continuation_token(&next), None);
+    }
+
+    #[test]
+    fn a_song_can_stand_in_a_playlist_twice() {
+        let row = |video: &str, set: &str| {
+            json!({ "musicResponsiveListItemRenderer": {
+                "playlistItemData": { "videoId": video, "playlistSetVideoId": set },
+                "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{
+                    "text": "Song", "navigationEndpoint": { "watchEndpoint": { "videoId": video } }
+                }] } } }]
+            } })
+        };
+        let page = json!([
+            row("abc12345678", "A"),
+            row("abc12345678", "B"),
+            row("abc12345678", "A")
+        ]);
+        let mut out = Vec::new();
+        parse_playlist_tracks(&page, &mut HashSet::new(), &mut out);
+        let sets: Vec<_> = out.iter().filter_map(|t| t.set_video_id.as_deref()).collect();
+        assert_eq!(sets, ["A", "B"]);
     }
 }

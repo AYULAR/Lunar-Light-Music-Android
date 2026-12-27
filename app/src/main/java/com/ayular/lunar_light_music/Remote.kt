@@ -140,7 +140,7 @@ class RemoteCatalog(private val net: Net, private val files: () -> List<Item> = 
             return p.with(p.sections + sectionsOf(o.optJSONArray("sections")).filter { seen.add(same(it)) }, if (o.optBoolean("hasMore")) JSONObject() else null)
         }
         val first = p.sections.first()
-        val o = net.ask("playlist_rest", "id" to id, "seen" to first.items.map { it.id }, "more" to p.more)
+        val o = net.ask("playlist_rest", "id" to id, "shown" to first.items.size, "more" to p.more)
         return p.with(listOf(Section(first.title, first.items + o.optJSONArray("items").all().map(::itemOf))), null, o.str("subtitle"))
     }
     private fun same(s: Section) = "${s.title}|${s.items.firstOrNull()?.id}|${s.items.size}"

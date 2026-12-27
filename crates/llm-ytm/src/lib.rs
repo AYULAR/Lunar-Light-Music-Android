@@ -1517,8 +1517,36 @@ impl YtmClient {
             description: p.description.map(|r| r.to_plaintext()),
             track_count: p.track_count,
             thumbnail_url: best_thumbnail(&p.thumbnail),
+            more: p.tracks.ctoken.map(|t| (t, p.tracks.visitor_data)),
             tracks: p.tracks.items.into_iter().map(convert_track).collect(),
         })
+    }
+
+    /// The tracks after [`Self::fetch_playlist_detail`], and whether they were all fetched
+    /// without an error.
+    pub async fn fetch_playlist_detail_rest(
+        &self,
+        token: &str,
+        visitor: Option<&str>,
+    ) -> (Vec<Track>, bool) {
+        let q = self.query();
+        let mut out = Vec::new();
+        let mut token = Some(token.to_string());
+        for _ in 0..cookies::PLAYLIST_PAGES {
+            let Some(t) = token else { break };
+            let Ok(next) = q
+                .continuation::<TrackItem, _>(&t, rustypipe::model::paginator::ContinuationEndpoint::MusicBrowse, visitor)
+                .await
+            else {
+                return (out, false);
+            };
+            if next.items.is_empty() {
+                break;
+            }
+            out.extend(next.items.into_iter().map(convert_track));
+            token = next.ctoken;
+        }
+        (out, true)
     }
 
     /// Resolves an artist's profile avatar URL (never falls back to a track cover

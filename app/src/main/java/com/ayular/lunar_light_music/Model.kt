@@ -120,6 +120,9 @@ class AbLoop(val a: Double, val b: Double?)
 /** The queue as it was when the app was left. */
 class LastTime(val track: Track, val at: Double, val queue: List<Track>, val index: Int, val list: String, val shuffle: Boolean, val repeat: Repeat)
 
+/** A playlist or album on screen: the songs it shows, and how to get all of them if there are more. */
+class Listed(val songs: List<Track>, val all: (suspend () -> List<Track>)?)
+
 /** What the screen needs from the sound side. */
 interface Playback {
     val positionSec: Double
@@ -350,7 +353,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     }
     fun seekToLyric(l: LyricLine) { val to = (l.at + (track?.let { lyricOffsets[it.id] } ?: 0.0)).coerceIn(0.0, if (duration > 0) duration else Double.MAX_VALUE); show(to); leaveAb(to); playback.seek(to); followLyrics(to); lyricJump++ }
     fun move(from: Int, to: Int) { queue.add(to, queue.removeAt(from)) }
-    fun clearUpcoming() { val i = queue.indexOf(track); if (i < 0) queue.clear() else queue.removeRange(i + 1, queue.size) }
+    fun clearUpcoming() { fillJob?.cancel(); val i = queue.indexOf(track); if (i < 0) queue.clear() else queue.removeRange(i + 1, queue.size) }
     private fun told(title: String, text: String, t: Track?) = showToast(ToastInfo(title, text, t?.let { covers.cached(it)?.thumb }, false, t))
     fun playNext(t: Track) { val n = t.again(); queue.add(queue.indexOf(track) + 1, n); flash = n; told("次に再生に追加しました", t.title, t) }
     fun enqueue(t: Track) { val n = t.again(); queue.add(n); flash = n; told("キューに追加しました", t.title, t) }
@@ -366,7 +369,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         onPlaylists(); showToast(ToastInfo("プレイリストに追加しました", "${t.title} → ${p.title}", covers.cached(t)?.thumb, false))
     }
     fun removeFromPlaylist(p: Playlist, t: Track) {
-        account?.let { a -> return change(a, "playlist_remove", "id" to p.id, "videoIds" to listOf(t.id), bad = "削除できませんでした") { told("プレイリストから削除しました", t.title, t) } }
+        account?.let { a -> return change(a, "playlist_remove", "id" to p.id, "videoIds" to listOf(t.id), "setVideoId" to t.known("setVideoId"), bad = "削除できませんでした") { told("プレイリストから削除しました", t.title, t) } }
         val i = playlists.indexOf(p); if (i < 0) return; playlists[i] = Playlist(p.id, p.title, p.description, p.privacy, p.songs.filter { it.id != t.id }); onPlaylists(); showToast(ToastInfo("プレイリストから削除しました", t.title, covers.cached(t)?.thumb, false)) }
     fun editPlaylist(p: Playlist, title: String, description: String) {
         account?.let { a ->
@@ -537,7 +540,25 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (l.isEmpty()) return
         fillJob?.cancel()
         val q = l.map { it.again() }; queue.clear(); queue.addAll(q); shuffle = mixed; queueList = list; heard.clear(); back.clear(); picked = null
-        select(if (mixed) q.random() else q[0])
+        select(if (mixed) q.random() else q[0]); grow(list, l.size)
+    }
+    /** The list on screen. YouTube Music itself only lines up the 50 songs around the one that was tapped. */
+    var listed: (String) -> Listed? = { null }
+    /** What a long list still lacked when it was played comes after the `had` first songs. */
+    private fun grow(list: String, had: Int) {
+        val all = (if (list.isEmpty()) null else listed(list)?.all) ?: return
+        fillJob = scope.launch {
+            val l = try { all() } catch (_: java.io.IOException) { return@launch }
+            queue.addAll(l.drop(had).map { it.again() }); prepareNext()
+        }
+    }
+    /** A song of the list on screen, with all the others around it. */
+    private fun playIn(l: Listed, t: Track, list: String) {
+        val at = l.songs.indexOf(t).let { i -> if (i >= 0) i else l.songs.indexOfFirst { it.id == t.id } }
+        if (at < 0) return start(t, list)
+        fillJob?.cancel()
+        val q = l.songs.map { it.again() }; queue.clear(); queue.addAll(q); queueList = list; remixed()
+        select(q[at]); grow(list, q.size)
     }
 
     /** A song from a list: it joins the queue if it is not in it. */
@@ -546,7 +567,9 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (t.remote) {
             val list = t.known("playlistId")
             val there = if ((list.isEmpty() || list == queueList) && queue.size > 1) queue.firstOrNull { it.id == t.id } else null
-            return if (there != null) select(there) else start(t, list)
+            if (there != null) return select(there)
+            val l = if (list.isEmpty()) null else listed(list)
+            return if (l != null) playIn(l, t, list) else start(t, list)
         }
         select(queue.firstOrNull { it.id == t.id } ?: t)
     }

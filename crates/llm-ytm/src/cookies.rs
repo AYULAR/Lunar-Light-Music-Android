@@ -2758,7 +2758,7 @@ fn parse_playlist_tracks(val: &Value, seen: &mut HashSet<String>, out: &mut Vec<
     }
 }
 
-fn find_first_object_by_key<'a>(val: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn find_first_object_by_key<'a>(val: &'a Value, key: &str) -> Option<&'a Value> {
     match val {
         Value::Object(map) => {
             if let Some(v) = map.get(key) {

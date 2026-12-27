@@ -1547,7 +1547,7 @@ mod tests {
         );
 
         // Choosing a song by hand afterwards starts a new round.
-        q.current_index = Some(3);
+        q.current_index = q.current_index.map(|i| (i + 3) % 30);
         assert!(q.peek_next().is_some());
         // With repeat, the rounds follow each other.
         let mut q = queue_of(5);

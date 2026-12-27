@@ -1,3 +1,4 @@
+mod album;
 mod artist;
 pub mod cookies;
 pub mod download;
@@ -1488,11 +1489,15 @@ impl YtmClient {
 
     /// Fetches full album detail page data.
     pub async fn fetch_album_detail(&self, album_id: &str) -> Result<AlbumDetail, String> {
-        let a = self
-            .query()
-            .music_album(album_id)
-            .await
-            .map_err(|e| format!("Failed to load album {}: {}", album_id, e))?;
+        let a = match self.query().music_album(album_id).await {
+            Ok(a) => a,
+            Err(e) => {
+                return self
+                    .fetch_album_page(album_id)
+                    .await
+                    .map_err(|_| format!("Failed to load album {}: {}", album_id, e));
+            }
+        };
         let cover_url = best_thumbnail(&a.cover);
         let artist_id = a
             .artist_id
@@ -1528,7 +1533,7 @@ impl YtmClient {
     pub async fn fetch_playlist_detail(&self, playlist_id: &str) -> Result<PlaylistDetail, String> {
         let p = self
             .query()
-            .music_playlist(playlist_id)
+            .music_playlist(cookies::bare_playlist_id(playlist_id))
             .await
             .map_err(|e| format!("Failed to load playlist {}: {}", playlist_id, e))?;
         Ok(PlaylistDetail {

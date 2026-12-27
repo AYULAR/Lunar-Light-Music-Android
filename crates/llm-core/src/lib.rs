@@ -355,7 +355,18 @@ pub struct QueueState {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     rng_state: u64,
+    /// Songs played before the current one, oldest first. Shuffle goes back through them.
+    back: Vec<String>,
+    /// Songs already heard in this round of shuffle.
+    heard: std::collections::HashSet<String>,
+    /// The song shuffle has settled on next, so that it can be loaded ahead.
+    picked: Option<String>,
+    /// The current song as of the last look, to notice jumps made from outside.
+    seen: Option<String>,
 }
+
+/// How many songs shuffle can go back through.
+const SHUFFLE_BACK_MAX: usize = 500;
 
 impl QueueState {
     pub fn new() -> Self {
@@ -369,6 +380,7 @@ impl QueueState {
             shuffle: false,
             repeat: RepeatMode::Off,
             rng_state: seed ^ 0x517c_c1b7_2722_0a95,
+            ..Default::default()
         }
     }
 
@@ -392,11 +404,97 @@ impl QueueState {
         self.current_index.and_then(|i| self.items.get(i))
     }
 
+    fn current_id(&self) -> Option<String> {
+        self.current().map(|t| t.id.clone())
+    }
+
+    /// Finds a song by id, preferring the one at `hint` when it appears more than once.
+    pub fn find(&self, id: &str, hint: Option<usize>) -> Option<usize> {
+        hint.filter(|&i| self.items.get(i).is_some_and(|t| t.id == id))
+            .or_else(|| self.position_of(id))
+    }
+
+    fn position_of(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|t| t.id == id)
+    }
+
+    /// Turns shuffle on or off. Turning it on starts a new round.
+    pub fn set_shuffle(&mut self, on: bool) {
+        self.shuffle = on;
+        self.restart_shuffle();
+    }
+
+    /// Forgets which songs shuffle has played, for a new queue.
+    pub fn restart_shuffle(&mut self) {
+        self.heard.clear();
+        self.heard.extend(self.current_id());
+        self.picked = None;
+    }
+
+    /// Records the current song if it changed since the last look.
+    fn note_current(&mut self) {
+        let cur = self.current_id();
+        if cur == self.seen {
+            return;
+        }
+        if let Some(old) = std::mem::replace(&mut self.seen, cur.clone()) {
+            self.back.push(old);
+            if self.back.len() > SHUFFLE_BACK_MAX {
+                self.back.remove(0);
+            }
+        }
+        if let Some(cur) = cur {
+            if self.picked.as_deref() == Some(cur.as_str()) {
+                self.picked = None;
+            }
+            // Choosing a song again after everything was heard starts a new round.
+            if !self.heard.insert(cur.clone())
+                && self.items.iter().all(|t| self.heard.contains(&t.id))
+            {
+                self.heard.clear();
+                self.heard.insert(cur);
+            }
+        }
+    }
+
+    /// The index shuffle plays next: every song once, in random order.
+    fn shuffle_next_index(&mut self) -> Option<usize> {
+        let cur = self.current_index;
+        if let Some(idx) = self.picked.as_ref().and_then(|id| self.position_of(id)) {
+            if Some(idx) != cur {
+                return Some(idx);
+            }
+        }
+        self.picked = None;
+        let left = |q: &Self| -> Vec<usize> {
+            (0..q.items.len())
+                .filter(|&i| Some(i) != cur && !q.heard.contains(&q.items[i].id))
+                .collect()
+        };
+        let mut open = left(self);
+        if open.is_empty() && self.repeat == RepeatMode::All {
+            self.heard.clear();
+            self.heard.extend(self.current_id());
+            open = left(self);
+        }
+        if open.is_empty() {
+            return None;
+        }
+        let idx = open[self.next_rand_usize(open.len())];
+        self.picked = Some(self.items[idx].id.clone());
+        Some(idx)
+    }
+
     /// Returns the next track that will play when the current track finishes,
     /// used for background URL prefetching.
-    pub fn peek_next(&self) -> Option<&Track> {
+    pub fn peek_next(&mut self) -> Option<&Track> {
         if self.items.is_empty() {
             return None;
+        }
+        self.note_current();
+        if self.shuffle && self.items.len() > 1 && self.repeat != RepeatMode::One {
+            let idx = self.shuffle_next_index()?;
+            return self.items.get(idx);
         }
         match self.repeat {
             RepeatMode::One => self.current(),
@@ -551,6 +649,7 @@ impl QueueState {
             self.items = tracks;
             self.current_index = Some(idx);
         }
+        self.restart_shuffle();
         self.current()
     }
 
@@ -567,13 +666,11 @@ impl QueueState {
             }
             return self.current();
         }
+        self.note_current();
         if self.shuffle && len > 1 {
-            let cur = self.current_index.unwrap_or(0);
-            let mut pick = self.next_rand_usize(len - 1);
-            if pick >= cur {
-                pick += 1;
-            }
-            self.current_index = Some(pick);
+            let idx = self.shuffle_next_index()?;
+            self.current_index = Some(idx);
+            self.note_current();
             return self.current();
         }
         let next_idx = match self.current_index {
@@ -601,6 +698,26 @@ impl QueueState {
         if self.repeat == RepeatMode::One {
             if self.current_index.is_none() {
                 self.current_index = Some(0);
+            }
+            return self.current();
+        }
+        self.note_current();
+        if self.shuffle && len > 1 {
+            while let Some(id) = self.back.pop() {
+                let Some(idx) = self.position_of(&id) else {
+                    continue;
+                };
+                if Some(idx) == self.current_index {
+                    continue;
+                }
+                // The song left behind comes next again.
+                if let Some(cur) = self.current_id() {
+                    self.heard.remove(&cur);
+                    self.picked = Some(cur);
+                }
+                self.current_index = Some(idx);
+                self.seen = Some(id);
+                break;
             }
             return self.current();
         }
@@ -1389,5 +1506,74 @@ mod tests {
         let def = AppSettings::default();
         assert!(!def.expand_player_actions);
         assert!((def.window_opacity - 1.0).abs() < f32::EPSILON);
+    }
+
+    fn queue_of(n: usize) -> QueueState {
+        let mut q = QueueState::new();
+        for i in 0..n {
+            q.enqueue_end(Track {
+                id: format!("t{i}"),
+                title: String::new(),
+                artists: Vec::new(),
+                artist_id: None,
+                album: None,
+                album_id: None,
+                duration_secs: None,
+                thumbnail_url: None,
+            });
+        }
+        q.current_index = Some(0);
+        q
+    }
+
+    #[test]
+    fn shuffle_plays_every_song_once_then_ends() {
+        let mut q = queue_of(30);
+        q.set_shuffle(true);
+        let mut heard = vec!["t0".to_string()];
+        loop {
+            let ahead = q.peek_next().map(|t| t.id.clone());
+            let next = q.advance_next().map(|t| t.id.clone());
+            assert_eq!(ahead, next, "what is loaded ahead is what plays");
+            let Some(id) = next else { break };
+            heard.push(id);
+        }
+        assert_eq!(heard.len(), 30);
+        let unique: std::collections::HashSet<_> = heard.iter().collect();
+        assert_eq!(unique.len(), 30);
+        assert!(
+            q.advance_next().is_none(),
+            "asked again, it stays at the end"
+        );
+
+        // Choosing a song by hand afterwards starts a new round.
+        q.current_index = Some(3);
+        assert!(q.peek_next().is_some());
+        // With repeat, the rounds follow each other.
+        let mut q = queue_of(5);
+        q.set_shuffle(true);
+        q.repeat = RepeatMode::All;
+        for _ in 0..40 {
+            let before = q.current().unwrap().id.clone();
+            assert_ne!(q.advance_next().unwrap().id, before);
+        }
+    }
+
+    #[test]
+    fn shuffle_goes_back_to_what_was_played() {
+        let mut q = queue_of(20);
+        q.set_shuffle(true);
+        let a = q.advance_next().unwrap().id.clone();
+        let b = q.advance_next().unwrap().id.clone();
+        // A jump made by picking a song in the list counts too.
+        let mut c = q.items.iter().map(|t| t.id.clone());
+        let c = c.find(|id| *id != a && *id != b && id != "t0").unwrap();
+        q.current_index = q.position_of(&c);
+        q.peek_next();
+        assert_eq!(q.go_prev().unwrap().id, b);
+        assert_eq!(q.go_prev().unwrap().id, a);
+        assert_eq!(q.go_prev().unwrap().id, "t0");
+        assert_eq!(q.go_prev().unwrap().id, "t0");
+        assert_eq!(q.advance_next().unwrap().id, a);
     }
 }

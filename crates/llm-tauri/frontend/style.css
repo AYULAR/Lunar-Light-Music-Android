@@ -563,6 +563,7 @@ body.light .bar-seek-tip {
 .mini-play svg { width: 21px; height: 21px; }
 .search-row.current { background: rgba(var(--accent-rgb), .16); border-color: rgba(var(--accent-rgb), .45); }
 .search-row.current .r-title { color: var(--accent); }
+body.light .search-row.current .r-title { color: color-mix(in srgb, var(--accent) 45%, #17131f); }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 18px; margin-bottom: 6px; }
 .card-item {
   position: relative;

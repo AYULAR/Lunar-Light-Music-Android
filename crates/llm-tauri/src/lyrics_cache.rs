@@ -17,21 +17,32 @@ const PLAIN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 
 pub struct LyricsCache {
     dir: PathBuf,
+    /// Lyrics found without the user's help.
+    found: PathBuf,
     /// One lock per song being fetched, so that it is asked for once.
     busy: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl LyricsCache {
     pub fn new(dir: PathBuf) -> Self {
-        let _ = std::fs::create_dir_all(&dir);
+        let found = dir.join("found");
+        if std::fs::create_dir_all(&found).is_ok() {
+            // Up to 0.2.10 these were kept in `dir` itself, some of them for the wrong song.
+            for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if old.path().is_file() {
+                    let _ = std::fs::remove_file(old.path());
+                }
+            }
+        }
         Self {
             dir,
+            found,
             busy: Mutex::new(HashMap::new()),
         }
     }
 
     fn path(&self, id: &str) -> Option<PathBuf> {
-        is_valid_video_id(id).then(|| self.dir.join(format!("{id}.json")))
+        is_valid_video_id(id).then(|| self.found.join(format!("{id}.json")))
     }
 
     /// Lyrics the user chose for this song. They come first and are never dropped.
@@ -70,7 +81,7 @@ impl LyricsCache {
     }
 
     fn drop_oldest(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+        let Ok(entries) = std::fs::read_dir(&self.found) else {
             return;
         };
         let mut files: Vec<(SystemTime, PathBuf)> = entries
@@ -183,7 +194,11 @@ mod tests {
         assert!(cache.pick("../evil", &found).is_err());
         std::fs::remove_dir_all(dir.join("picked")).unwrap();
         cache.put("../evil", &found);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(dir.join("found")).unwrap().count(), 1);
+        std::fs::write(dir.join("old.json"), "{}").unwrap();
+        LyricsCache::new(dir.clone());
+        assert!(!dir.join("old.json").exists());
+        assert_eq!(cache.get(id), Some(found));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -90,7 +90,7 @@ impl SmtcController {
                 }
                 SystemMediaTransportControlsButton::Previous => {
                     if state.engine.snapshot().position_secs > 3.0 {
-                        state.engine.seek(0.0);
+                        state.seek_to(0.0);
                     } else {
                         state.handle_api_command(ApiCommand::Previous);
                     }

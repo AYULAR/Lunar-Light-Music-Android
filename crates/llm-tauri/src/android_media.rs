@@ -171,6 +171,22 @@ pub fn is_on_mobile_data() -> Option<bool> {
     }
 }
 
+/// Signs the login screen out, which keeps its own cookies.
+pub fn clear_android_login_cookies() {
+    let Some(handles) = bridge() else {
+        return;
+    };
+    if let Ok(mut env) = handles.vm.attach_current_thread() {
+        let cls: &JClass = handles.bridge_class.as_obj().into();
+        if env
+            .call_static_method(cls, "clearLoginCookies", "()V", &[])
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
 pub fn read_android_login_cookies() -> Result<String, String> {
     let handles = bridge().ok_or("JNI を利用できません")?;
     let mut env = handles
@@ -217,7 +233,7 @@ pub extern "system" fn Java_com_ayular_lunar_1light_1music_MediaBridge_nativeMed
 
     if let Some(ms_str) = action_str.strip_prefix("seek:") {
         if let Ok(ms) = ms_str.parse::<u64>() {
-            state.engine.seek(ms as f64 / 1000.0);
+            state.seek_to(ms as f64 / 1000.0);
             state.wake_loop();
         }
         return;
@@ -229,7 +245,7 @@ pub extern "system" fn Java_com_ayular_lunar_1light_1music_MediaBridge_nativeMed
         "next" => state.handle_api_command(ApiCommand::Next),
         "prev" => {
             if state.engine.snapshot().position_secs > 3.0 {
-                state.engine.seek(0.0);
+                state.seek_to(0.0);
             } else {
                 state.handle_api_command(ApiCommand::Previous);
             }

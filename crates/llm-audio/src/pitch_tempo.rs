@@ -1,5 +1,7 @@
 use std::f32::consts::PI;
 
+use crate::formant::FormantKeeper;
+
 #[cfg(unix)]
 mod rubberband_ffi {
     use std::ffi::{c_double, c_int, c_uint, c_void, CStr};
@@ -470,13 +472,17 @@ enum Backend {
 /// Studio-grade tempo-preserving pitch shifter and independent playback speed processor.
 ///
 /// Uses RubberBand R3 (`EngineFiner` + optional formant preservation) when `librubberband`
-/// is available, falling back to pure-Rust WSOLA + cubic Hermite resampling otherwise.
+/// is available, falling back to pure-Rust WSOLA + cubic Hermite resampling otherwise,
+/// followed by [`FormantKeeper`] when the voice should keep its character.
 pub struct PitchTempoProcessor {
     sample_rate: u32,
     speed: f32,
     pitch_semitones: i32,
     preserve_formant: bool,
     backend: Backend,
+    /// Does for the built-in shifter what RubberBand does by itself.
+    formant: FormantKeeper,
+    formant_used: bool,
 }
 
 impl PitchTempoProcessor {
@@ -497,6 +503,8 @@ impl PitchTempoProcessor {
             pitch_semitones: 0,
             preserve_formant: false,
             backend,
+            formant: FormantKeeper::new(sr, ch),
+            formant_used: false,
         }
     }
 
@@ -542,6 +550,7 @@ impl PitchTempoProcessor {
             Backend::RubberBand(rb) => rb.reset(),
             Backend::Wsola(w) => w.reset(),
         }
+        self.formant.reset();
     }
 
     /// Processes interleaved input PCM frames and appends processed interleaved frames to `out`.
@@ -550,7 +559,16 @@ impl PitchTempoProcessor {
         match &mut self.backend {
             #[cfg(unix)]
             Backend::RubberBand(rb) => rb.process(input, bypass, out),
-            Backend::Wsola(w) => w.process(input, bypass, out),
+            Backend::Wsola(w) => {
+                w.process(input, bypass, out);
+                if self.preserve_formant && self.pitch_semitones != 0 {
+                    let factor = 2.0_f32.powf(self.pitch_semitones as f32 / 12.0);
+                    self.formant.process(out, factor);
+                } else if self.formant_used {
+                    self.formant.reset();
+                }
+                self.formant_used = self.preserve_formant && self.pitch_semitones != 0;
+            }
         }
     }
 
@@ -634,6 +652,29 @@ mod tests {
             (est_freq - 880.0).abs() < 45.0,
             "expected ~880Hz, got {est_freq}Hz"
         );
+    }
+
+    #[test]
+    fn keeping_the_voice_works_without_rubberband() {
+        let input = make_sine(440.0, 48000, 1.0);
+        let shift = |keep: bool| {
+            let mut proc = PitchTempoProcessor::new(48000, 2);
+            proc.backend = Backend::Wsola(WsolaProcessor::new(48000, 2));
+            proc.set_params(1.0, 5, keep);
+            let mut out = Vec::new();
+            let mut all = Vec::new();
+            for chunk in input.chunks(960 * 2) {
+                proc.process(chunk, &mut out);
+                all.extend_from_slice(&out);
+            }
+            all
+        };
+        let (off, on) = (shift(false), shift(true));
+        assert!(
+            off.len() - on.len() <= 2048 * 2,
+            "it only holds back one block"
+        );
+        assert!(off[..on.len()] != on[..]);
     }
 
     fn feed_chunks<F: FnMut(&[f32], &mut Vec<f32>)>(

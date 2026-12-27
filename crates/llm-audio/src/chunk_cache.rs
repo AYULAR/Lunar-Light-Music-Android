@@ -27,6 +27,9 @@ pub const OUTAGE_PATIENCE: Duration = Duration::ZERO;
 /// Pause between attempts while the connection is gone.
 pub const OUTAGE_RETRY: Duration = Duration::from_secs(2);
 pub const MAX_IN_MEMORY_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB cap for in-memory chunk buffers
+/// How many chunks past the one being read are fetched of a track that does not fit
+/// in memory. The rest of the room keeps what was just played, for short jumps back.
+const LONG_TRACK_AHEAD_CHUNKS: u64 = MAX_IN_MEMORY_BYTES / CHUNK_SIZE - 12;
 
 pub struct CacheState {
     pub chunks: BTreeMap<u64, Vec<u8>>,
@@ -170,17 +173,29 @@ fn next_missing_chunk(state: &CacheState) -> Option<u64> {
     if let Some(len) = state.total_len {
         let total_chunks = len.div_ceil(CHUNK_SIZE);
         let start = state.read_chunk.min(total_chunks);
-        // Scan forward from the active read cursor first so evicted chunks behind
-        // playback are not infinitely re-downloaded for >32 MiB tracks.
-        (start..total_chunks).find(|idx| !state.chunks.contains_key(idx))
+        let missing = |idx: &u64| !state.chunks.contains_key(idx);
+        if len <= MAX_IN_MEMORY_BYTES {
+            // What a jump forward skipped is fetched once the rest is there.
+            return (start..total_chunks).chain(0..start).find(missing);
+        }
+        // Too long to keep: only what is about to play, or the chunks dropped to make
+        // room for the end would be fetched over and over.
+        (start..total_chunks.min(start + LONG_TRACK_AHEAD_CHUNKS)).find(missing)
     } else {
         // Total length unknown: advance sequentially past the highest fetched chunk.
         let mut idx = state.next_seq_chunk;
         while state.chunks.contains_key(&idx) {
             idx += 1;
         }
-        Some(idx)
+        (idx < state.read_chunk + LONG_TRACK_AHEAD_CHUNKS).then_some(idx)
     }
+}
+
+/// Whether nothing is left to fetch, as opposed to enough being there for now.
+fn all_chunks_here(state: &CacheState) -> bool {
+    state
+        .total_len
+        .is_some_and(|len| state.chunks.len() as u64 >= len.div_ceil(CHUNK_SIZE))
 }
 
 /// An HTTP client plus the headers its stream URL requires. The headers are sent
@@ -220,12 +235,15 @@ fn insert_chunk_locked(state: &mut CacheState, chunk_idx: u64, chunk_vec: Vec<u8
     // Keep in-memory buffers bounded for very long tracks/videos.
     while state.downloaded_bytes > MAX_IN_MEMORY_BYTES && state.chunks.len() > 2 {
         let prio = state.priority_chunk;
+        let read = state.read_chunk;
+        let spare = |&k: &u64| k != chunk_idx && k != read && Some(k) != prio;
+        // What was played longest ago goes first, then what is furthest ahead.
         let victim = state
             .chunks
             .keys()
             .copied()
-            .filter(|&k| k != chunk_idx && Some(k) != prio)
-            .max_by_key(|&k| k.abs_diff(chunk_idx));
+            .find(|k| *k < read && spare(k))
+            .or_else(|| state.chunks.keys().copied().rev().find(spare));
         if let Some(v) = victim {
             if let Some(removed) = state.chunks.remove(&v) {
                 state.downloaded_bytes =
@@ -238,11 +256,8 @@ fn insert_chunk_locked(state: &mut CacheState, chunk_idx: u64, chunk_vec: Vec<u8
     if state.priority_chunk == Some(chunk_idx) {
         state.priority_chunk = None;
     }
-    if let Some(total) = state.total_len {
-        let total_chunks = total.div_ceil(CHUNK_SIZE);
-        if state.chunks.len() as u64 >= total_chunks {
-            state.finished_all = true;
-        }
+    if all_chunks_here(state) {
+        state.finished_all = true;
     }
     cvar.notify_all();
 }
@@ -298,7 +313,7 @@ async fn download_chunks(
     let mut transient_retries: u32 = 0;
 
     'outer: loop {
-        let (chunk_idx, total_len, cancelled) = {
+        let (next, total_len) = {
             let (lock, _) = &*shared;
             let mut state = lock.lock().unwrap();
             if state.cancelled {
@@ -310,17 +325,19 @@ async fn download_chunks(
                 }
             }
             let next = next_missing_chunk(&state);
-            if next.is_none() && state.total_len.is_some() {
+            if next.is_none() && all_chunks_here(&state) {
                 state.finished_all = true;
                 shared.1.notify_all();
                 break;
             }
-            (next.unwrap_or(0), state.total_len, state.cancelled)
+            (next, state.total_len)
         };
 
-        if cancelled {
-            break;
-        }
+        let Some(chunk_idx) = next else {
+            // Enough is loaded ahead: go on when the reader moves.
+            notify.notified().await;
+            continue;
+        };
 
         let start = chunk_idx * CHUNK_SIZE;
         if let Some(total) = total_len {
@@ -563,6 +580,7 @@ async fn download_chunks(
                         let full_chunk = std::mem::replace(&mut pending, tail);
                         insert_chunk_locked(&mut state, cur_chunk_idx, full_chunk, cvar);
                         transient_retries = 0;
+                        refresh_count = 0;
                         outage_since = None;
                         cur_chunk_idx += 1;
                         if let Some(prio) = state.priority_chunk {
@@ -590,10 +608,9 @@ async fn download_chunks(
                     let reached_end = (status.as_u16() == 200
                         && (start == 0 || cur_chunk_idx == 0))
                         || match state.total_len {
-                            Some(t) => {
-                                cur_chunk_idx * CHUNK_SIZE + tail_len >= t
-                                    || state.chunks.len() as u64 >= t.div_ceil(CHUNK_SIZE)
-                            }
+                            // The end of the file is not the end of the download
+                            // when a jump forward left a gap.
+                            Some(_) => all_chunks_here(&state),
                             None if status.as_u16() == 200 || window_bytes_read < window_len => {
                                 state.total_len = Some(cur_chunk_idx * CHUNK_SIZE + tail_len);
                                 true
@@ -670,7 +687,10 @@ impl Read for ChunkedMediaSource {
 
             let chunk_idx = self.pos / CHUNK_SIZE;
             let within = (self.pos % CHUNK_SIZE) as usize;
-            state.read_chunk = chunk_idx;
+            if state.read_chunk != chunk_idx {
+                state.read_chunk = chunk_idx;
+                self.notify.notify_one();
+            }
 
             if let Some(chunk) = state.chunks.get(&chunk_idx) {
                 if within < chunk.len() {
@@ -853,8 +873,18 @@ mod tests {
         state.read_chunk = 2;
         assert_eq!(next_missing_chunk(&state), Some(4));
 
+        // What was skipped comes last.
         state.chunks.insert(4, vec![0; 4]);
+        assert_eq!(next_missing_chunk(&state), Some(0));
+
+        // Of a track too long to keep, only what comes up next is fetched.
+        state.total_len = Some(MAX_IN_MEMORY_BYTES * 2);
+        assert_eq!(next_missing_chunk(&state), Some(5));
+        for idx in 5..2 + LONG_TRACK_AHEAD_CHUNKS {
+            state.chunks.insert(idx, Vec::new());
+        }
         assert_eq!(next_missing_chunk(&state), None);
+        assert!(!all_chunks_here(&state));
 
         // Explicit priority_chunk behind read_chunk is still fetched.
         state.priority_chunk = Some(0);
@@ -1117,5 +1147,89 @@ mod tests {
         assert_eq!(reqs.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert!(cache.stats().2.is_none(), "expected no error");
         assert_eq!(cache.assemble_complete_bytes(), Some(data));
+    }
+
+    /// Downloads `mib` MiB while reading all of it, and returns the number of requests.
+    async fn read_through(mib: usize, pause_every: usize) -> usize {
+        let data: Vec<u8> = (0..mib * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let len = data.len();
+        let (_bad, url, reqs, server) = spawn_range_test_server(data, None, None).await;
+        let cache = ChunkedRangeCache::new(Some(len as u64));
+        let mut src = ChunkedMediaSource::new(Arc::clone(&cache.shared), Arc::clone(&cache.notify));
+        let task = tokio::spawn(download_chunks(
+            reqwest::Client::new().into(),
+            url,
+            Arc::clone(&cache.shared),
+            Arc::clone(&cache.notify),
+            None,
+            Duration::ZERO,
+        ));
+        tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; 65536];
+            let (mut pos, mut reads) = (0usize, 0usize);
+            loop {
+                let n = src.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                assert!(
+                    (0..n).all(|i| buf[i] == ((pos + i) % 251) as u8),
+                    "at {pos}"
+                );
+                pos += n;
+                reads += 1;
+                if reads.is_multiple_of(pause_every) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            assert_eq!(pos, len, "the track ended early");
+        })
+        .await
+        .unwrap();
+        cache.cancel();
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("the download outlives its track")
+            .unwrap();
+        server.abort();
+        reqs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn long_tracks_play_to_the_end_without_loading_twice() {
+        let needed = (40 * 1024 * 1024u64).div_ceil(STREAM_WINDOW_BYTES) as usize;
+        let requests = read_through(40, 2).await;
+        assert!(requests <= needed * 2, "{requests} requests for {needed}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn jumping_to_the_end_and_back_keeps_the_track_going() {
+        let data: Vec<u8> = (0..8 * 1024 * 1024usize).map(|i| (i % 251) as u8).collect();
+        let len = data.len() as u64;
+        let (_bad, url, _reqs, server) = spawn_range_test_server(data.clone(), None, None).await;
+        let cache = ChunkedRangeCache::new(Some(len));
+        let mut src = ChunkedMediaSource::new(Arc::clone(&cache.shared), Arc::clone(&cache.notify));
+        let reader = tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; 4096];
+            src.seek(SeekFrom::Start(len - 4096)).unwrap();
+            src.read_exact(&mut buf).unwrap();
+            assert_eq!(src.read(&mut buf).unwrap(), 0);
+            std::thread::sleep(Duration::from_millis(100));
+            src.seek(SeekFrom::Start(len / 2)).unwrap();
+            assert!(src.read(&mut buf).unwrap() > 0, "the track ended early");
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        download_chunks(
+            reqwest::Client::new().into(),
+            url,
+            Arc::clone(&cache.shared),
+            Arc::clone(&cache.notify),
+            None,
+            Duration::ZERO,
+        )
+        .await;
+        reader.await.unwrap();
+        assert_eq!(cache.assemble_complete_bytes(), Some(data));
+        server.abort();
     }
 }

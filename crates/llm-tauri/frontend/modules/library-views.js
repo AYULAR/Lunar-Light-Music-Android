@@ -101,7 +101,6 @@ export function createLibraryViews(deps) {
     getCurrentNav,
     setCurrentNav,
     getCurrentView,
-    getCurrentVideoId,
     setCurrentPageDescription,
     setCurrentPageOwned,
     getLibraryItems,
@@ -298,7 +297,6 @@ export function createLibraryViews(deps) {
   }
   let homeHasMore = false;
   let homeSeenSectionKeys = new Set();
-  let pageShuffleTimer = null;
   let suggestSeq = 0;
   let suggestTimer = null;
   let suggestBlurTimer = null;
@@ -737,6 +735,7 @@ export function createLibraryViews(deps) {
     homeMoreObserver = new IntersectionObserver(async (entries) => {
       if (!entries.some((e) => e.isIntersecting) || homeMoreLoading || !homeHasMore) return;
       homeMoreLoading = true;
+      let failed = false;
       try {
         const res = await window.lunar.getHomeMore();
         if (setupNavSeq !== getNavSeq()) return;
@@ -753,16 +752,23 @@ export function createLibraryViews(deps) {
           }
           homeHasMore = !!res.hasMore;
         } else {
-          homeHasMore = false;
+          failed = true;
         }
       } catch {
         if (setupNavSeq !== getNavSeq()) return;
-        homeHasMore = false;
+        failed = true;
       } finally {
         if (setupNavSeq === getNavSeq()) homeMoreLoading = false;
       }
       if (setupNavSeq !== getNavSeq()) return;
-      if (homeHasMore) {
+      if (failed) {
+        // Asked for again after a while if the end is still in sight, or when it comes back.
+        homeMoreObserver.unobserve(sentinel);
+        const observer = homeMoreObserver;
+        setTimeout(() => {
+          if (observer === homeMoreObserver && sentinel.isConnected) observer.observe(sentinel);
+        }, 5000);
+      } else if (homeHasMore) {
         els.pageSections.appendChild(sentinel);
         // Ask again even if the new shelves were too short to push it out of range.
         homeMoreObserver.unobserve(sentinel);
@@ -882,14 +888,12 @@ export function createLibraryViews(deps) {
       };
       els.pageShuffle.hidden = false;
       els.pageShuffle.onclick = () => {
-        const id = page.playAll.id;
-        if (pageShuffleTimer) clearTimeout(pageShuffleTimer);
-        optimisticPlay(page.playAll);
-        window.lunar.playVideo(id, page.playAll.playlistId || '', page.playAll);
-        pageShuffleTimer = setTimeout(() => {
-          pageShuffleTimer = null;
-          if (getCurrentVideoId() === id) window.lunar.shuffle();
-        }, 2600);
+        const songs = page.kind === 'album' || page.kind === 'playlist'
+          ? (page.sections || []).flatMap((s) => s.items || []).filter((i) => i.id && (i.kind === 'song' || i.kind === 'video'))
+          : [];
+        const first = songs[Math.floor(Math.random() * songs.length)] || page.playAll;
+        optimisticPlay(first);
+        window.lunar.playVideo(first.id, page.playAll.playlistId || '', first, { shuffle: true });
       };
     } else {
       els.pagePlayAll.hidden = true;

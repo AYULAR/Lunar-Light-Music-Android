@@ -99,6 +99,8 @@ let currentPlaybackHasError = false;
 let currentArtistId = '';
 let currentAlbumId = '';
 let currentTitleText = '';
+// What the player last reported, for noticing that the title changed.
+let stateTitleText = '';
 let currentArtistText = '';
 let currentDurationSec = 0;
 let currentTimeSec = 0;
@@ -1025,6 +1027,8 @@ function optimisticPlay(item) {
   currentTrackKind = pendingOptimisticKind;
   document.body.classList.toggle('video-track', pendingOptimisticKind === 'video');
   const artistText = (item.subtitle || '').split(' • ')[0] || item.artist || '';
+  currentTitleText = item.title || '';
+  currentArtistText = artistText;
   if (item.title) { els.miniTitle.textContent = item.title; setTrackTitle(item.title); }
   if (artistText) { els.miniArtist.textContent = artistText; els.artist.textContent = artistText; }
   els.album.textContent = item.album || '';
@@ -1085,14 +1089,15 @@ function optimisticPlay(item) {
 function openItem(item) {
   if (!item) return;
   if (item.kind === 'song' || item.kind === 'video') {
-    if (item.id && item.id === currentVideoId && !currentPlaybackHasError) {
+    // The same song elsewhere in the queue is started there.
+    if (item.id && item.id === currentVideoId && !currentPlaybackHasError && item.queueIndex == null) {
       playerControls.optimisticToggle();
       return;
     }
     // Stay on the current view; only the bottom player bar updates.
     // The expanded player opens only when the bar/artwork is clicked.
     optimisticPlay(item);
-    window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item));
+    window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item), { index: item.queueIndex });
   } else if (item.kind === 'artist') {
     openPage('アーティスト', () => window.lunar.openArtist(item.id), { kind: 'artist', id: item.id, preview: item });
   } else if (item.kind === 'album') {
@@ -2124,6 +2129,13 @@ window.lunar.onState((s) => {
   if (s.videoId && !staleForPending && s.videoId !== lastToastId) {
     const firstToast = !lastToastId;
     lastToastId = s.videoId;
+    // The panels opened below read these: with the last song's name they would
+    // look up its lyrics.
+    const shownTitle = stateTitleText;
+    stateTitleText = currentTitleText = s.title || '';
+    currentArtistText = s.artist || '';
+    currentDurationSec = s.duration || 0;
+    currentTimeSec = s.currentTime || 0;
     lyricsPanel.resetTrack();
     if (playerControls.getABLoop()) playerControls.clearABLoop();
     if (panelType === 'queue') {
@@ -2135,7 +2147,7 @@ window.lunar.onState((s) => {
     // On auto-advance the first packet for the new track can still carry
     // the previous track's MediaSession title; toasting that shows the
     // wrong song for 4.5s. Defer until the title actually changes.
-    if (!firstToast && s.title && s.title !== currentTitleText) showToast({ ...s, isTrackChange: true });
+    if (!firstToast && s.title && s.title !== shownTitle) showToast({ ...s, isTrackChange: true });
     else if (!firstToast) pendingToast = { id: s.videoId, title: s.title || '', at: Date.now() };
     const wantRate = currentSettings && currentSettings.playbackRate;
     if (wantRate && Math.abs((s.playbackRate || 1) - wantRate) > 0.01 && !s.isAd) {
@@ -2166,7 +2178,7 @@ window.lunar.onState((s) => {
   // title/artwork/progress that were shown instantly on click.
   if (!els.nextUp.hidden && nextUpFromId && s.videoId && s.videoId !== nextUpFromId) hideNextUp();
   else if (!els.nextUp.hidden && s.duration && s.currentTime < s.duration - 5) hideNextUp();
-  if (s.title && !staleForPending) { setTrackTitle(s.title); setText(els.miniTitle, s.title); currentTitleText = s.title; }
+  if (s.title && !staleForPending) { setTrackTitle(s.title); setText(els.miniTitle, s.title); stateTitleText = currentTitleText = s.title; }
   if (s.artist && !staleForPending) { setText(els.artist, s.artist); setText(els.miniArtist, s.artist); currentArtistText = s.artist; }
   if (!staleForPending) {
     currentTimeSec = s.currentTime || 0;
@@ -2910,6 +2922,7 @@ if (els.sidePanelTabLyrics) {
   els.sidePanelTabLyrics.addEventListener('click', () => { if (panelType !== 'lyrics') lyricsPanel.open(true); });
 }
 els.sidePanelBody.addEventListener('wheel', () => lyricsPanel.markManualScroll(), { passive: true });
+els.sidePanelBody.addEventListener('touchmove', () => lyricsPanel.markManualScroll(), { passive: true });
 installMobileGestures({
   openExpanded,
   closeExpanded,

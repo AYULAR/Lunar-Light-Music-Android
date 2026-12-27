@@ -795,18 +795,42 @@ impl AuthenticatedYtmClient {
             .unwrap_or(false))
     }
 
+    /// Everything a library page lists: the first answer and those it continues with.
+    async fn browse_pages(&self, browse_id: &str) -> Result<Vec<Value>, String> {
+        let first = self
+            .post_innertube(
+                "browse",
+                json!({ "context": Self::web_remix_context(), "browseId": browse_id }),
+            )
+            .await?;
+        let mut token = find_continuation_token(&first);
+        let mut pages = vec![first];
+        while let Some(tok) = token.take() {
+            if pages.len() >= LIBRARY_MAX_PAGES {
+                break;
+            }
+            let body = json!({ "context": Self::web_remix_context(), "continuation": tok });
+            let Ok(next) = self.post_innertube("browse", body).await else {
+                break;
+            };
+            if parse_shelves_from_browse(&next).0.is_empty() {
+                break;
+            }
+            token = find_continuation_token(&next).filter(|t| *t != tok);
+            pages.push(next);
+        }
+        Ok(pages)
+    }
+
     /// Fetches authenticated Library Landing (`FEmusic_library_landing`), returning only
     /// library items (playlists, liked playlist VLLM, saved albums, subscribed artists)
     /// without mixing raw liked songs into the library grid.
     pub async fn fetch_library_landing(&self) -> Result<(Vec<Value>, Option<String>), String> {
         let account_req = self.verify_account();
-        let lib_req = self.post_innertube(
-            "browse",
-            json!({ "context": Self::web_remix_context(), "browseId": "FEmusic_library_landing" }),
-        );
+        let lib_req = self.browse_pages("FEmusic_library_landing");
         let (account_res, lib_res) = tokio::join!(account_req, lib_req);
-        let v = lib_res?;
-        let (sections, _) = parse_shelves_from_browse(&v);
+        let pages = lib_res?;
+        let sections = pages.iter().flat_map(|v| parse_shelves_from_browse(v).0);
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for sec in sections {
@@ -879,6 +903,22 @@ impl AuthenticatedYtmClient {
             }
         }
         Ok(out)
+    }
+
+    /// Whether the account likes this song. `None` when the answer doesn't say.
+    pub async fn fetch_liked(&self, video_id: &str) -> Result<Option<bool>, String> {
+        let v = self
+            .post_innertube_fields(
+                "next",
+                json!({
+                    "context": Self::web_remix_context(),
+                    "videoId": video_id,
+                    "isAudioOnly": true
+                }),
+                Some(LIKE_FIELDS),
+            )
+            .await?;
+        Ok(parse_liked(&v, video_id))
     }
 
     pub async fn rate_track(&self, video_id: &str, like: bool) -> Result<(), String> {
@@ -1019,14 +1059,8 @@ impl AuthenticatedYtmClient {
         let mut seen = HashSet::new();
 
         let (landing_res, liked_res) = tokio::join!(
-            self.post_innertube(
-                "browse",
-                json!({ "context": Self::web_remix_context(), "browseId": "FEmusic_library_landing" }),
-            ),
-            self.post_innertube(
-                "browse",
-                json!({ "context": Self::web_remix_context(), "browseId": "FEmusic_liked_playlists" }),
-            )
+            self.browse_pages("FEmusic_library_landing"),
+            self.browse_pages("FEmusic_liked_playlists")
         );
         if liked_res.is_err() {
             if let Err(e) = landing_res {
@@ -1034,8 +1068,7 @@ impl AuthenticatedYtmClient {
             }
         }
 
-        for res in [landing_res, liked_res] {
-            let Ok(v) = res else { continue };
+        for v in [landing_res, liked_res].into_iter().flatten().flatten() {
             let (sections, _) = parse_shelves_from_browse(&v);
             for sec in sections {
                 if let Some(arr) = sec.get("items").and_then(|x| x.as_array()) {
@@ -2288,6 +2321,22 @@ fn parse_music_responsive_list_item(item: &Value) -> Option<Value> {
     None
 }
 
+/// 25 entries each.
+const LIBRARY_MAX_PAGES: usize = 40;
+
+const LIKE_FIELDS: &str =
+    "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer(target,likeStatus)";
+
+fn parse_liked(v: &Value, video_id: &str) -> Option<bool> {
+    v.pointer("/playerOverlays/playerOverlayRenderer/actions")?
+        .as_array()?
+        .iter()
+        .filter_map(|a| a.get("likeButtonRenderer"))
+        .find(|b| b.pointer("/target/videoId").and_then(|x| x.as_str()) == Some(video_id))
+        .and_then(|b| b.get("likeStatus")?.as_str())
+        .map(|s| s == "LIKE")
+}
+
 fn collect_shelf_items(arr: &[Value]) -> Vec<Value> {
     let mut items = Vec::new();
     for entry in arr {
@@ -2361,6 +2410,24 @@ fn walk_shelves(val: &Value, sections: &mut Vec<Value>, continuation: &mut Optio
                     }
                 }
                 return;
+            }
+            // Later pages of a grid or a list come without the renderer around them.
+            for (key, list) in [
+                ("gridContinuation", "items"),
+                ("musicShelfContinuation", "contents"),
+                ("appendContinuationItemsAction", "continuationItems"),
+            ] {
+                if let Some(contents) = map
+                    .get(key)
+                    .and_then(|c| c.get(list))
+                    .and_then(|v| v.as_array())
+                {
+                    let items = collect_shelf_items(contents);
+                    if !items.is_empty() {
+                        sections.push(json!({ "title": "", "items": items }));
+                        return;
+                    }
+                }
             }
             for v in map.values() {
                 walk_shelves(v, sections, continuation);
@@ -3283,5 +3350,37 @@ mod tests {
             read.push(format!("{tracks:?} {}", next.is_some()));
         }
         assert_eq!(read[0], read[1]);
+    }
+
+    #[test]
+    fn like_status_is_read_for_the_right_song() {
+        let v = json!({ "playerOverlays": { "playerOverlayRenderer": { "actions": [
+            { "likeButtonRenderer": { "target": { "videoId": "a" }, "likeStatus": "LIKE" } }
+        ] } } });
+        assert_eq!(parse_liked(&v, "a"), Some(true));
+        assert_eq!(parse_liked(&v, "b"), None);
+        assert_eq!(parse_liked(&json!({}), "a"), None);
+    }
+
+    #[test]
+    fn later_library_pages_are_read() {
+        let item = |id: &str| {
+            json!({ "musicTwoRowItemRenderer": {
+                "title": { "runs": [{ "text": id }] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": id } }
+            } })
+        };
+        let first = json!({ "contents": { "gridRenderer": {
+            "items": [item("VLPLaaa")],
+            "continuations": [{ "nextContinuationData": { "continuation": "t1" } }]
+        } } });
+        assert_eq!(find_continuation_token(&first).as_deref(), Some("t1"));
+        assert_eq!(parse_shelves_from_browse(&first).0.len(), 1);
+        let next = json!({ "continuationContents": { "gridContinuation": {
+            "items": [item("VLPLbbb"), item("VLPLccc")]
+        } } });
+        let (sections, _) = parse_shelves_from_browse(&next);
+        assert_eq!(sections[0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(find_continuation_token(&next), None);
     }
 }

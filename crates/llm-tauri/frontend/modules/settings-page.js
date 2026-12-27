@@ -168,6 +168,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
       onChange(nv);
     });
     r.appendChild(b);
+    return b;
   };
   const slider = (parent, label, min, max, step, val, fmtFn, onInput) => {
     const r = row(parent, label);
@@ -200,9 +201,7 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   };
 
   const audio = group('オーディオ');
-  const eqToggleInp = audio.appendChild(document.createDocumentFragment());
-  void eqToggleInp;
-  toggle(audio, 'イコライザー', st.eqEnabled, (v) => {
+  const eqToggle = toggle(audio, 'イコライザー', st.eqEnabled, (v) => {
     st.eqEnabled = v;
     saveSettingsPatch({ eqEnabled: v });
     syncEqPresetChips();
@@ -234,8 +233,8 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
         ref.inp.value = String(gains[i]);
         ref.valEl.textContent = ref.fmtFn(gains[i]);
       });
-      const eqSwitch = eqPresetRow.previousElementSibling && eqPresetRow.previousElementSibling.querySelector('input[type="checkbox"]');
-      if (eqSwitch) eqSwitch.checked = true;
+      eqToggle.classList.add('active');
+      eqToggle.textContent = '有効';
       syncEqPresetChips();
     });
     eqPresetChips.push({ btn: b, presetGains: gains });
@@ -263,6 +262,11 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
   const vizCountBtns = new Map();
   let vizSliderRefs = {};
   const syncVizControls = () => {
+    const updateRef = (ref, v) => {
+      if (!ref || v == null) return;
+      ref.inp.value = String(v);
+      ref.valEl.textContent = ref.fmtFn(Number(v));
+    };
     const presetKey = st.vizPreset || 'standard';
     for (const [k, btn] of vizPresetBtns) btn.classList.toggle('active', k === presetKey);
     const colorMode = st.vizColorMode || 'accent';
@@ -272,11 +276,6 @@ export function renderSettingsPage(deps, preservedOpenGroups = null) {
     const bandCount = st.vizBarCount || 64;
     for (const [n, btn] of vizCountBtns) btn.classList.toggle('active', n === bandCount);
     updateRef(vizSliderRefs.barCount, Math.max(8, Math.min(32, Math.round(st.vizBarCount || 32))));
-    const updateRef = (ref, v) => {
-      if (!ref || v == null) return;
-      ref.inp.value = String(v);
-      ref.valEl.textContent = ref.fmtFn(Number(v));
-    };
     updateRef(vizSliderRefs.intensity, st.vizIntensity != null ? st.vizIntensity : 0.8);
     updateRef(vizSliderRefs.sensitivity, st.vizSensitivity != null ? st.vizSensitivity : 1.15);
     updateRef(vizSliderRefs.response, st.vizResponse != null ? st.vizResponse : 65);

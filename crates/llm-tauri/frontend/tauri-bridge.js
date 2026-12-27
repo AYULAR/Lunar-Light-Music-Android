@@ -50,8 +50,10 @@
     mute: () => invoke('player_mute'),
     seek: (sec) => invoke('player_seek', { sec }),
     volume: (vol) => invoke('player_volume', { vol }),
-    playVideo: (id, playlistId, meta) =>
-      invoke('player_play_video', { id, playlistId: playlistId || '', meta: meta || null }),
+    // `index`: the song's place in the queue, for songs that are in it more than once.
+    // `shuffle`: turns shuffle on or off before the song starts.
+    playVideo: (id, playlistId, meta, { index = null, shuffle = null } = {}) =>
+      invoke('player_play_video', { id, playlistId: playlistId || '', meta: meta || null, index, shuffle }),
 
     searchAllRest: (q, filter) => invoke('search_all_rest', { q, filter }),
     searchAll: (q, filter) => invoke('search_all', { q, filter: filter || 'all' }),
@@ -104,8 +106,8 @@
     setCustomQueue: (items) => invoke('queue_set', { items }),
     enqueueQueue: (item) => invoke('queue_enqueue', { item }),
     playNextQueue: (item) => invoke('queue_play_next', { item }),
-    removeFromQueue: (videoId) => invoke('queue_remove_video', { videoId }),
-    moveQueueFront: (videoId) => invoke('queue_move_front', { videoId }),
+    removeFromQueue: (videoId, index = null) => invoke('queue_remove_video', { videoId, index }),
+    moveQueueFront: (videoId, index = null) => invoke('queue_move_front', { videoId, index }),
     clearCustomQueue: () => invoke('queue_clear'),
 
     miniMode: () => invoke('window_mini_mode'),

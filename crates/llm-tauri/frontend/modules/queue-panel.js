@@ -421,7 +421,10 @@ export function createQueuePanel(deps) {
 
   function buildQueueRow(item, i, currentIndex, customActive) {
     const mobile = isMobile();
-    const row = i === currentIndex ? makeCurrentQueueRow(item) : makeRow(item, i);
+    let row = null;
+    // Read from the row, which moves without being rebuilt when it is dragged.
+    const placed = { ...item, get queueIndex() { return Number(row.dataset.cidx); } };
+    row = i === currentIndex ? makeCurrentQueueRow(item) : makeRow(placed, i);
     const isFlash = !!(queueFlashId && item.id === queueFlashId);
     if (isFlash) row.classList.add('queue-flash');
     const lead = document.createElement('span');

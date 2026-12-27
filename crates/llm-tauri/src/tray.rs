@@ -83,7 +83,7 @@ pub fn setup_tray(app: &tauri::AppHandle, state: Arc<TauriAppState>) -> tauri::R
             "tray_next" => menu_state.handle_api_command(ApiCommand::Next),
             "tray_prev" => {
                 if menu_state.engine.snapshot().position_secs > 3.0 {
-                    menu_state.engine.seek(0.0);
+                    menu_state.seek_to(0.0);
                 } else {
                     menu_state.handle_api_command(ApiCommand::Previous);
                 }

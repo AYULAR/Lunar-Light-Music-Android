@@ -4,13 +4,16 @@
 //! routes them to the MPRIS player on the session bus, so this is the
 //! correct Linux integration (the global-shortcut plugin covers
 //! Windows/macOS/X11). Property getters read live engine state on each
-//! call, so no signal plumbing is needed for basic widget support.
+//! call; [`serve`] announces what changed, since widgets keep what they read.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use llm_api::ApiCommand;
 use llm_core::{PlaybackStatus, RepeatMode};
+
+use zbus::object_server::SignalEmitter;
 
 use crate::state::TauriAppState;
 
@@ -57,6 +60,7 @@ impl MprisPlayer {
 
     fn stop(&self) {
         self.state.engine.set_paused(true);
+        // Not `seek_to`, which would start a finished song again.
         self.state.engine.seek(0.0);
     }
 
@@ -66,7 +70,7 @@ impl MprisPlayer {
 
     fn previous(&self) {
         if self.snapshot().position_secs > 3.0 {
-            self.state.engine.seek(0.0);
+            self.state.seek_to(0.0);
         } else {
             self.state.handle_api_command(ApiCommand::Previous);
         }
@@ -74,7 +78,7 @@ impl MprisPlayer {
 
     fn seek(&self, offset_us: i64) {
         let pos = self.snapshot().position_secs + offset_us as f64 / 1_000_000.0;
-        self.state.engine.seek(pos.max(0.0));
+        self.state.seek_to(pos.max(0.0));
     }
 
     fn set_position(&self, track_id: zbus::zvariant::ObjectPath<'_>, position_us: i64) {
@@ -90,8 +94,7 @@ impl MprisPlayer {
             return;
         }
         self.state
-            .engine
-            .seek((position_us as f64 / 1_000_000.0).max(0.0));
+            .seek_to((position_us as f64 / 1_000_000.0).max(0.0));
     }
 
     #[zbus(property)]
@@ -99,6 +102,7 @@ impl MprisPlayer {
         let snap = self.snapshot();
         match snap.status {
             PlaybackStatus::Playing => "Playing",
+            PlaybackStatus::Loading if !self.state.engine.is_paused_intent() => "Playing",
             PlaybackStatus::Paused | PlaybackStatus::Loading => "Paused",
             PlaybackStatus::Ended | PlaybackStatus::Idle | PlaybackStatus::Error(_) => "Stopped",
         }
@@ -149,7 +153,10 @@ impl MprisPlayer {
         map
     }
 
-    #[zbus(property)]
+    #[zbus(signal)]
+    async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
+
+    #[zbus(property(emits_changed_signal = "false"))]
     fn position(&self) -> i64 {
         (self.snapshot().position_secs * 1_000_000.0) as i64
     }
@@ -159,6 +166,7 @@ impl MprisPlayer {
         self.snapshot().volume as f64
     }
 
+    #[zbus(property)]
     async fn set_volume(&self, volume: f64) {
         if !volume.is_finite() {
             return;
@@ -313,6 +321,77 @@ pub async fn serve(app: tauri::AppHandle, state: Arc<TauriAppState>) {
         }
     };
     eprintln!("[llm] MPRIS player registered");
-    let _ = conn;
-    std::future::pending::<()>().await;
+    if let Err(e) = announce_changes(&conn).await {
+        eprintln!("[llm] MPRIS updates stopped: {}", e);
+        // The getters go on answering.
+        std::future::pending::<()>().await;
+    }
+}
+
+/// How far playback may be from where it was expected before that counts as a seek.
+const SEEK_TOLERANCE_SECS: f64 = 1.5;
+
+/// Tells the bus what changed since the last look, until an error.
+async fn announce_changes(conn: &zbus::Connection) -> zbus::Result<()> {
+    let iface = conn
+        .object_server()
+        .interface::<_, MprisPlayer>("/org/mpris/MediaPlayer2")
+        .await?;
+    let emitter = iface.signal_emitter();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut last: Option<Announced> = None;
+    let mut position = (0.0, Instant::now());
+    loop {
+        tick.tick().await;
+        let player = iface.get().await;
+        let snap = player.snapshot();
+        let speed = f64::from(player.state.inner.lock().unwrap().settings.playback_speed);
+        let now = Announced {
+            status: player.playback_status(),
+            track: snap.current_track,
+            length: snap.duration_secs.round() as i64,
+            volume: snap.volume,
+            loop_status: player.loop_status(),
+            shuffle: player.shuffle(),
+        };
+        let expected = if now.status == "Playing" {
+            position.0 + position.1.elapsed().as_secs_f64() * speed
+        } else {
+            position.0
+        };
+        position = (snap.position_secs, Instant::now());
+        let Some(before) = last.replace(now) else {
+            continue;
+        };
+        let now = last.as_ref().unwrap();
+        if before.status != now.status {
+            player.playback_status_changed(emitter).await?;
+        }
+        let same_song = before.track.as_ref().map(|t| &t.id) == now.track.as_ref().map(|t| &t.id);
+        if before.track != now.track || before.length != now.length {
+            player.metadata_changed(emitter).await?;
+        }
+        if before.volume != now.volume {
+            player.volume_changed(emitter).await?;
+        }
+        if before.loop_status != now.loop_status {
+            player.loop_status_changed(emitter).await?;
+        }
+        if before.shuffle != now.shuffle {
+            player.shuffle_changed(emitter).await?;
+        }
+        if same_song && (snap.position_secs - expected).abs() > SEEK_TOLERANCE_SECS {
+            MprisPlayer::seeked(emitter, (snap.position_secs * 1_000_000.0) as i64).await?;
+        }
+    }
+}
+
+/// What the bus was last told.
+struct Announced {
+    status: &'static str,
+    track: Option<llm_core::Track>,
+    length: i64,
+    volume: f32,
+    loop_status: &'static str,
+    shuffle: bool,
 }

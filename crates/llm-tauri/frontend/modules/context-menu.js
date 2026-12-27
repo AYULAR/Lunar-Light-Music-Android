@@ -72,7 +72,7 @@ export function createContextMenuController(deps) {
     if (playable) {
       add('再生', () => {
         optimisticPlay(item);
-        window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item));
+        window.lunar.playVideo(item.id, item.playlistId || '', serializeQueueItem(item), { index: item.queueIndex });
       });
       add('ラジオを開始', () => {
         optimisticPlay(item);
@@ -81,15 +81,15 @@ export function createContextMenuController(deps) {
       add('次に再生', () => playNext(item));
       add('キューに追加', () => enqueue(item));
       add('プレイリストに追加', () => openPlaylistPicker(item));
-      const qDispIdx = queuePanel.getDisplayIndex(item.id);
+      const qDispIdx = item.queueIndex ?? queuePanel.getDisplayIndex(item.id);
       if (panelType === 'queue' && qDispIdx > queuePanel.getCurrentIndex()) {
         add('先頭に移動', async () => {
-          queuePanel.setPanelQueue(await window.lunar.moveQueueFront(item.id).catch(() => queuePanel.getPanelQueue()));
+          queuePanel.setPanelQueue(await window.lunar.moveQueueFront(item.id, item.queueIndex).catch(() => queuePanel.getPanelQueue()));
           queuePanel.setFlashId(item.id);
           queuePanel.renderContent();
         });
         add('キューから削除', async () => {
-          queuePanel.setPanelQueue(await window.lunar.removeFromQueue(item.id).catch(() => queuePanel.getPanelQueue()));
+          queuePanel.setPanelQueue(await window.lunar.removeFromQueue(item.id, item.queueIndex).catch(() => queuePanel.getPanelQueue()));
           queuePanel.renderContent();
         });
       }
@@ -143,8 +143,10 @@ export function createContextMenuController(deps) {
       const url = playable
         ? `https://music.youtube.com/watch?v=${item.id}`
         : item.kind === 'playlist'
-          ? `https://music.youtube.com/playlist?list=${item.id}`
-          : `https://music.youtube.com/channel/${item.id}`;
+          ? `https://music.youtube.com/playlist?list=${barePlId(item.id)}`
+          : item.kind === 'album'
+            ? `https://music.youtube.com/browse/${item.id}`
+            : `https://music.youtube.com/channel/${item.id}`;
       return playerControls.shareLink({ url, title: item.title, artwork: item.thumbnail });
     });
 

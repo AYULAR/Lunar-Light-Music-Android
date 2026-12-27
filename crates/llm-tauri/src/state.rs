@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use llm_api::{ApiCommand, ApiSnapshot, LastfmController, UpdateController};
 use llm_audio::AudioEngine;
 use llm_core::{
-    AlbumSummary, AppSettings, AudioSourceResolver, ArtistSummary, PlaybackStatus,
-    PlaylistSummary, QueueState, RepeatMode, SearchResultItem, Track,
+    AlbumSummary, AppSettings, ArtistSummary, AudioSourceResolver, PlaybackStatus, PlaylistSummary,
+    QueueState, RepeatMode, SearchResultItem, Track,
 };
 use llm_storage::{
     AuthMeta, AuthStore, DiskLruCache, HomeCacheStore, PlaybackStateStore, SavedPlaybackState,
@@ -44,6 +44,8 @@ pub struct InnerState {
     pub ui_hidden: bool,
     pub ab_loop: Option<(f64, f64)>,
     pub liked_ids: HashSet<String>,
+    /// Counts likes given or taken here, so that an older answer doesn't undo one.
+    pub like_edits: u64,
     pub sleep_deadline: Option<Instant>,
     pub sleep_track_end: bool,
     pub mini_mode: bool,
@@ -235,7 +237,118 @@ impl TauriAppState {
         }
     }
 
+    /// Starts the current track again if it ended or failed, since the engine has
+    /// nothing left to continue then. Returns whether it did.
+    fn restart_if_over(self: &Arc<Self>) -> bool {
+        let snap = self.engine.snapshot();
+        if !matches!(
+            snap.status,
+            PlaybackStatus::Ended | PlaybackStatus::Error(_)
+        ) {
+            return false;
+        }
+        let Some(track) = snap.current_track else {
+            return false;
+        };
+        self.play_track(track);
+        true
+    }
+
+    pub fn toggle_play(self: &Arc<Self>) {
+        if !self.restart_if_over() {
+            self.engine.play_or_pause();
+        }
+    }
+
+    pub fn set_paused(self: &Arc<Self>, paused: bool) {
+        if paused || !self.restart_if_over() {
+            self.engine.set_paused(paused);
+        }
+    }
+
+    pub fn seek_to(self: &Arc<Self>, secs: f64) {
+        self.restart_if_over();
+        self.engine.seek(secs.max(0.0));
+    }
+
+    fn remember_like(&self, id: &str, liked: bool) {
+        let changed = {
+            let mut g = self.inner.lock().unwrap();
+            if liked {
+                g.liked_ids.insert(id.to_string())
+            } else {
+                g.liked_ids.remove(id)
+            }
+        };
+        if let Some(store) = self.sqlite_store.as_ref().filter(|_| changed) {
+            if let Err(e) = store.set_liked(id, liked) {
+                eprintln!("[llm] Could not store a like: {e}");
+            }
+        }
+    }
+
+    /// Likes the playing song or takes the like back, `None` meaning the other of the
+    /// two, here and in the account. Returns the outcome, or `None` without a song.
+    pub fn set_liked(self: &Arc<Self>, liked: Option<bool>) -> Option<bool> {
+        let playing = self.engine.snapshot().current_track.map(|t| t.id);
+        let (id, liked, client, edit) = {
+            let mut g = self.inner.lock().unwrap();
+            let id = playing.or_else(|| g.queue.current().map(|t| t.id.clone()))?;
+            let liked = liked.unwrap_or_else(|| !g.liked_ids.contains(&id));
+            g.like_edits += 1;
+            (id, liked, g.auth_ytm.clone(), g.like_edits)
+        };
+        self.remember_like(&id, liked);
+        if let Some(client) = client {
+            let state = Arc::clone(self);
+            self.rt.spawn(async move {
+                if let Err(e) = client.rate_track(&id, liked).await {
+                    eprintln!("[llm] Could not send a like: {e}");
+                    // Show what the account has instead.
+                    if state.inner.lock().unwrap().like_edits == edit {
+                        state.remember_like(&id, !liked);
+                        state.wake_loop();
+                    }
+                }
+            });
+        }
+        Some(liked)
+    }
+
+    /// Takes over whether the account likes a song that started playing.
+    pub fn load_like(self: &Arc<Self>, id: String) {
+        let state = Arc::clone(self);
+        self.rt.spawn(async move {
+            // Songs that are only skipped past are not asked for.
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let playing = state.engine.snapshot().current_track;
+            if playing.is_none_or(|t| t.id != id) {
+                return;
+            }
+            let (client, edits) = {
+                let g = state.inner.lock().unwrap();
+                (g.auth_ytm.clone(), g.like_edits)
+            };
+            let Some(client) = client else { return };
+            if let Ok(Some(liked)) = client.fetch_liked(&id).await {
+                let unchanged = {
+                    let g = state.inner.lock().unwrap();
+                    g.like_edits == edits && g.auth_ytm.is_some()
+                };
+                if unchanged {
+                    state.remember_like(&id, liked);
+                    state.wake_loop();
+                }
+            }
+        });
+    }
+
     pub fn play_track(self: &Arc<Self>, track: Track) {
+        self.play_track_with_fade(track, 0);
+    }
+
+    /// Plays `track`, blending it with the one playing over `fade_secs`.
+    pub fn play_track_with_fade(self: &Arc<Self>, track: Track, fade_secs: u32) {
         let prefetch_next = {
             let mut g = self.inner.lock().unwrap();
             let vid = track.id.clone();
@@ -253,7 +366,11 @@ impl TauriAppState {
         self.engine.set_ab_loop(None);
         let needs_artist_id = track.artist_id.is_none();
         let played_id = track.id.clone();
-        self.engine.play_track(track);
+        if fade_secs > 0 {
+            self.engine.crossfade_to_track(track, fade_secs);
+        } else {
+            self.engine.play_track(track);
+        }
         self.wake_loop();
         if let Some(next_t) = prefetch_next {
             self.engine.prefetch_track(next_t.id);
@@ -338,8 +455,7 @@ impl TauriAppState {
         let liked = !video_id.is_empty() && g.liked_ids.contains(video_id);
         let paused_intent = self.engine.is_paused_intent();
         let waiting = snap.waiting_for_network;
-        let loading =
-            waiting || (matches!(snap.status, PlaybackStatus::Loading) && !paused_intent);
+        let loading = waiting || (matches!(snap.status, PlaybackStatus::Loading) && !paused_intent);
         let paused = waiting || snap.status != PlaybackStatus::Playing;
         let error_msg = match &snap.status {
             PlaybackStatus::Error(e) => Some(e.clone()),
@@ -403,9 +519,9 @@ impl TauriAppState {
 
     pub fn handle_api_command(self: &Arc<Self>, cmd: ApiCommand) {
         match cmd {
-            ApiCommand::TogglePlay => self.engine.play_or_pause(),
-            ApiCommand::Play => self.engine.set_paused(false),
-            ApiCommand::Pause => self.engine.set_paused(true),
+            ApiCommand::TogglePlay => self.toggle_play(),
+            ApiCommand::Play => self.set_paused(false),
+            ApiCommand::Pause => self.set_paused(true),
             ApiCommand::Next => {
                 let next_t = {
                     let mut g = self.inner.lock().unwrap();
@@ -424,14 +540,14 @@ impl TauriAppState {
                     self.play_track(t);
                 }
             }
-            ApiCommand::SeekTo(sec) => self.engine.seek(sec.max(0.0)),
+            ApiCommand::SeekTo(sec) => self.seek_to(sec),
             ApiCommand::GoBack(delta) => {
                 let pos = self.engine.snapshot().position_secs;
-                self.engine.seek((pos - delta).max(0.0));
+                self.seek_to(pos - delta);
             }
             ApiCommand::GoForward(delta) => {
                 let pos = self.engine.snapshot().position_secs;
-                self.engine.seek((pos + delta).max(0.0));
+                self.seek_to(pos + delta);
             }
             ApiCommand::SetVolume(vol) => {
                 if !vol.is_finite() {
@@ -448,7 +564,8 @@ impl TauriAppState {
             }
             ApiCommand::ToggleShuffle => {
                 let mut g = self.inner.lock().unwrap();
-                g.queue.shuffle = !g.queue.shuffle;
+                let on = !g.queue.shuffle;
+                g.queue.set_shuffle(on);
             }
             ApiCommand::SwitchRepeat(step) => {
                 let mut g = self.inner.lock().unwrap();
@@ -536,16 +653,10 @@ impl TauriAppState {
                 g.queue.remove(idx);
             }
             ApiCommand::Like => {
-                let mut g = self.inner.lock().unwrap();
-                if let Some(cur) = g.queue.current().map(|t| t.id.clone()) {
-                    g.liked_ids.insert(cur);
-                }
+                self.set_liked(Some(true));
             }
             ApiCommand::Dislike => {
-                let mut g = self.inner.lock().unwrap();
-                if let Some(cur) = g.queue.current().map(|t| t.id.clone()) {
-                    g.liked_ids.remove(&cur);
-                }
+                self.set_liked(Some(false));
             }
             ApiCommand::SetFullscreen(_) | ApiCommand::Focus => {}
         }

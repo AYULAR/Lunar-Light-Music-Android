@@ -54,9 +54,12 @@ pub async fn search_all(
             let key = cache_key.clone();
             let mut groups = groups;
             state.rt.clone().spawn(async move {
-                state.ytm.search_more(&mut groups, more).await;
+                let complete = state.ytm.search_more(&mut groups, more).await;
                 let full = search_groups_json(&groups);
-                state.search_cache_put(key, full.clone());
+                // Searching again gets another chance at what is missing.
+                if complete {
+                    state.search_cache_put(key, full.clone());
+                }
                 full
             })
         };
@@ -442,7 +445,10 @@ pub async fn get_home_more(state: State<'_, Arc<TauriAppState>>) -> Result<Value
                         "hasMore": has_more
                     })
                 }
-                Err(e) => json!({ "ok": false, "error": e }),
+                Err(e) => {
+                    state.inner.lock().unwrap().home_guest_continuation = Some(next);
+                    json!({ "ok": false, "error": e })
+                }
             });
         }
     }
@@ -461,7 +467,14 @@ pub async fn get_home_more(state: State<'_, Arc<TauriAppState>>) -> Result<Value
             let sections = crate::home_feed::with_straplines(sections, &account_name(&state));
             Ok(json!({ "ok": true, "sections": sections, "hasMore": has_more }))
         }
-        Err(e) => Ok(json!({ "ok": false, "error": e })),
+        Err(e) => {
+            // Kept, so that the next try goes on from here.
+            let mut g = state.inner.lock().unwrap();
+            if g.home_continuation.is_none() {
+                g.home_continuation = Some(tok);
+            }
+            Ok(json!({ "ok": false, "error": e }))
+        }
     }
 }
 

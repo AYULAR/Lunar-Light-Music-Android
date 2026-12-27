@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,7 +98,12 @@ impl DownloadManager {
             progress_pct: 0.0,
         };
 
-        let template = out_dir.join("%(artist)s - %(title)s.%(ext)s");
+        // Made aside, so that a song of the same name is not taken for this one.
+        let work_dir = out_dir.join(format!(".download-{video_id}"));
+        let _ = fs::remove_dir_all(&work_dir);
+        // Cut to what file systems take, which count bytes: Japanese has 3 per letter.
+        let template =
+            work_dir.join("%(artist,creator,uploader|Unknown).80B - %(title).140B.%(ext)s");
         let url = format!("https://music.youtube.com/watch?v={}", video_id);
         let mut cmd = Command::new(crate::resolve_bundled_tool("yt-dlp"));
         cmd.args([
@@ -111,12 +116,9 @@ impl DownloadManager {
             "0",
             "--embed-metadata",
             "--embed-thumbnail",
-            "--restrict-filenames",
+            "--windows-filenames",
             "--newline",
             "--progress",
-            "--no-simulate",
-            "--print",
-            "after_move:filepath",
         ]);
         let ffmpeg = crate::resolve_bundled_tool("ffmpeg");
         if ffmpeg.is_file() {
@@ -137,7 +139,6 @@ impl DownloadManager {
             cmd.creation_flags(0x0800_0000);
         }
 
-        let captured_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
         let last_err_line: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         let on_progress_arc = Arc::new(Mutex::new(on_progress));
 
@@ -149,13 +150,11 @@ impl DownloadManager {
                 let vid_c = video_id.clone();
                 let title_c = title.clone();
                 let cancel_c = Arc::clone(&self.cancel_flag);
-                let cap_c = Arc::clone(&captured_path);
                 let prog_c = Arc::clone(&on_progress_arc);
 
                 let out_handle = stdout.map(|out| {
                     std::thread::spawn(move || {
-                        let reader = BufReader::new(out);
-                        for line in reader.lines().map_while(Result::ok) {
+                        for line in lines_lossy(out) {
                             if cancel_c.load(Ordering::Relaxed) {
                                 break;
                             }
@@ -172,24 +171,17 @@ impl DownloadManager {
                                 if let Ok(mut cb) = prog_c.lock() {
                                     cb(pct);
                                 }
-                            } else if let Some(dest) = parse_ytdlp_destination(trimmed) {
-                                *cap_c.lock().unwrap() = Some(dest);
-                            } else if !trimmed.starts_with('[') && Path::new(trimmed).is_absolute()
-                            {
-                                *cap_c.lock().unwrap() = Some(PathBuf::from(trimmed));
                             }
                         }
                     })
                 });
 
                 let err_c = Arc::clone(&last_err_line);
-                let cap_e = Arc::clone(&captured_path);
                 let prog_e = Arc::clone(&on_progress_arc);
                 let cancel_e = Arc::clone(&self.cancel_flag);
                 let err_handle = stderr.map(|err| {
                     std::thread::spawn(move || {
-                        let reader = BufReader::new(err);
-                        for line in reader.lines().map_while(Result::ok) {
+                        for line in lines_lossy(err) {
                             if cancel_e.load(Ordering::Relaxed) {
                                 break;
                             }
@@ -201,8 +193,6 @@ impl DownloadManager {
                                 if let Ok(mut cb) = prog_e.lock() {
                                     cb(pct);
                                 }
-                            } else if let Some(dest) = parse_ytdlp_destination(trimmed) {
-                                *cap_e.lock().unwrap() = Some(dest);
                             }
                             *err_c.lock().unwrap() = trimmed.to_string();
                         }
@@ -224,14 +214,11 @@ impl DownloadManager {
                                 let _ = h.join();
                             }
                             if status.success() {
-                                let file_path = captured_path
-                                    .lock()
-                                    .unwrap()
-                                    .clone()
-                                    .filter(|p| p.exists() || !p.as_os_str().is_empty());
-                                break Ok(DownloadResult {
-                                    dir: out_dir.clone(),
-                                    file_path,
+                                break keep_download(&work_dir, &out_dir, &video_id).map(|path| {
+                                    DownloadResult {
+                                        dir: out_dir.clone(),
+                                        file_path: Some(path),
+                                    }
                                 });
                             } else {
                                 let tail = last_err_line.lock().unwrap().clone();
@@ -248,6 +235,8 @@ impl DownloadManager {
             }
             Err(e) => Err(format!("yt-dlp 起動失敗: {}", e)),
         };
+
+        let _ = fs::remove_dir_all(&work_dir);
 
         match &res {
             Ok(dr) => {
@@ -292,6 +281,46 @@ impl DownloadManager {
         });
         Ok(())
     }
+}
+
+/// Lines of `yt-dlp`, which on Windows may not be UTF-8.
+fn lines_lossy(out: impl Read) -> impl Iterator<Item = String> {
+    BufReader::new(out)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .map(|line| String::from_utf8_lossy(&line).into_owned())
+}
+
+/// Moves the finished file from `work_dir` to `out_dir`. An earlier download of the same
+/// song is replaced; another song of the same name is kept and this one gets its id added.
+fn keep_download(work_dir: &Path, out_dir: &Path, video_id: &str) -> Result<PathBuf, String> {
+    let made = fs::read_dir(work_dir)
+        .map_err(|e| format!("保存先を開けません: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "mp3"))
+        .ok_or("ダウンロードしたファイルが見つかりません")?;
+    let mut target = out_dir.join(made.file_name().unwrap_or_default());
+    if target.exists() && !is_download_of(&target, video_id) {
+        let name = made.file_stem().unwrap_or_default().to_string_lossy();
+        target = out_dir.join(format!("{name} [{video_id}].mp3"));
+    }
+    fs::rename(&made, &target).map_err(|e| format!("ファイルを保存できません: {e}"))?;
+    Ok(target)
+}
+
+/// Whether the tags of an MP3, which name the page it came from, name this song.
+fn is_download_of(path: &Path, video_id: &str) -> bool {
+    let mut head = Vec::new();
+    let read = fs::File::open(path).and_then(|f| f.take(4 << 20).read_to_end(&mut head));
+    if read.is_err() {
+        return false;
+    }
+    // Tags are Latin-1, UTF-8 or UTF-16.
+    let narrow = video_id.as_bytes();
+    let wide: Vec<u8> = narrow.iter().flat_map(|&b| [b, 0]).collect();
+    let has = |needle: &[u8]| head.windows(needle.len()).any(|w| w == needle);
+    has(narrow) || has(&wide[..wide.len() - 1])
 }
 
 fn parse_ytdlp_progress(line: &str) -> Option<f32> {
@@ -353,6 +382,36 @@ mod tests {
             parse_ytdlp_progress("[ExtractAudio] Destination: a.mp3"),
             None
         );
+    }
+
+    #[test]
+    fn songs_of_the_same_name_are_both_kept() {
+        let out = std::env::temp_dir().join(format!("llm-dl-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        let work = out.join(".download");
+        let make = |id: &str, body: &str| {
+            fs::create_dir_all(&work).unwrap();
+            fs::write(
+                work.join("米津玄師 - Lemon.mp3"),
+                format!("ID3 watch?v={id} {body}"),
+            )
+            .unwrap();
+            keep_download(&work, &out, id).unwrap()
+        };
+        let first = make("aaaaaaaaaaa", "one");
+        assert_eq!(first, out.join("米津玄師 - Lemon.mp3"));
+        let other = make("bbbbbbbbbbb", "two");
+        assert_eq!(other, out.join("米津玄師 - Lemon [bbbbbbbbbbb].mp3"));
+        assert_eq!(make("aaaaaaaaaaa", "again"), first);
+        assert!(fs::read_to_string(&first).unwrap().ends_with("again"));
+        assert_eq!(make("bbbbbbbbbbb", "again"), other);
+        let wide: Vec<u8> = "xaaaaaaaaaaa"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(&first, wide).unwrap();
+        assert!(is_download_of(&first, "aaaaaaaaaaa"));
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]

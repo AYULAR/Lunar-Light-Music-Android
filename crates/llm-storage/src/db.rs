@@ -94,6 +94,11 @@ impl SqliteStore {
                 updated_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS liked_tracks (
+                video_id TEXT PRIMARY KEY,
+                liked_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 video_id TEXT PRIMARY KEY,
                 synced_json TEXT NOT NULL,
@@ -515,6 +520,43 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// The songs the user liked, as last known.
+    pub fn liked_ids(&self) -> std::collections::HashSet<String> {
+        let Ok(conn) = self.conn.lock() else {
+            return Default::default();
+        };
+        let Ok(mut stmt) = conn.prepare("SELECT video_id FROM liked_tracks") else {
+            return Default::default();
+        };
+        stmt.query_map([], |r| r.get(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn set_liked(&self, video_id: &str, liked: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if liked {
+            conn.execute(
+                "INSERT OR REPLACE INTO liked_tracks (video_id, liked_at) VALUES (?1, ?2)",
+                params![video_id, Local::now().timestamp()],
+            )
+        } else {
+            conn.execute(
+                "DELETE FROM liked_tracks WHERE video_id = ?1",
+                params![video_id],
+            )
+        }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn clear_liked(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM liked_tracks", [])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     /// Returns cached lyrics if present and within the 30-day TTL.
     pub fn get_cached_lyrics(&self, video_id: &str) -> Option<LyricsData> {
         let conn = self.conn.lock().ok()?;
@@ -655,6 +697,24 @@ mod tests {
         let empty = store.query_stats(StatsRange::All).unwrap();
         assert_eq!(empty.total_plays, 0);
 
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn likes_survive_reopening() {
+        let path = test_db_path("liked");
+        let _ = fs::remove_file(&path);
+        {
+            let store = SqliteStore::with_path(path.clone()).unwrap();
+            store.set_liked("a", true).unwrap();
+            store.set_liked("a", true).unwrap();
+            store.set_liked("b", true).unwrap();
+            store.set_liked("b", false).unwrap();
+        }
+        let store = SqliteStore::with_path(path.clone()).unwrap();
+        assert_eq!(store.liked_ids(), ["a".to_string()].into());
+        store.clear_liked().unwrap();
+        assert!(store.liked_ids().is_empty());
         let _ = fs::remove_file(&path);
     }
 

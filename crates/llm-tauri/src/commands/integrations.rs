@@ -412,6 +412,10 @@ pub fn auth_open_login_window(app: AppHandle, state: State<'_, Arc<TauriAppState
             }
             None => {
                 let profile_dir = TauriAppState::webview_profile_dir();
+                if state.inner.lock().unwrap().auth_ytm.is_none() {
+                    // Left over from an account that was logged out.
+                    let _ = std::fs::remove_dir_all(&profile_dir);
+                }
                 let _ = std::fs::create_dir_all(&profile_dir);
                 let url: url::Url = match "https://music.youtube.com/".parse() {
                     Ok(u) => u,
@@ -656,7 +660,7 @@ fn collect_and_apply_login_cookies(
 /// main thread (Linux) so network verification never blocks the UI.
 fn spawn_login_watcher(app: AppHandle, state: Arc<TauriAppState>) {
     use std::sync::atomic::Ordering;
-    let gen = state.login_watcher_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let gen = state.login_watcher_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         for _ in 0..300 {
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -703,7 +707,19 @@ fn spawn_login_watcher(app: AppHandle, state: Arc<TauriAppState>) {
 }
 
 #[tauri::command(async)]
-pub fn auth_logout(state: State<'_, Arc<TauriAppState>>) -> AuthStatusResponse {
+pub fn auth_logout(
+    #[cfg_attr(mobile, allow(unused_variables))] app: AppHandle,
+    state: State<'_, Arc<TauriAppState>>,
+) -> AuthStatusResponse {
+    #[cfg(desktop)]
+    {
+        // The login window would sign in again by itself.
+        state.login_watcher_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(login) = app.get_webview_window("ytm-login") {
+            let _ = login.clear_all_browsing_data();
+            let _ = login.close();
+        }
+    }
     let _apply_guard = state
         .login_apply_lock
         .lock()
@@ -715,9 +731,28 @@ pub fn auth_logout(state: State<'_, Arc<TauriAppState>>) -> AuthStatusResponse {
         g.auth_jar = None;
         g.auth_ytm = None;
         g.auth_meta = None;
+        g.liked_ids.clear();
+        g.like_edits += 1;
     }
     if let Some(ref cache) = state.home_cache_store {
         cache.clear();
     }
+    if let Some(ref db) = state.sqlite_store {
+        let _ = db.clear_liked();
+    }
+    #[cfg(desktop)]
+    // Otherwise the login window would still be signed in, whoever opens it next.
+    std::thread::spawn(|| {
+        let dir = TauriAppState::webview_profile_dir();
+        for _ in 0..10 {
+            if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+                return;
+            }
+            // Its files are in use for a moment after the window closed.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+    #[cfg(target_os = "android")]
+    crate::android_media::clear_android_login_cookies();
     state.auth_status()
 }

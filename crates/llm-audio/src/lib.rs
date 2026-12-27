@@ -2,6 +2,7 @@ pub mod chunk_cache;
 pub mod crossfade;
 pub mod dsp;
 pub mod engine;
+mod formant;
 pub mod pitch_tempo;
 pub mod visualizer;
 

@@ -25,24 +25,14 @@ use super::*;
 
 #[tauri::command(async)]
 pub fn player_toggle(state: State<'_, Arc<TauriAppState>>) {
-    let snap = state.engine.snapshot();
-    if matches!(
-        snap.status,
-        llm_core::PlaybackStatus::Error(_) | llm_core::PlaybackStatus::Ended
-    ) {
-        if let Some(track) = snap.current_track {
-            state.play_track(track);
-            return;
-        }
-    }
-    state.engine.play_or_pause();
+    state.toggle_play();
 }
 
 /// Explicit pause/resume, used by the seek-drag UX: playback pauses while
 /// the user scrubs and resumes on release (only if it was playing before).
 #[tauri::command(async)]
 pub fn player_set_paused(state: State<'_, Arc<TauriAppState>>, paused: bool) {
-    state.engine.set_paused(paused);
+    state.set_paused(paused);
 }
 
 #[tauri::command(async)]
@@ -60,7 +50,7 @@ pub fn player_next(state: State<'_, Arc<TauriAppState>>) {
 pub fn player_prev(state: State<'_, Arc<TauriAppState>>) {
     let pos = state.engine.snapshot().position_secs;
     if pos > 3.0 {
-        state.engine.seek(0.0);
+        state.seek_to(0.0);
         return;
     }
     let prev_t = {
@@ -75,7 +65,8 @@ pub fn player_prev(state: State<'_, Arc<TauriAppState>>) {
 #[tauri::command(async)]
 pub fn player_shuffle(state: State<'_, Arc<TauriAppState>>) {
     let mut g = state.inner.lock().unwrap();
-    g.queue.shuffle = !g.queue.shuffle;
+    let on = !g.queue.shuffle;
+    g.queue.set_shuffle(on);
 }
 
 #[tauri::command(async)]
@@ -125,7 +116,7 @@ pub fn player_mute(state: State<'_, Arc<TauriAppState>>) {
 
 #[tauri::command(async)]
 pub fn player_seek(state: State<'_, Arc<TauriAppState>>, sec: f64) {
-    state.engine.seek(sec.max(0.0));
+    state.seek_to(sec);
 }
 
 #[tauri::command(async)]
@@ -145,34 +136,10 @@ pub fn player_volume(state: State<'_, Arc<TauriAppState>>, vol: f32) {
 
 #[tauri::command(async)]
 pub fn player_like(state: State<'_, Arc<TauriAppState>>) -> Value {
-    let (vid, auth_client, now_liked) = {
-        let mut g = state.inner.lock().unwrap();
-        let vid = state
-            .engine
-            .snapshot()
-            .current_track
-            .map(|t| t.id)
-            .or_else(|| g.queue.current().map(|t| t.id.clone()))
-            .unwrap_or_default();
-        if vid.is_empty() {
-            return json!({ "ok": false, "error": "再生中の曲がありません" });
-        }
-        let next = if g.liked_ids.contains(&vid) {
-            g.liked_ids.remove(&vid);
-            false
-        } else {
-            g.liked_ids.insert(vid.clone());
-            true
-        };
-        (vid, g.auth_ytm.clone(), next)
-    };
-    if let Some(client) = auth_client {
-        let rt = state.rt.clone();
-        rt.spawn(async move {
-            let _ = client.rate_track(&vid, now_liked).await;
-        });
+    match state.set_liked(None) {
+        Some(liked) => json!({ "ok": true, "liked": liked }),
+        None => json!({ "ok": false, "error": "再生中の曲がありません" }),
     }
-    json!({ "ok": true, "liked": now_liked })
 }
 
 #[tauri::command(async)]
@@ -182,6 +149,8 @@ pub fn player_play_video(
     id: String,
     playlist_id: Option<String>,
     meta: Option<Value>,
+    index: Option<usize>,
+    shuffle: Option<bool>,
 ) {
     let track = if let Some(ref m) = meta {
         js_item_to_track(m, &id)
@@ -206,13 +175,16 @@ pub fn player_play_video(
     };
     let pl = playlist_id.filter(|s| !s.is_empty());
     let vid = id.clone();
+    if let Some(on) = shuffle {
+        state.inner.lock().unwrap().queue.set_shuffle(on);
+    }
 
     // Check if this is an in-queue jump (same playlist or no explicit playlistId)
     let (is_queue_jump, seq_opt, prefetch_next) = {
         let mut g = state.inner.lock().unwrap();
         let same_pl = pl.is_none() || pl == g.queue_playlist_id;
         if same_pl && g.queue.items.len() > 1 {
-            if let Some(idx) = g.queue.items.iter().position(|t| t.id == vid) {
+            if let Some(idx) = g.queue.find(&vid, index) {
                 g.queue.current_index = Some(idx);
                 g.ab_loop = None;
                 (true, None, g.queue.peek_next().cloned())
@@ -220,6 +192,7 @@ pub fn player_play_video(
                 g.radio_seq = g.radio_seq.wrapping_add(1);
                 g.queue.items = vec![track.clone()];
                 g.queue.current_index = Some(0);
+                g.queue.restart_shuffle();
                 g.queue_playlist_id = pl.clone();
                 g.ab_loop = None;
                 (false, Some(g.radio_seq), None)
@@ -228,6 +201,7 @@ pub fn player_play_video(
             g.radio_seq = g.radio_seq.wrapping_add(1);
             g.queue.items = vec![track.clone()];
             g.queue.current_index = Some(0);
+            g.queue.restart_shuffle();
             g.queue_playlist_id = pl.clone();
             g.ab_loop = None;
             (false, Some(g.radio_seq), None)
@@ -478,10 +452,14 @@ pub fn queue_play_next(state: State<'_, Arc<TauriAppState>>, item: Value) -> Val
 }
 
 #[tauri::command(async)]
-pub fn queue_remove_video(state: State<'_, Arc<TauriAppState>>, video_id: String) -> Value {
+pub fn queue_remove_video(
+    state: State<'_, Arc<TauriAppState>>,
+    video_id: String,
+    index: Option<usize>,
+) -> Value {
     {
         let mut g = state.inner.lock().unwrap();
-        if let Some(pos) = g.queue.items.iter().position(|t| t.id == video_id) {
+        if let Some(pos) = g.queue.find(&video_id, index) {
             g.queue.remove(pos);
         }
     }
@@ -489,10 +467,14 @@ pub fn queue_remove_video(state: State<'_, Arc<TauriAppState>>, video_id: String
 }
 
 #[tauri::command(async)]
-pub fn queue_move_front(state: State<'_, Arc<TauriAppState>>, video_id: String) -> Value {
+pub fn queue_move_front(
+    state: State<'_, Arc<TauriAppState>>,
+    video_id: String,
+    index: Option<usize>,
+) -> Value {
     {
         let mut g = state.inner.lock().unwrap();
-        if let Some(pos) = g.queue.items.iter().position(|t| t.id == video_id) {
+        if let Some(pos) = g.queue.find(&video_id, index) {
             let target = g
                 .queue
                 .current_index

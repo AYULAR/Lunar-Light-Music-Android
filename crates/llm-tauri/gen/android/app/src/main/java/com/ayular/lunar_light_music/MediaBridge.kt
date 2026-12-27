@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 
@@ -98,6 +100,15 @@ object MediaBridge {
       }
     } catch (_: Throwable) {
       2
+    }
+  }
+
+  /** Only the login screen puts cookies there; the app's own page has none. */
+  @JvmStatic
+  fun clearLoginCookies() {
+    Handler(Looper.getMainLooper()).post {
+      val cm = CookieManager.getInstance()
+      cm.removeAllCookies { cm.flush() }
     }
   }
 

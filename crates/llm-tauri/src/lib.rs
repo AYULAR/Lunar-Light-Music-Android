@@ -14,7 +14,7 @@ mod stats_session;
 #[cfg(desktop)]
 mod tray;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -195,7 +195,7 @@ pub fn run() {
                         Code::MediaTrackNext => state.handle_api_command(ApiCommand::Next),
                         Code::MediaTrackPrevious => {
                             if state.engine.snapshot().position_secs > 3.0 {
-                                state.engine.seek(0.0);
+                                state.seek_to(0.0);
                             } else {
                                 state.handle_api_command(ApiCommand::Previous);
                             }
@@ -528,6 +528,7 @@ pub fn run() {
             engine.set_stream_http_client(stream_client);
             engine.set_volume(initial_settings.volume);
             engine.apply_dsp_settings(initial_settings.dsp_settings());
+            engine.set_fade_in(initial_settings.fade_in_sec);
             engine.set_preferred_codec(initial_settings.preferred_codec);
             engine.set_mobile_data_saver(initial_settings.mobile_data_saver);
             #[cfg(target_os = "android")]
@@ -554,6 +555,10 @@ pub fn run() {
 
             let (auth_ready_tx, _) = tokio::sync::watch::channel(false);
 
+            let liked_ids = sqlite_store
+.as_ref()
+.map(|db| db.liked_ids())
+.unwrap_or_default();
             let app_state = Arc::new(TauriAppState {
                 rt: rt_handle.clone(),
                 ytm,
@@ -591,7 +596,8 @@ pub fn run() {
                     viz_active: false,
                     ui_hidden: false,
                     ab_loop: None,
-                    liked_ids: HashSet::new(),
+                    liked_ids,
+like_edits: 0,
                     sleep_deadline: None,
                     sleep_track_end: false,
                     mini_mode: false,
@@ -755,7 +761,9 @@ pub fn run() {
                 } else {
                     None
                 };
-                if let Some(saved) = saved_opt {
+                // A song picked while this was waiting must not be replaced by the old one.
+                let already_playing = auth_state.engine.snapshot().current_track.is_some();
+                if let Some(saved) = saved_opt.filter(|_| !already_playing) {
                     let target_pos = if saved.position_secs > 2.0 {
                         if saved.duration_secs > 2.0 {
                             saved.position_secs.min((saved.duration_secs - 2.0).max(0.0))
@@ -779,7 +787,7 @@ pub fn run() {
                             g.queue.items = vec![saved.track.clone()];
                             g.queue.current_index = Some(0);
                         }
-                        g.queue.shuffle = saved.shuffle;
+                        g.queue.set_shuffle(saved.shuffle);
                         g.queue.repeat = saved.repeat;
                         g.queue_playlist_id = saved.playlist_id.clone();
                     }
@@ -838,6 +846,13 @@ pub fn run() {
                 let mut last_playback_sig: Option<(String, bool, bool, llm_core::RepeatMode, usize, Option<usize>)> = None;
                 let mut last_nextup_sig: Option<(String, String)> = None;
                 let mut last_tick = Instant::now();
+                // Set when the sleep timer ended playback with the song, which then stays over.
+                let mut asleep = false;
+                // The song whose like was asked for, and whether the account was there.
+                let mut like_asked: Option<(String, bool)> = None;
+                // Unplayable songs passed over since one last played.
+                let mut skipped = 0u32;
+                let mut failed_since: Option<Instant> = None;
                 let mut stats_tracker = stats_session::ListenSessionTracker::new();
                 let mut ytm_history = llm_ytm::cookies::YtmHistorySyncer::new();
                 #[cfg(target_os = "windows")]
@@ -871,6 +886,7 @@ pub fn run() {
                         }
                     }
 
+                    state_arc.engine.sync_output();
                     let snap = state_arc.engine.snapshot();
                     #[cfg(target_os = "windows")]
                     if let Some(ref mut ctrl) = smtc_ctrl {
@@ -1011,6 +1027,17 @@ pub fn run() {
                         snap.duration_secs,
                     );
 
+                    let like_wanted = snap
+                        .current_track
+                        .as_ref()
+                        .map(|t| (t.id.clone(), auth_ytm.is_some()));
+                    if like_wanted != like_asked {
+                        if let Some((id, true)) = &like_wanted {
+                            state_arc.load_like(id.clone());
+                        }
+                        like_asked = like_wanted;
+                    }
+
                     // Last.fm scrobbling (now-playing at >=3s, scrobble at threshold)
                     state_arc.lastfm.lock().unwrap().on_tick(
                         &state_arc.rt,
@@ -1068,7 +1095,7 @@ pub fn run() {
                         } else if is_playing {
                             if let Some(cur) = snap.current_track.as_ref() {
                                 let (next_t, shuffled) = {
-                                    let g = state_arc.inner.lock().unwrap();
+                                    let mut g = state_arc.inner.lock().unwrap();
                                     (g.queue.peek_next().cloned(), g.queue.shuffle)
                                 };
                                 if let Some(nt) = next_t.filter(|t| !shuffled && t.id != cur.id) {
@@ -1130,8 +1157,73 @@ pub fn run() {
                             }
                         }
                     }
-                    if snap.status == PlaybackStatus::Ended {
+                    // Blend into the next song shortly before this one ends.
+                    if llm_audio::should_trigger_crossfade(
+                        discord_settings.crossfade_secs,
+                        snap.position_secs,
+                        snap.duration_secs,
+                        !is_playing,
+                        ab_loop.is_some(),
+                        sleep_track_end,
+                    ) {
+                        let next_t = {
+                            let mut g = state_arc.inner.lock().unwrap();
+                            let ahead = g.queue.peek_next().map(|t| t.id.clone());
+                            let cur = snap.current_track.as_ref().map(|t| t.id.clone());
+                            if ahead.is_some() && ahead != cur {
+                                g.queue.advance_next().cloned()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(t) = next_t {
+                            // What is left of this song, which speed stretches.
+                            let left = (snap.duration_secs - snap.position_secs)
+                                / f64::from(discord_settings.playback_speed.max(0.1));
+                            let fade = left.round().clamp(1.0, 12.0) as u32;
+                            state_arc.play_track_with_fade(t, fade);
+                        }
+                    }
+
+                    if is_playing {
+                        skipped = 0;
+                    }
+                    match &snap.status {
+                        // A song that cannot be played must not stop the queue.
+                        PlaybackStatus::Error(e)
+                            if skipped < MAX_SKIPS_IN_A_ROW
+                                && !sleep_track_end
+                                && !state_arc.engine.is_paused_intent()
+                                && state_arc.engine.output_available()
+                                && !is_network_error(e) =>
+                        {
+                            let since = *failed_since.get_or_insert(now);
+                            if since.elapsed() >= SKIP_DELAY {
+                                failed_since = None;
+                                let next_t = {
+                                    let mut g = state_arc.inner.lock().unwrap();
+                                    if g.queue.repeat == llm_core::RepeatMode::One {
+                                        None
+                                    } else {
+                                        g.queue.advance_next().cloned()
+                                    }
+                                };
+                                match next_t {
+                                    Some(t) => {
+                                        skipped += 1;
+                                        state_arc.play_track(t);
+                                    }
+                                    None => skipped = MAX_SKIPS_IN_A_ROW,
+                                }
+                            }
+                        }
+                        _ => failed_since = None,
+                    }
+
+                    asleep &= snap.status == PlaybackStatus::Ended;
+                    if snap.status == PlaybackStatus::Ended && !asleep {
                         if sleep_track_end {
+                            asleep = true;
                             let mut g = state_arc.inner.lock().unwrap();
                             g.sleep_track_end = false;
                             drop(g);
@@ -1278,6 +1370,28 @@ pub fn run() {
             }
         });
     drop(rt);
+}
+
+/// How many unplayable songs are passed over before playback stops, in case the
+/// reason is something else than the songs.
+const MAX_SKIPS_IN_A_ROW: u32 = 3;
+/// How long an unplayable song's message stays before the next one starts.
+const SKIP_DELAY: Duration = Duration::from_secs(2);
+
+/// Whether a song failed because of the connection. The next one would fail as well.
+fn is_network_error(err: &str) -> bool {
+    [
+        "error sending request",
+        "HTTP request error",
+        "HTTP body read error",
+        "Failed to resolve",
+        "name resolution",
+        "Network is unreachable",
+        "Connection refused",
+        "timed out",
+    ]
+    .iter()
+    .any(|s| err.contains(s))
 }
 
 /// Rounded to four decimals: full `f32` text is three times as long, and this is

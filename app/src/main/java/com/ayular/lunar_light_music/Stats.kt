@@ -99,7 +99,7 @@ private fun Modifier.card(): Modifier {
 fun StatsPage(m: PlayerModel, book: StatsBook, list: LazyListState, touch: Touch, onArtist: (String) -> Unit, onReset: () -> Unit) {
     val pal = LocalPalette.current; val accent = m.accent; var got by remember { mutableStateOf<Pair<Stats?, Boolean>>(null to false) }; val s = got.first
     LaunchedEffect(book.range, book.cleared) { got = try { book.read(book.range) to true } catch (_: java.io.IOException) { null to true } }
-    LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 113.6.dp), overscrollEffect = null) {
+    LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 113.6.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
         item("ranges") { Row(Modifier.padding(bottom = 16.dp).height((15.53f + lineOf(12.5f)).dp), Arrangement.spacedBy(8.dp)) {
             for ((k, l) in listOf("7d" to "今週", "30d" to "今月", "365d" to "今年", "all" to "全期間")) Chip(l, book.range == k, accent, touch, scrolls = true) { book.range = k }
         } }

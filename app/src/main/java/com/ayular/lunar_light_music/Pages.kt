@@ -66,6 +66,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -114,20 +115,27 @@ private val EaseInOut = CubicBezierEasing(.42f, 0f, .58f, 1f)
 @Composable
 private fun slot(i: Int, pitch: Dp): Dp = with(LocalDensity.current) { val p = pitch.toPx(); (((i + 1) * p).roundToInt() - (i * p).roundToInt()).toDp() }
 
+private const val PRESS_MS = 100L
+
 /** A tap in a list, or a long press; the finger may still scroll. */
 fun Modifier.cssPress(key: String, touch: Touch, onLong: () -> Unit, onTap: () -> Unit) = semantics { role = Role.Button; onClick { onTap(); true } }.pointerInput(key) {
     awaitEachGesture {
         val d = awaitFirstDown()
-        touch.hovered = key; touch.active = key
-        var tapped = false
-        val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+        var tapped = false; var pressed = false
+        fun press() { pressed = true; touch.hovered = key; touch.active = key }
+        // Like a browser, lit only once the finger has rested or tapped: a finger that starts to scroll changes nothing.
+        val follow: suspend AwaitPointerEventScope.() -> Boolean = {
             while (true) {
                 val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
-                if (c.isConsumed || (c.position - d.position).getDistance() > viewConfiguration.touchSlop) { if (touch.hovered == key) touch.hovered = null; break }
+                if (c.isConsumed || (c.position - d.position).getDistance() > viewConfiguration.touchSlop) { if (pressed && touch.hovered == key) touch.hovered = null; break }
                 if (c.changedToUpIgnoreConsumed()) { c.consume(); tapped = true; break }
             }
             true
         }
+        val rest = PRESS_MS
+        var ended = withTimeoutOrNull(rest, follow)
+        if (ended == null) { press(); ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - rest, follow) }
+        if (tapped && !pressed) press()
         touch.active = null
         if (tapped) onTap() else if (ended == null) {
             onLong()
@@ -224,7 +232,7 @@ private val videoHeight: Dp @Composable get() = max(55.52f, 17.53f + lineOf(15f)
 private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
     val pal = LocalPalette.current; val accent = m.accent
     val video = i.kind == "video"; val current = m.track?.id == i.id
-    val active = touch.active == key; val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
     Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp)) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }
             .cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else if (current) accent.copy(alpha = .16f) else Color.Transparent, if (current && !active) accent.copy(alpha = .45f) else Color.Transparent)
@@ -245,7 +253,7 @@ private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actio
 @Composable
 private fun Tile(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
     val pal = LocalPalette.current
-    val active = touch.active == key; val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
     Swipe(i, a, modifier.height(59.52.dp)) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }.cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else pal.glass, pal.line, white(.08f))
             .semantics { contentDescription = "クイックピック ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(start = 6.dp + hair, end = 10.dp + hair), verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +275,7 @@ private fun Tile(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions,
 @Composable
 private fun Card(m: PlayerModel, i: Item, key: String, width: Dp, touch: Touch, a: Actions, modifier: Modifier = Modifier) {
     val pal = LocalPalette.current; val accent = m.accent
-    val s = animateFloatAsState(if (touch.active == key) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    val s = animateFloatAsState(if (touch.isActive(key)) .985f else 1f, tween(100, easing = EaseCss), label = "press")
     Box(modifier.width(width).graphicsLayer { scaleX = s.value; scaleY = s.value }.semantics { contentDescription = "カード ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) })) {
         Column {
             if (i.art != null) Art(i.id + "|" + i.title, i.art, width, width, if (i.kind == "artist") width / 2 else 16.dp, border = true, shadows = listOf(Shadow(4.dp, 10.dp, Color.Black.copy(alpha = .28f))), bg = white(.06f))
@@ -466,13 +474,13 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     place.kind == "home" && page != null -> { val l = b.list(place.key)
                     // The next shelves are fetched some 800 before the end.
                     LaunchedEffect(l) { snapshotFlow { l.layoutInfo.let { i -> b.page.takeIf { i.totalItemsCount - (i.visibleItemsInfo.lastOrNull()?.index ?: 0) < 8 } } }.collect { while (it?.more != null && b.page === it) { b.more(); delay(1000) } } }
-                    LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                    LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                         item("hero", "hero") { CssText(page.title, 22f, pal.text, Modifier.padding(bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f) }
                         if (page.picks.isNotEmpty()) item("picks", "title") { SectionTitle("クイックピック", accent) }
                         itemsIndexed(page.picks, { i, _ -> "pick-$i" }, { _, _ -> "tile" }) { i, item -> Box(Modifier.height(if (i < page.picks.lastIndex) slot(i, 66.52.dp) else 73.52.dp)) { Tile(m, item, "pick-$i", touch, a, Modifier.fillMaxWidth().enter(e, min(i * 45, 400))) } }
                         page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e) }
                     } }
-                    inline -> LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                    inline -> LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                         item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", page, place.item, width, touch, onManage, place.id) }
                         if (page == null) item("bones") { Bones(6) }
                         page?.sections?.forEachIndexed { i, s -> section(m, s, "s$i", false, place.kind == "artist", width, 20.dp, touch, a, e) }
@@ -483,7 +491,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                         if (place.kind == "settings") extra() else if (page == null) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(6) }
                         else if (place.kind == "stats") stats() else {
                             val secs = remember(page, b.chip) { if (place.kind == "library") page.sections.map { s -> Section(s.title, s.items.filter { b.chip == "all" || it.kind == b.chip || b.chip == "song" && it.playable }) } else page.sections }
-                            LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                            LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                                 if (secs.all { it.items.isEmpty() }) item { if (place.kind == "history" && page.subtitle.isNotEmpty()) CssText(page.subtitle, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp)) else EmptyCard("アイテムがありません", "このカテゴリにはまだ項目がありません。検索やホームから追加できます。", accent, touch) }
                                 secs.forEachIndexed { i, s -> section(m, s, "s$i", place.kind == "library", place.kind == "library", width, 20.dp, touch, a, e) }
                             }
@@ -504,7 +512,7 @@ private fun SearchPage(m: PlayerModel, b: Browse, width: Dp, touch: Touch, a: Ac
         CssText(if (q.isEmpty()) "曲名・アーティスト・アルバムを検索できます" else if (f == null) "" else if (f.total == 0) "結果が見つかりませんでした" else "${f.total}件", 12.5f, pal.sub, Modifier.padding(start = 12.dp, bottom = 10.dp).height(max(17f, lineOf(12.5f)).dp))
         if (b.error != null) Box(Modifier.padding(horizontal = 12.dp)) { EmptyCard("検索に失敗しました", b.error!!, accent, touch) { b.retry() } }
         else if (f == null) { if (q.isNotEmpty()) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(8) } }
-        else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list("search"), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+        else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list("search"), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
             listOf("曲" to f.songs, "ビデオ" to f.videos, "アルバム" to f.albums, "アーティスト" to f.artists, "プレイリスト" to f.playlists).forEachIndexed { i, (t, items) ->
                 section(m, Section(t, items), "g$i", false, t == "アルバム" || t == "プレイリスト", width, 25.dp, touch, a, e)
             }

@@ -436,8 +436,8 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
 private fun BackdropView(m: PlayerModel, pal: Palette) = Spacer(Modifier.fillMaxSize().drawBehind {
     if (m.look.low) { drawRect(if (pal.light) Color(0xFFF2F0F8) else Color(0xFF100F18)); return@drawBehind }
     val full = IntSize(size.width.roundToInt(), size.height.roundToInt())
-    drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
     val before = m.backdropBefore
+    if (before == null && m.backdrop == null) drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13)) // The picture leaves no gaps.
     if (before != null) drawImage(before, dstSize = full, filterQuality = FilterQuality.Low)
     m.backdrop?.let { drawImage(it, dstSize = full, alpha = if (before != null) m.backdropFade else 1f, filterQuality = FilterQuality.Low) }
     val dim = if (pal.light) .16f else 1f
@@ -572,8 +572,8 @@ fun Thumb(art: ImageBitmap?, size: Dp, radius: Dp, bg: Float = .06f) = Box(Modif
 fun DrawScope.drawPlainBackdrop(m: PlayerModel, pal: Palette, met: Metrics, dy: Float = 0f) {
     val full = IntSize(met.width.toPx().roundToInt(), met.height.toPx().roundToInt()); val at = IntOffset(0, dy.roundToInt())
     clipRect {
-        drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
         val before = m.backdropBefore
+        if (before == null && m.backdrop == null) drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
         if (before != null) drawImage(before, dstOffset = at, dstSize = full, filterQuality = FilterQuality.Low)
         m.backdrop?.let { drawImage(it, dstOffset = at, dstSize = full, alpha = if (before != null) m.backdropFade else 1f, filterQuality = FilterQuality.Low) }
     }

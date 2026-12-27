@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,6 +84,8 @@ import kotlin.math.roundToInt
 class Touch {
     var hovered by mutableStateOf<Any?>(null)
     var active by mutableStateOf<Any?>(null)
+    /** Only the one that changes is composed again, not every row that asks. */
+    @Composable fun isActive(key: Any): Boolean { val on = remember(this, key) { derivedStateOf { active == key } }; return on.value }
     /** Set while the more menu is open: a tap outside only closes it. Returns true when it did. */
     var intercept: (Any?) -> Boolean = { false }
 }

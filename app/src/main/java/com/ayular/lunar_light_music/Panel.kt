@@ -455,7 +455,7 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
         val c = carry
         // While one is carried, its place is held by a dashed gap at the landing spot.
         val rows: List<Track?> = if (c == null) m.queue else m.queue.toMutableList<Track?>().also { it.removeAt(c.from); it.add(c.to, null) }
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(12.dp, 6.dp, 12.dp, 16.dp), userScrollEnabled = c == null, overscrollEffect = null) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(12.dp, 6.dp, 12.dp, 16.dp), flingBehavior = rememberGlide(), userScrollEnabled = c == null, overscrollEffect = null) {
             item(key = "head") {
                 Row(Modifier.fillMaxWidth().padding(bottom = 9.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

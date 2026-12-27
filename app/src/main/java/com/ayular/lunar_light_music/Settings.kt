@@ -287,7 +287,7 @@ fun SettingsPage(m: PlayerModel, list: LazyListState, open: SnapshotStateList<In
     val pal = LocalPalette.current; val select = remember { SelectState() }; val ui = remember(m, touch) { SettingsUi(m, touch, select, onColor) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) select.id = "" }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+        LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
             SETTING_GROUPS.forEachIndexed { i, title -> item(title) {
                 val on = i in open
                 val edge = hair; val gap = with(LocalDensity.current) { (((i + 1) * 93.52f).dp.toPx().roundToInt() - (i * 93.52f).dp.toPx().roundToInt() - 48.dp.roundToPx() - 2 * (14.dp + edge).roundToPx()).toDp() }

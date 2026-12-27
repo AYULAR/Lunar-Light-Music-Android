@@ -2,34 +2,27 @@
 resolver = "2"
 members = [
     "crates/llm-core",
-    "crates/llm-audio",
     "crates/llm-ytm",
     "crates/llm-storage",
     "crates/llm-api",
-    "crates/llm-tauri",
+    "crates/lunar-bridge",
 ]
 
 [workspace.package]
 edition = "2021"
-version = "0.2.12"
+version = "0.3.0"
 license = "MIT"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
-symphonia = { version = "0.5", features = ["mkv", "isomp4", "aac"] }
 opus = "0.3"
-cpal = "0.15"
-ringbuf = "0.4"
-rubato = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
-rustfft = "6"
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["clock"] }
-axum = "0.7"
 sha2 = "0.10"
 sha1 = "0.10"
 md-5 = "0.10"

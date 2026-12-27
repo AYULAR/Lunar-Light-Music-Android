@@ -1,0 +1,94 @@
+{
+ "range": "30d",
+ "totalSec": 52800,
+ "totalPlays": 118,
+ "uniqueTracks": 5,
+ "uniqueArtists": 3,
+ "streakDays": 9,
+ "peakHour": 22,
+ "hourly": [
+  5400,
+  2700,
+  0,
+  0,
+  0,
+  0,
+  300,
+  2100,
+  3600,
+  0,
+  0,
+  0,
+  1500,
+  0,
+  0,
+  0,
+  0,
+  1800,
+  2700,
+  3300,
+  4800,
+  7200,
+  9300,
+  8100
+ ],
+ "weekdays": [
+  9000,
+  5400,
+  4200,
+  6900,
+  3600,
+  8700,
+  14700
+ ],
+ "topTracks": [
+  {
+   "song": "neon",
+   "plays": 41,
+   "sec": 3895
+  },
+  {
+   "song": "moonlit",
+   "plays": 36,
+   "sec": 3420
+  },
+  {
+   "song": "harbor",
+   "plays": 22,
+   "sec": 2090
+  },
+  {
+   "song": "snow",
+   "plays": 12,
+   "sec": 1140
+  },
+  {
+   "song": "paper",
+   "plays": 7,
+   "sec": 665
+  }
+ ],
+ "topArtists": [
+  {
+   "name": "Lunar Demo",
+   "art": "moonlit",
+   "plays": 55,
+   "trackCount": 3,
+   "sec": 5225
+  },
+  {
+   "name": "夜更かし楽団",
+   "art": "neon",
+   "plays": 41,
+   "trackCount": 1,
+   "sec": 3895
+  },
+  {
+   "name": "名前だけの人",
+   "art": "",
+   "plays": 22,
+   "trackCount": 1,
+   "sec": 2090
+  }
+ ]
+}

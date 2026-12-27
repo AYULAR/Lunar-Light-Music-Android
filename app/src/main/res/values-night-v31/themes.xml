@@ -1,0 +1,18 @@
+<resources>
+    <!-- The screen while the app starts: first as the phone is, then as the app was set. -->
+    <style name="Theme.Lunar" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+    <style name="Theme.Lunar.Dark">
+        <item name="android:windowBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenBackground">#FF0D0C13</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+    <style name="Theme.Lunar.Light">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenBackground">#FFEFEDF6</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+</resources>

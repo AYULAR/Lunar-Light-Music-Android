@@ -2324,17 +2324,40 @@ fn parse_music_responsive_list_item(item: &Value) -> Option<Value> {
 /// 25 entries each.
 const LIBRARY_MAX_PAGES: usize = 40;
 
-const LIKE_FIELDS: &str =
-    "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer(target,likeStatus)";
+/// The places the like status has been in, the older one first.
+const LIKE_FIELDS: &str = "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer(target,likeStatus),frameworkUpdates.entityBatchUpdate.mutations.payload.likeStatusEntity(key,likeStatus)";
 
 fn parse_liked(v: &Value, video_id: &str) -> Option<bool> {
-    v.pointer("/playerOverlays/playerOverlayRenderer/actions")?
-        .as_array()?
-        .iter()
+    let list = |at: &str| v.pointer(at).and_then(Value::as_array).into_iter().flatten();
+    let button = list("/playerOverlays/playerOverlayRenderer/actions")
         .filter_map(|a| a.get("likeButtonRenderer"))
-        .find(|b| b.pointer("/target/videoId").and_then(|x| x.as_str()) == Some(video_id))
-        .and_then(|b| b.get("likeStatus")?.as_str())
+        .find(|b| b.pointer("/target/videoId").and_then(Value::as_str) == Some(video_id));
+    let entity = || {
+        list("/frameworkUpdates/entityBatchUpdate/mutations")
+            .filter_map(|m| m.pointer("/payload/likeStatusEntity"))
+            .find(|e| e["key"].as_str().is_some_and(|k| entity_key_names(k, video_id)))
+    };
+    button
+        .or_else(entity)?
+        .get("likeStatus")?
+        .as_str()
         .map(|s| s == "LIKE")
+}
+
+/// An entity's key is base64 with the video's id among other bytes.
+fn entity_key_names(key: &str, video_id: &str) -> bool {
+    use base64::Engine;
+    let plain = key
+        .replace("%3D", "")
+        .replace("%2B", "+")
+        .replace("%2F", "/")
+        .replace('=', "")
+        .replace('-', "+")
+        .replace('_', "/");
+    !video_id.is_empty()
+        && base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(plain)
+            .is_ok_and(|b| b.windows(video_id.len()).any(|w| w == video_id.as_bytes()))
 }
 
 fn collect_shelf_items(arr: &[Value]) -> Vec<Value> {
@@ -3360,6 +3383,15 @@ mod tests {
         assert_eq!(parse_liked(&v, "a"), Some(true));
         assert_eq!(parse_liked(&v, "b"), None);
         assert_eq!(parse_liked(&json!({}), "a"), None);
+        use base64::Engine;
+        let key = base64::engine::general_purpose::URL_SAFE
+            .encode(b"\x12\x0bYK7MEcvpHnA \x3e(\x01")
+            .replace('=', "%3D");
+        let entity = |s: &str| json!({ "frameworkUpdates": { "entityBatchUpdate": { "mutations": [
+            { "payload": { "likeStatusEntity": { "key": key, "likeStatus": s } } } ] } } });
+        assert_eq!(parse_liked(&entity("LIKE"), "YK7MEcvpHnA"), Some(true));
+        assert_eq!(parse_liked(&entity("INDIFFERENT"), "YK7MEcvpHnA"), Some(false));
+        assert_eq!(parse_liked(&entity("LIKE"), "HdjrIrRDhic"), None);
     }
 
     #[test]

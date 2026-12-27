@@ -34,10 +34,18 @@ if (( PUBLISH )); then
   fi
 fi
 
-./scripts/build-android.sh --release
+export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk}"
+export ANDROID_KEYSTORE_PROPERTIES="${ANDROID_KEYSTORE_PROPERTIES:-$HOME/.tauri/lunar-light-music-android.properties}"
+./scripts/build-rust.sh
+./scripts/licenses.py
+if (( PUBLISH )) && [[ -n "$(git status --porcelain)" ]]; then
+  echo "Error: the license texts have changed; commit them first" >&2
+  exit 1
+fi
+./gradlew :app:assembleRelease
 
 BUILD_TOOLS="$(ls -1d "${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/"* | sort -V | tail -n 1)"
-APK="crates/llm-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+APK="app/build/outputs/apk/release/app-release.apk"
 # Capture first: grep -q closing the pipe early would fail the check under pipefail.
 CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" 2>/dev/null || true)"
 BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK")"

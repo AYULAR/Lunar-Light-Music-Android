@@ -1,0 +1,13 @@
+<!-- Settings and statistics only: the login stays on this phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="lunar/lunar.db" />
+        <include domain="file" path="lunar/lunar.db-wal" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="lunar/lunar.db" />
+        <include domain="file" path="lunar/lunar.db-wal" />
+    </device-transfer>
+</data-extraction-rules>

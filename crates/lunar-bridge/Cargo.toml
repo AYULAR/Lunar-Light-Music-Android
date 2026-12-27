@@ -1,0 +1,20 @@
+[package]
+name = "lunar-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "lunar"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+llm-core = { path = "../llm-core" }
+llm-ytm = { path = "../llm-ytm" }
+llm-storage = { path = "../llm-storage" }
+llm-api = { path = "../llm-api" }
+serde_json.workspace = true
+serde.workspace = true
+tokio.workspace = true
+opus = "0.3"
+jni = { version = "0.21", default-features = false }

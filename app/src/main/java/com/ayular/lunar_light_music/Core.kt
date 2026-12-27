@@ -1,0 +1,81 @@
+package com.ayular.lunar_light_music
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/** What goes on without a screen: the player, the screens' contents and the connection. One for the whole app. */
+class Core private constructor(app: Context, intent: Intent) {
+    val scope = CoroutineScope(AndroidUiDispatcher.Main + SupervisorJob())
+    val prefs = app.getSharedPreferences("lunar", Context.MODE_PRIVATE)
+    val demo: Boolean; val set: Settings; val sound: ExoPlayback; val model: PlayerModel; val browse: Browse
+    val stats: StatsBook?
+    /** Only once, when the app has just been started. */
+    var splash = false
+    /** The settings have changed; for the screen that is open. */
+    var rate: () -> Unit = {}
+
+    init {
+        val tap = PcmTap()
+        // Made-up songs, for measuring from a computer without the network. Debug builds only: the files are not in others.
+        demo = BuildConfig.DEBUG && (intent.hasExtra("track") || intent.hasExtra("demo"))
+        set = Settings(prefs.getString("settings", null)); set.onSave = { prefs.edit().putString("settings", it).apply(); rate() }
+        val streams = if (demo) null else Streams.of(app)
+        fun wishes() { streams?.wish = StreamWish(set.text("preferredCodec") == "aac", set.on("mobileDataSaver")); streams?.limit(set.text("audioCacheMaxMb").toLong()) }
+        wishes(); val save = set.onSave; set.onSave = { save(it); wishes() }
+        sound = ExoPlayback(app, tap, streams)
+        model = PlayerModel(scope, sound, tap, set)
+        model.lyrics = LrcLib(prefs, demoLyrics(app))
+        val net = if (demo) null else { Pictures.open(app.cacheDir); RustNet(app, scope) }
+        if (net == null) model.tracks.addAll(demoTracks(app)) else {
+            val a = Account(scope, net); model.account = a; a.start()
+            model.lyrics = RemoteLyrics(net, model.lyrics!!).also { l -> l.picks = { t, x -> scope.launch { runCatching { l.keep(t, x) } } } }
+            model.ahead = { streams!!.prepare(it.audio) }; model.kept = { streams!!.bytes to streams.songs }; model.dropKept = { streams!!.clear() }
+            LoginActivity.onCookies = a::login; model.onLogin = { app.startActivity(Intent(app, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; model.onLogout = LoginActivity::forget
+            model.onOpen = { u -> if (u.startsWith("https://")) runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            if (set.on("autoCheckUpdates")) scope.launch { kotlinx.coroutines.delay(3000); a.checkUpdate { v -> if (set.on("updateNotify")) model.showToast(ToastInfo("新しいバージョン v$v が利用可能です", "設定 → アップデートから開けます", null, false)) } }
+            model.syncLogin = { LoginActivity.cookies().let { c -> LoginActivity.signedIn(c).also { if (it) a.login(c) } } }
+        }
+        if (demo) prefs.getString("playlists", null)?.let { json ->
+            val a = org.json.JSONArray(json)
+            for (k in 0 until a.length()) { val o = a.getJSONObject(k); val ids = o.getJSONArray("songs"); model.playlists.add(Playlist(o.getString("id"), o.getString("title"), o.getString("description"), o.getString("privacy"), (0 until ids.length()).mapNotNull { n -> model.tracks.firstOrNull { it.id == ids.getString(n) } })) }
+        }
+        if (demo) model.onPlaylists = {
+            prefs.edit().putString("playlists", org.json.JSONArray(model.playlists.map { p -> org.json.JSONObject().put("id", p.id).put("title", p.title).put("description", p.description).put("privacy", p.privacy).put("songs", org.json.JSONArray(p.songs.map { it.id })) }).toString()).apply()
+        }
+        // For measuring from a computer: start straight in the state to compare.
+        val i = intent
+        if (demo) {
+            i.getStringExtra("theme")?.let { set.put("theme" to it) }; i.getStringExtra("viz")?.let { set.put("vizStyle" to it) }; if (i.hasExtra("fps")) set.put("vizFps" to i.getIntExtra("fps", 20).toFloat())
+        }
+        i.getStringExtra("track")?.let { id -> model.tracks.firstOrNull { it.id == "demo-$id" }?.let { model.select(it, i.getBooleanExtra("play", false)) } }
+        browse = Browse(scope, if (net == null) DemoCatalog(app, model) else RemoteCatalog(net)) { l -> if (l != null) prefs.edit().putString("recent", l.joinToString("\n")).apply(); prefs.getString("recent", null)?.split("\n")?.filter { it.isNotEmpty() }.orEmpty() }
+        if (model.track == null && set.on("resumePlayback")) (prefs.getString("lastInfo", null)?.takeIf { !demo }?.let { trackOf(org.json.JSONObject(it)) } ?: prefs.getString("last", null)?.let { id -> model.tracks.firstOrNull { it.id == id } })?.let { model.resume(it, prefs.getFloat("lastAt", 0f).toDouble(), model.account?.let { a -> { a.lastTime() } }) }
+            ?: model.account?.let { a -> scope.launch { a.lastTime()?.let { l -> if (model.track == null) model.resume(l.track, l.at) { l } } } }
+        browse.keepSearches = { set.on("recordSearchHistory") }; browse.showLately = { set.on("showRecentPlays") }
+        val saved = model.onPlaylists; model.onPlaylists = { saved(); if (demo) browse.forget("library") else { browse.renew("library"); browse.renew("playlist")
+            // YouTube Music needs a moment before a new list is among the others.
+            scope.launch { kotlinx.coroutines.delay(4000); browse.renew("library") } } }; model.account?.onChanged = { browse.forgetAll(); model.account = model.account }
+        stats = model.account?.let { HeardBook(app, model, it) }
+        splash = !demo && set.on("showSplash") && !set.on("reduceMotion") && !set.on("lowPowerMode")
+        NowPlaying(app, this)
+    }
+
+    /** A link that was opened with the app, or a text that was shared with it. */
+    fun arrive(i: Intent) {
+        val text = when (i.action) { Intent.ACTION_VIEW -> i.dataString; Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT); else -> null } ?: return
+        val l = Link.find(text)
+        if (l == null) model.showToast(ToastInfo("このリンクは開けません", "曲、アルバム、プレイリスト、歌い手のリンクが使えます", null, false))
+        else if (l.kind == "song") model.openLink(l.id, l.list) else { browse.open(Place(l.kind, l.id)); model.showAs(false) }
+    }
+
+    fun remember() { model.account?.keep(model, sound.positionSec); model.track?.let { prefs.edit().putString("last", it.id).putString("lastInfo", it.info?.toString()).putFloat("lastAt", model.step / 1000 * model.duration.toFloat()).apply() } }
+
+    companion object {
+        private var one: Core? = null
+        fun of(c: Context, i: Intent) = one ?: Core(c.applicationContext, i).also { one = it }
+    }
+}

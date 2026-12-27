@@ -1,0 +1,83 @@
+package com.ayular.lunar_light_music
+
+import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** The queue of last time, and one song into the next. */
+@RunWith(org.robolectric.RobolectricTestRunner::class)
+@Config(sdk = [35])
+class QueueTest {
+    private val answers = hashMapOf("liked_ids" to "{ok:true,ids:[]}", "like_load" to "{ok:true,liked:false}"); private val asked = ArrayList<Pair<String, JSONObject>>()
+    private val net = Net { cmd, a -> asked += cmd to a; JSONObject(answers[cmd] ?: "{ok:true}") }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined); private val sound = FakePlayback()
+    private fun song(id: String) = JSONObject().put("id", id).put("title", id).put("artistName", "歌手").put("thumbnail", "")
+
+    @Test fun queueComesBack() {
+        val m = PlayerModel(scope, sound); val a = Account(scope, net); m.account = a
+        m.playAll(listOf("a", "b", "c").map { trackOf(song(it)) }, false, "PL1"); m.next(); m.cycleRepeat(); a.keep(m, 12.0)
+        val sent = asked.last { it.first == "queue_save" }.second; assertEquals(1, sent.getInt("index")); assertEquals("all", sent.getString("repeat")); assertEquals(3, sent.getJSONArray("queue").length())
+        answers["queue_load"] = JSONObject(sent.toString()).put("ok", true).put("track", song("b")).toString()
+        val n = PlayerModel(scope, sound); val b = Account(scope, net); n.account = b
+        n.resume(trackOf(song("b")), 12.0) { b.lastTime() }
+        assertEquals(listOf("a", "b", "c"), n.queue.map { it.id }); assertEquals("b", n.track!!.id); assertSame(n.track, n.queue[1]); assertEquals(Repeat.All, n.repeat); assertEquals("PL1", n.queueList); assertFalse(n.playing); assertEquals(12.0, sound.pos, 0.0)
+        // Nothing kept for this song: what YouTube Music puts after it.
+        answers["up_next"] = JSONObject().put("ok", true).put("items", JSONArray(listOf(song("x"), song("y")))).toString()
+        n.resume(trackOf(song("x")), 0.0) { b.lastTime() }; assertEquals(listOf("x", "y"), n.queue.map { it.id })
+    }
+
+    @Test fun blendLengths() { assertEquals(0, blendSec(0, 200.0)); assertEquals(5, blendSec(5, 200.0)); assertEquals(3, blendSec(12, 9.0)); assertEquals(0, blendSec(5, 7.9)) }
+
+    @Test fun songsBlendNearTheEnd() {
+        val m = PlayerModel(scope, sound); m.set.put("crossfadeSec" to 5f)
+        sound.dur = 95.0; m.playAll(listOf("a", "b").map { trackOf(song(it)) }, false); Thread.sleep(50); assertEquals("a", m.track!!.id)
+        sound.pos = 91.0; m.set.put("crossfadeSec" to 0f); m.set.put("crossfadeSec" to 5f); Thread.sleep(100)
+        assertEquals("b", m.track!!.id); assertTrue(sound.log.toString(), "blend b 4" in sound.log)
+        // The last song has nothing to go into.
+        sound.pos = 93.0; Thread.sleep(700); assertEquals("b", m.track!!.id)
+    }
+
+    @Test fun refusedSongIsPassed() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a", "b", "c").map { trackOf(song(it)) }, false)
+        sound.on = false; sound.onChange(false, false, "ANDROID_VR unplayable (UNPLAYABLE: Video unavailable)"); Thread.sleep(1500)
+        assertEquals("b", m.track!!.id); assertTrue(m.playing)
+        // Without the network the next one would fail as well.
+        sound.on = false; sound.onChange(false, false, "error sending request"); Thread.sleep(1500); assertEquals("b", m.track!!.id); assertFalse(m.playing)
+        Thread.sleep(1200); assertEquals("b", m.track!!.id); assertTrue("goes on once the network is back", m.playing)
+    }
+    @Test fun refusedSongsComeToAnEnd() {
+        var loads = 0
+        val refusing = object : Playback by sound { override fun load(uri: android.net.Uri, play: Boolean) { loads++; sound.onChange(false, play, null); sound.onChange(false, false, "unplayable") } }
+        val m = PlayerModel(scope, refusing); m.cycleRepeat(); assertEquals(Repeat.All, m.repeat)
+        m.playAll(listOf("a", "b").map { trackOf(song(it)) }, false); Thread.sleep(9000); assertEquals(6, loads); assertFalse(m.playing)
+    }
+    @Test fun lyricsOffsetStays() {
+        var kept = ""; val set = Settings().apply { onSave = { kept = it } }
+        val m = PlayerModel(scope, sound, set = set); m.playAll(listOf("a").map { trackOf(song(it)) }, false); m.nudgeLyrics(.5); m.nudgeLyrics(.5)
+        assertEquals(1.0, PlayerModel(scope, sound, set = Settings(kept)).lyricOffsets["a"]!!, 1e-6)
+        m.nudgeLyrics(null); assertTrue(PlayerModel(scope, sound, set = Settings(kept)).lyricOffsets.isEmpty())
+    }
+
+    @Test fun links() {
+        fun f(s: String) = Link.find(s)
+        assertEquals(Link("song", "ZRtdQ81jPUQ", "RDAMVMZRtdQ81jPUQ"), f("聴いて https://music.youtube.com/watch?v=ZRtdQ81jPUQ&list=RDAMVMZRtdQ81jPUQ&si=x"))
+        for (u in listOf("https://youtu.be/ZRtdQ81jPUQ?si=abc", "https://www.youtube.com/shorts/ZRtdQ81jPUQ", "https://m.youtube.com/watch?app=desktop&v=ZRtdQ81jPUQ#t=3")) assertEquals(Link("song", "ZRtdQ81jPUQ"), f(u))
+        assertEquals(Link("playlist", "PLabc_1"), f("https://www.youtube.com/playlist?list=PLabc_1")); assertEquals(Link("artist", "UCabc"), f("https://music.youtube.com/channel/UCabc")); assertEquals(Link("album", "MPREb_x"), f("https://music.youtube.com/browse/MPREb_x"))
+        assertNull(f("https://example.com/watch?v=ZRtdQ81jPUQ")); assertNull(f("ただの文")); assertNull(f("https://www.youtube.com/@someone"))
+    }
+    @Test fun wordsCanBeRead() {
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) = (maxOf(a.luminance(), b.luminance()) + .05f) / (minOf(a.luminance(), b.luminance()) + .05f)
+        for (c in listOf(0xFF5A4B95, 0xFFA78BFA, 0xFFF5E663, 0xFF9A9A9A, 0xFF101010, 0xFFFFFFFF).map { androidx.compose.ui.graphics.Color(it) }) {
+            assertTrue(ratio(Palette(true).readable(c), androidx.compose.ui.graphics.Color(0xFFEFEDF6)) >= 4.5f); assertTrue(ratio(Palette(false).readable(c), androidx.compose.ui.graphics.Color(0xFF0D0C13)) >= 4.5f)
+            assertTrue(ratio(Palette(true).underWhite(c), androidx.compose.ui.graphics.Color.White) >= 4.5f)
+        }
+        val violet = androidx.compose.ui.graphics.Color(0xFFA78BFA); assertEquals(violet, Palette(false).readable(violet))
+    }
+}

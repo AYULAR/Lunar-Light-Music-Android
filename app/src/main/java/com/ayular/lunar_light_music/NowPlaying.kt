@@ -1,0 +1,103 @@
+package com.ayular.lunar_light_music
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.IBinder
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
+
+/** The song on the lock screen, in the notifications and for headset buttons. */
+class NowPlaying(private val app: Context, private val core: Core) {
+    private val m = core.model
+    private val notes = app.getSystemService(NotificationManager::class.java)
+    private val session = MediaSession(app, "Lunar")
+    private data class Shown(val track: Track?, val playing: Boolean, val loading: Boolean, val length: Double, val speed: Float, val cover: Cover?)
+    private var now = Shown(null, false, false, 0.0, 1f, null); private var note: Notification? = null; private var told: Shown? = null
+
+    init {
+        one = this
+        notes.createNotificationChannel(NotificationChannel(CHANNEL, "再生の操作", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false); setSound(null, null); enableVibration(false) })
+        session.setCallback(object : MediaSession.Callback() {
+            override fun onPlay() = play(true)
+            override fun onPause() = play(false)
+            override fun onStop() = play(false)
+            override fun onSkipToNext() = m.next()
+            override fun onSkipToPrevious() = m.prev()
+            override fun onSeekTo(pos: Long) = m.seekTo(pos / 1000.0)
+        })
+        core.sound.onJump = { state() }
+        core.scope.launch { snapshotFlow { Shown(m.track, m.reallyPlaying, m.playing && !m.reallyPlaying, m.duration, m.speed, m.cover) }.collect { now = it; if (it.track != null) show(it) } }
+    }
+    private fun play(on: Boolean) { if (m.playing != on || core.sound.held) { if (on || !core.sound.held) m.toggle() else m.pause() } }
+    fun act(what: String) { when (what) { PREV -> m.prev(); NEXT -> m.next(); TOGGLE -> play(!m.playing) } }
+
+    private fun state() {
+        val s = now
+        session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SEEK_TO)
+            .setState(if (s.playing) PlaybackState.STATE_PLAYING else if (s.loading) PlaybackState.STATE_BUFFERING else PlaybackState.STATE_PAUSED, (core.sound.positionSec * 1000).toLong(), if (s.playing) s.speed else 0f).build())
+    }
+
+    private fun show(s: Shown) {
+        val t = s.track!!
+        if (!session.isActive) { if (!s.playing && !s.loading) return; session.isActive = true } // A song that only waits from last time needs no notification.
+        val before = told; told = s
+        if (before != null && before.track !== t) core.remember()
+        state()
+        if (before?.track !== t || before.cover !== s.cover || before.length != s.length) session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, t.title).putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist).putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, (s.length * 1000).toLong()).apply { s.cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it.card) } }.build())
+        val going = s.playing || s.loading
+        fun act(a: String, icon: Int, label: String, code: Int) = Notification.Action.Builder(Icon.createWithResource(app, icon), label, PendingIntent.getService(app, code, Intent(app, PlayService::class.java).setAction(a), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+        val n = Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_stat_lunar).setContentTitle(t.title).setContentText(t.artist).setSubText(t.album.ifEmpty { null }).setLargeIcon(s.cover?.card)
+            .setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(going)
+            .addAction(act(PREV, android.R.drawable.ic_media_previous, "前の曲", 1)).addAction(act(TOGGLE, if (going) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (going) "一時停止" else "再生", 2)).addAction(act(NEXT, android.R.drawable.ic_media_next, "次の曲", 3))
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2)).build()
+        note = n
+        if (going && PlayService.on == null) {
+            // Android can refuse this to an app in the background; the music goes on all the same.
+            runCatching { app.startForegroundService(Intent(app, PlayService::class.java)) }.onFailure { notes.notify(ID, n) }
+        } else if (going) PlayService.on!!.front(n)
+        else {
+            notes.notify(ID, n)
+            // After a call it goes on by itself, which only a service still in front may do.
+            if (!core.sound.held) PlayService.on?.back()
+            core.remember()
+        }
+    }
+    /** Android wants to see a notification at once from a service it has just started. */
+    fun current(): Notification? = note
+    val going get() = now.playing || now.loading || core.sound.held
+
+    companion object {
+        const val CHANNEL = "playback"; const val ID = 4101; const val PREV = "prev"; const val NEXT = "next"; const val TOGGLE = "toggle"
+        var one: NowPlaying? = null; private set
+    }
+}
+
+/** Keeps the app going while music plays and nobody looks at it. */
+class PlayService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+    private var inFront = false
+    fun front(n: Notification) { if (runCatching { startForeground(NowPlaying.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) }.onFailure { getSystemService(NotificationManager::class.java).notify(NowPlaying.ID, n) }.isSuccess) inFront = true }
+    fun back() { if (inFront) { stopForeground(STOP_FOREGROUND_DETACH); inFront = false } }
+    override fun onCreate() { super.onCreate(); on = this }
+    override fun onDestroy() { on = null; super.onDestroy() }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val now = NowPlaying.one
+        if (now == null) stopSelf()
+        else if (intent?.action != null) now.act(intent.action!!)
+        else now.current()?.let { front(it); if (!now.going) back() }
+        return START_NOT_STICKY
+    }
+    companion object { var on: PlayService? = null; private set }
+}

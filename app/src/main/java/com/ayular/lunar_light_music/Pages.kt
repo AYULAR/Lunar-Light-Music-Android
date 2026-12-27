@@ -1,0 +1,580 @@
+package com.ayular.lunar_light_music
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sign
+
+/** What a row or card can do. */
+class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit)
+
+/** The way a screen's parts come in one after another (rowIn). Read while drawing only. */
+private class Entrance(val clock: State<Float>, val fade: Boolean)
+private fun Modifier.enter(e: Entrance, delay: Int) = graphicsLayer {
+    val t = e.clock.value
+    if (e.fade) alpha = EaseFade.transform((t / 180).coerceIn(0f, 1f))
+    else { val p = EaseOut.transform(((t - delay) / 220).coerceIn(0f, 1f)); alpha = p; translationY = (1 - p) * 8 * density }
+}
+private val EaseFade = CubicBezierEasing(0f, 0f, .58f, 1f)
+private val EaseInOut = CubicBezierEasing(.42f, 0f, .58f, 1f)
+
+/** Height of row `i` of a list whose rows are `pitch` high: whole pixels that add up as fractions do. */
+@Composable
+private fun slot(i: Int, pitch: Dp): Dp = with(LocalDensity.current) { val p = pitch.toPx(); (((i + 1) * p).roundToInt() - (i * p).roundToInt()).toDp() }
+
+/** A tap in a list, or a long press; the finger may still scroll. */
+fun Modifier.cssPress(key: String, touch: Touch, onLong: () -> Unit, onTap: () -> Unit) = semantics { role = Role.Button; onClick { onTap(); true } }.pointerInput(key) {
+    awaitEachGesture {
+        val d = awaitFirstDown()
+        touch.hovered = key; touch.active = key
+        var tapped = false
+        val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
+                if (c.isConsumed || (c.position - d.position).getDistance() > viewConfiguration.touchSlop) { if (touch.hovered == key) touch.hovered = null; break }
+                if (c.changedToUpIgnoreConsumed()) { c.consume(); tapped = true; break }
+            }
+            true
+        }
+        touch.active = null
+        if (tapped) onTap() else if (ended == null) {
+            onLong()
+            while (true) { val e = awaitPointerEvent(); e.changes.forEach { it.consume() }; if (e.changes.all { !it.pressed }) break }
+        }
+    }
+}
+
+@Composable
+fun Art(id: String, art: Picture?, width: Dp, height: Dp, radius: Dp, modifier: Modifier = Modifier, border: Boolean = false, shadows: List<Shadow> = emptyList(), bg: Color = Color.Transparent) {
+    val pal = LocalPalette.current
+    val px = with(LocalDensity.current) { max(width.toPx(), height.toPx()).roundToInt() }
+    var img by remember(id, px) { mutableStateOf(Thumbs.cached(id, px)) }
+    LaunchedEffect(id, px) { if (img == null && art != null) img = Thumbs.load(id, px, art) }
+    val h = if (border) hair else 0.dp
+    Box(modifier.size(width, height).cssBox(radius, bg, if (border) pal.line else Color.Transparent, shadows = shadows).padding(h).clip(RoundedCornerShape(max(0f, (radius - h).value).dp))) {
+        img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low) }
+    }
+}
+
+/** The three dots of a row or card. */
+@Composable
+private fun Dots(i: Item, key: String, touch: Touch, size: Dp, height: Dp, a: Actions, modifier: Modifier = Modifier, card: Boolean = false) {
+    val pal = LocalPalette.current
+    Box(modifier.size(size, height).cssTap("dots-$key", touch, "メニュー ${i.title}", rememberTap { a.menu(i) }).graphicsLayer { alpha = if (card) .88f else .72f }
+        .drawBehind { if (card) drawCircle(rgba(10, 9, 16, .55f)) }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
+}
+
+// ---- swiping a song row (row-swipe.js) ----
+
+private val HintNext = icon("M4 6l9 6-9 6V6Zm11 0h3v12h-3V6Z")
+private val HintQueue = icon("M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-1v-3h2v3h3v2h-3v3h-2v-3h-3v-2h3Z")
+
+@Composable
+private fun Swipe(i: Item, a: Actions, modifier: Modifier, content: @Composable () -> Unit) {
+    if (!i.playable) { Box(modifier) { content() }; return }
+    val m = i; val accent = LocalAccent.current; val pal = LocalPalette.current
+    var dx by remember { mutableFloatStateOf(0f) }; var shown by remember { mutableStateOf(0) } // -1 queue, 1 next
+    var ready by remember { mutableStateOf(false) }
+    val back = remember { Animatable(0f) }; val fade = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope(); val now = rememberUpdatedState(a)
+    fun offset(w: Float, need: Float): Float { val over = abs(dx) - need; return if (over <= 0) dx else sign(dx) * (need + over * .35f) }
+    Box(modifier.pointerInput(m.id) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false)
+            val need = (size.width * .24f).coerceIn(56.dp.toPx(), 96.dp.toPx())
+            var locked = false; var from = 0f
+            while (true) {
+                val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == d.id }
+                if (c == null || e.changes.size > 1 || c.changedToUpIgnoreConsumed()) {
+                    if (locked) {
+                        val act = if (c == null || e.changes.size > 1) 0 else if (dx >= need) 1 else if (dx <= -need) -1 else 0
+                        val x = offset(size.width.toFloat(), need); c?.consume()
+                        scope.launch { back.snapTo(x); dx = 0f; launch { fade.animateTo(0f, tween(200, easing = EaseCss)) }; back.animateTo(0f, tween(220, easing = EaseOut)); shown = 0 }
+                        if (act > 0) now.value.next(m) else if (act < 0) now.value.queue(m)
+                    }
+                    break
+                }
+                val p = c.position - d.position
+                if (!locked) {
+                    if (abs(p.x) < 10.dp.toPx() && abs(p.y) < 10.dp.toPx()) continue
+                    if (c.isConsumed || abs(p.x) < abs(p.y) * 1.5f) break
+                    locked = true; from = c.position.x; dx = 0f; shown = if (p.x > 0) 1 else -1; scope.launch { back.snapTo(0f); fade.snapTo(1f) }
+                } else dx = c.position.x - from
+                if (dx != 0f) shown = if (dx > 0) 1 else -1
+                ready = abs(dx) >= need
+                c.consume()
+            }
+        }
+    }) {
+        if (shown != 0) {
+            val next = shown > 0; val col = if (ready) accent else pal.sub
+            Row(Modifier.matchParentSize().graphicsLayer { alpha = fade.value }.drawWithContent {
+                val need = (size.width * .24f).coerceIn(56.dp.toPx(), 96.dp.toPx()); val x = abs(if (dx != 0f) offset(size.width, need) else back.value)
+                clipRect(if (next) 0f else size.width - x, right = if (next) x else size.width) { drawRoundRect(accent.copy(alpha = if (ready) .24f else .12f), cornerRadius = CornerRadius(15.dp.toPx())); this@drawWithContent.drawContent() }
+            }.padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp, if (next) Alignment.Start else Alignment.End), Alignment.CenterVertically) {
+                if (next) Icon(HintNext, 20.dp, col)
+                CssText(if (next) "次に再生" else "キューへ", 12f, col, weight = 600)
+                if (!next) Icon(HintQueue, 20.dp, col)
+            }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { val need = (size.width * .24f).coerceIn(56.dp.toPx(), 96.dp.toPx()); translationX = if (dx != 0f) offset(size.width, need) else back.value }) { content() }
+    }
+}
+
+// ---- rows, tiles and cards ----
+
+private val KIND = mapOf("artist" to "アーティスト", "album" to "アルバム", "playlist" to "プレイリスト")
+
+/** A video's picture is lower than its two lines where the letters are tall. */
+private val videoHeight: Dp @Composable get() = max(55.52f, 17.53f + lineOf(15f) + lineOf(12.5f)).dp
+
+@Composable
+private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
+    val pal = LocalPalette.current; val accent = m.accent
+    val video = i.kind == "video"; val current = m.track?.id == i.id
+    val active = touch.active == key; val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp)) {
+        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }
+            .cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else if (current) accent.copy(alpha = .16f) else Color.Transparent, if (current && !active) accent.copy(alpha = .45f) else Color.Transparent)
+            .semantics { contentDescription = "曲 ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(horizontal = 4.dp + hair), verticalAlignment = Alignment.CenterVertically) {
+            if (i.art != null) Art(i.id, i.art, if (video) 64.dp else 44.dp, if (video) 40.dp else 44.dp, if (i.kind == "artist") 22.dp else 8.dp)
+            Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
+                CssText(i.title, 15f, if (current) pal.readable(accent) else pal.text, weight = 600)
+                CssText(i.subtitle.ifEmpty { i.kind }, 12.5f, pal.sub, Modifier.padding(top = 2.dp))
+            }
+            if (!i.playable) Box(Modifier.height((9.52f + lineOf(10f)).dp).cssBox(99.dp, accent.copy(alpha = .14f), accent.copy(alpha = .5f)).padding(horizontal = 8.dp + hair), Alignment.Center) { CssText(KIND[i.kind] ?: i.kind, 10f, pal.readable(accent), spacing = .12f) }
+            else if (i.duration.isNotEmpty()) CssText(i.duration, 11.5f, pal.sub.copy(alpha = pal.sub.alpha * .78f), Modifier.padding(start = 2.dp))
+            Box(Modifier.padding(start = 16.dp).size(14.dp)) { if (current) NowBars(m.playing, accent, 0.dp, 14.dp) }
+            Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun Tile(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
+    val pal = LocalPalette.current
+    val active = touch.active == key; val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    Swipe(i, a, modifier.height(59.52.dp)) {
+        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }.cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else pal.glass, pal.line, white(.08f))
+            .semantics { contentDescription = "クイックピック ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(start = 6.dp + hair, end = 10.dp + hair), verticalAlignment = Alignment.CenterVertically) {
+            val px = with(LocalDensity.current) { 46.dp.toPx().roundToInt() }
+            var img by remember(i.id) { mutableStateOf(Thumbs.cached(i.id, px)) }
+            LaunchedEffect(i.id) { if (img == null && i.art != null) img = Thumbs.load(i.id, px, i.art) }
+            // As wide as its picture, up to 96.
+            val wide = img?.let { (46f * it.width / it.height).coerceAtMost(96f) } ?: 46f
+            Box(Modifier.size(wide.dp, 46.dp).clip(RoundedCornerShape(8.dp)).drawBehind { drawRect(if (pal.light) ink(.06f) else white(.06f)) }) { img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low) } }
+            Column(Modifier.padding(start = 10.dp, end = 14.dp).weight(1f)) {
+                CssText(i.title, 14f, pal.text, weight = 600, lineHeight = 1.35f)
+                CssText(i.subtitle, 12f, pal.sub, Modifier.padding(top = 2.dp), lineHeight = 1.35f)
+            }
+            Dots(i, key, touch, 32.dp, 34.dp, a)
+        }
+    }
+}
+
+@Composable
+private fun Card(m: PlayerModel, i: Item, key: String, width: Dp, touch: Touch, a: Actions, modifier: Modifier = Modifier) {
+    val pal = LocalPalette.current; val accent = m.accent
+    val s = animateFloatAsState(if (touch.active == key) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    Box(modifier.width(width).graphicsLayer { scaleX = s.value; scaleY = s.value }.semantics { contentDescription = "カード ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) })) {
+        Column {
+            if (i.art != null) Art(i.id + "|" + i.title, i.art, width, width, if (i.kind == "artist") width / 2 else 16.dp, border = true, shadows = listOf(Shadow(4.dp, 10.dp, Color.Black.copy(alpha = .28f))), bg = white(.06f))
+            else Box(Modifier.size(width).cssBox(16.dp, accent.copy(alpha = .18f), pal.line), Alignment.Center) { CssText(i.title.take(1).ifEmpty { "♪" }, 34f, pal.readable(accent)) }
+            CssText(i.title, 14f, if (m.track?.id == i.id) pal.readable(accent) else pal.text, Modifier.padding(top = 8.dp), weight = 600, lineHeight = 1.35f, maxLines = 2)
+            CssText(i.subtitle.ifEmpty { i.kind }, 12f, pal.sub, Modifier.padding(top = 8.dp))
+        }
+        Dots(i, key, touch, 34.dp, 34.dp, a, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp), card = true)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, accent: Color, modifier: Modifier = Modifier) = Row(modifier.padding(bottom = 9.dp).height(lineOf(16f, text).dp), verticalAlignment = Alignment.CenterVertically) {
+    // The line's middle is 4.5 above the baseline.
+    Spacer(Modifier.padding(end = 10.dp).size(18.dp, 3.dp).graphicsLayer { translationY = 1.2f * density }.cssBox(99.dp, accent, shadows = listOf(Shadow(0.dp, 10.dp, accent.copy(alpha = .8f)))))
+    CssText(text, 16f, LocalPalette.current.text, weight = 700, spacing = .04f)
+}
+
+private fun LazyListScope.section(m: PlayerModel, s: Section, id: String, grid: Boolean, cards: Boolean, width: Dp, gapAfter: Dp, touch: Touch, a: Actions, e: Entrance) {
+    if (s.items.isEmpty()) return
+    val cardItems = if (cards) s.items.filter { !it.playable } else emptyList()
+    val rows = if (cards) s.items.filter { it.playable } else s.items
+    if (s.title.isNotEmpty()) item("$id-title", "title") { SectionTitle(s.title, m.accent) }
+    if (cardItems.isNotEmpty() && grid) {
+        val cols = max(1, ((width.value + 12) / (140 + 12)).toInt().coerceAtMost(if (width < 500.dp) 2 else 99))
+        val w = (width - 12.dp * (cols - 1)) / cols
+        val lines = cardItems.chunked(cols)
+        itemsIndexed(lines, { i, _ -> "$id-card-$i" }, { _, _ -> "cards" }) { i, line ->
+            Row(Modifier.padding(bottom = if (i < lines.lastIndex) 12.dp else if (rows.isEmpty()) 6.dp + gapAfter else 6.dp), Arrangement.spacedBy(12.dp)) {
+                line.forEachIndexed { k, item -> Card(m, item, "$id-card-$i-$k", w, touch, a, Modifier.enter(e, min((i * cols + k) * 40, 480))) }
+            }
+        }
+    } else if (cardItems.isNotEmpty()) item("$id-row", "carousel") { Carousel(m, cardItems, id, touch, a, e, Modifier.padding(bottom = 6.dp + if (rows.isEmpty()) gapAfter else 0.dp)) }
+    itemsIndexed(rows, { i, _ -> "$id-song-$i" }, { _, _ -> "song" }) { i, item ->
+        Box(Modifier.height(if (item.kind == "video") videoHeight + (if (i < rows.lastIndex) 4.dp else gapAfter) else if (i < rows.lastIndex) slot(i, 63.52.dp) else 59.52.dp + gapAfter)) { SongRow(m, item, "$id-song-$i", touch, a, Modifier.fillMaxWidth().enter(e, min(i * 35, 400))) }
+    }
+}
+
+@Composable
+private fun Carousel(m: PlayerModel, items: List<Item>, id: String, touch: Touch, a: Actions, e: Entrance, modifier: Modifier) {
+    val st = rememberLazyListState()
+    LazyRow(modifier.fillMaxWidth(), st, horizontalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = rememberSnapFlingBehavior(st, SnapPosition.Start), overscrollEffect = null) {
+        itemsIndexed(items, { i, _ -> i }, { _, _ -> "card" }) { i, item -> Card(m, item, "$id-car-$i", 144.dp, touch, a, Modifier.enter(e, min(i * 40, 480))) }
+    }
+}
+
+@Composable
+private fun Chips(items: List<Pair<String, String>>, on: String, accent: Color, touch: Touch, modifier: Modifier, extra: (@Composable () -> Unit)? = null, pick: (String) -> Unit) {
+    Row(modifier.horizontalScroll(rememberScrollState(), overscrollEffect = null), Arrangement.spacedBy(7.dp)) {
+        for ((k, label) in items) Chip(label, on == k, accent, touch) { pick(k) }
+        extra?.invoke()
+    }
+}
+
+/** Grey shapes while a page is on its way. */
+@Composable
+private fun Bones(count: Int) {
+    val pal = LocalPalette.current
+    val x = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { while (!quick) { x.snapTo(0f); x.animateTo(1f, tween(1500, easing = EaseInOut)) } }
+    val w = intArrayOf(88, 62, 74, 50, 81, 66, 58, 77)
+    fun Modifier.bone(low: Color, high: Color, r: Dp) = drawBehind {
+        val from = -size.width * (1.2f - 2.4f * x.value)
+        drawRoundRect(if (low == high) SolidColor(low) else Brush.linearGradient(.4f to low, .5f to high, .6f to low, start = Offset(from, 0f), end = Offset(from + 2 * size.width, 0f)), cornerRadius = CornerRadius(r.toPx()))
+    }
+    Column { repeat(count) { i ->
+        Row(Modifier.height(66.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Spacer(Modifier.size(48.dp).bone(if (pal.light) ink(.05f) else white(.06f), if (pal.light) ink(.12f) else white(.16f), 10.dp))
+            Column(Modifier.weight(1f), Arrangement.spacedBy(9.dp)) {
+                val a = if (pal.light) ink(.08f) else white(.07f); val b = if (pal.light) a else white(.17f)
+                Spacer(Modifier.fillMaxWidth(w[i % 8] / 100f).height(12.dp).bone(a, b, 6.dp)); Spacer(Modifier.fillMaxWidth(max(34, w[(i + 3) % 8] - 18) / 100f).height(10.dp).bone(a, b, 6.dp))
+            }
+        }
+    } }
+}
+
+@Composable
+private fun EmptyCard(title: String, sub: String, accent: Color, touch: Touch, label: String = "再試行", retry: (() -> Unit)? = null) {
+    val pal = LocalPalette.current
+    Column(Modifier.padding(vertical = 12.dp).fillMaxWidth().cssBox(18.dp, pal.glass, pal.line).padding(horizontal = 20.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        CssText(title, 16f, pal.text, weight = 600); CssText(sub, 13f, pal.sub, Modifier.padding(top = 6.dp), maxLines = 5, align = TextAlign.Center, lineHeight = 1.5f)
+        if (retry != null) Chip(label, true, accent, touch, Modifier.padding(top = 14.dp), onTap = retry)
+    }
+}
+
+// ---- the top of a playlist, album or artist ----
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Hero(m: PlayerModel, kind: String, title: String, page: Page?, preview: Item?, width: Dp, touch: Touch, onManage: () -> Unit, id: String) {
+    val pal = LocalPalette.current; val accent = m.accent
+    val art = page?.art ?: preview
+    Column(Modifier.fillMaxWidth().padding(bottom = 15.7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val glow = listOf(Shadow(18.dp, 44.dp, accent.copy(alpha = .32f)), Shadow(14.dp, 36.dp, Color.Black.copy(alpha = .5f)))
+        if (art?.art != null) Art("hero-${art.id}", art.art, if (kind == "artist") width else 164.dp, if (kind == "artist") 190.dp else 164.dp, if (kind == "artist") 20.dp else 16.dp, Modifier.padding(bottom = 0.dp), true, glow, white(.06f))
+        CssText(title, 22f, pal.text, Modifier.padding(top = 12.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
+        val sub = page?.subtitle.orEmpty(); val about = page?.description.orEmpty()
+        if (sub.isNotEmpty()) CssText(sub, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp))
+        if (about.isNotEmpty()) CssText(about, 13.5f, pal.sub, Modifier.padding(top = 12.dp), lineHeight = 1.55f, maxLines = 2, align = TextAlign.Center)
+        val songs = page?.sections.orEmpty().flatMap { it.items }.mapNotNull { it.track }
+        val list = if (kind == "playlist" && m.account != null) bare(id) else ""; val saves = kind == "playlist" && page != null && !page.owned && m.account != null
+        val saved = saves && m.account?.owns(id) == true
+        if (songs.isNotEmpty() || saves || page?.owned == true) FlowRow(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            val press = @Composable { k: String -> val s by animateFloatAsState(if (touch.active == k) .97f else 1f, tween(180, easing = EaseOut), label = "press"); Modifier.graphicsLayer { scaleX = s; scaleY = s } }
+            if (songs.isNotEmpty()) Row(press("play-all").height(36.dp).cssTap("play-all", touch, "すべて再生", rememberTap { m.playAll(songs, false, list) }).drawBehind { drawRoundRect(Brush.linearGradient(pal.underWhite(accent).let { listOf(it.copy(alpha = if (pal.light) 1f else .78f), it.copy(alpha = if (pal.light) .94f else .48f)) }), cornerRadius = CornerRadius(size.height / 2)) }
+                .cssBox(99.dp, Color.Transparent, accent.copy(alpha = .55f), white(.22f), listOf(Shadow(6.dp, 18.dp, accent.copy(alpha = .28f)))).padding(start = 14.dp + hair, end = 18.dp + hair), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                Icon(PlaySoft, 15.dp, Color.White); CssText("Play", 13f, Color.White, weight = 600, spacing = .02f)
+            }
+            if (songs.isNotEmpty()) Row(press("shuffle-all").height(36.dp).cssTap("shuffle-all", touch, "シャッフル再生", rememberTap { m.playAll(songs, true, list) }).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(start = 13.dp + hair, end = 16.dp + hair), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Icons.shuffle, 15.dp, pal.text); CssText("Shuffle", 12.5f, pal.text) }
+            if (page?.owned == true) Box(press("manage").height(32.dp).cssTap("manage", touch, "管理", rememberTap(onManage)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 12.dp + hair), Alignment.Center) { CssText("管理", 12.5f, pal.text) }
+            // As wide as its longest label, so that changing it moves nothing.
+            if (saves) Box(press("save").widthIn(min = 176.dp).height(32.dp).cssTap("save", touch, if (saved) "ライブラリに追加済み" else "ライブラリに追加", rememberTap { m.keepPlaylist(Item("playlist", id, title, "")) }).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 12.dp + hair), Alignment.Center) { CssText(if (saved) "✓ ライブラリに追加済み" else "＋ ライブラリに追加", 12.5f, pal.text) }
+        }
+    }
+}
+private val PlaySoft = icon("M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z")
+
+// ---- pulling down (pull-refresh.js) ----
+
+@Stable
+private class Pull(private val scope: kotlinx.coroutines.CoroutineScope, private val density: Float, private val refresh: suspend () -> Unit) : NestedScrollConnection {
+    var offset by mutableFloatStateOf(0f); private set
+    var busy by mutableStateOf(false); private set
+    var time by mutableFloatStateOf(0f); private set
+    private var raw = 0f; private var job: kotlinx.coroutines.Job? = null
+    var enabled = true
+    private fun follow() { offset = if (raw <= 0) 0f else 104 * (1 - exp(-raw / density * .62f / 104)) }
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (raw <= 0 || busy || available.y >= 0 || source != NestedScrollSource.UserInput) return Offset.Zero
+        val take = max(available.y, -raw); raw += take; follow(); return Offset(0f, take)
+    }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (!enabled || busy || available.y <= 0 || source != NestedScrollSource.UserInput) return Offset.Zero
+        job?.cancel(); raw += available.y; follow(); return Offset(0f, available.y)
+    }
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (raw <= 0) return Velocity.Zero
+        raw = 0f; val go = offset >= 64
+        job = scope.launch {
+            if (go) {
+                busy = true; settle(56f)
+                val t0 = withFrameNanos { it }; val play = launch { while (true) withFrameNanos { time = (it - t0) / 1e6f } }
+                try { refresh(); while (time < 840) withFrameNanos { } } finally { play.cancel(); busy = false; time = 0f }
+            }
+            settle(0f)
+        }
+        return available
+    }
+    private suspend fun settle(to: Float) { val from = offset; animate(280f) { offset = from + (to - from) * EaseOut.transform(it) } }
+}
+
+private val BARS = floatArrayOf(.5f, .82f, 1f, .7f, .44f)
+@Composable
+private fun PullMeter(p: Pull, accent: Color, modifier: Modifier) = Spacer(modifier.size(40.dp, 24.dp).graphicsLayer { translationY = (p.offset / 2 - 12) * density; alpha = (p.offset / 64 * 2.5f).coerceIn(0f, 1f) }.drawBehind {
+    if (p.offset <= 0) return@drawBehind
+    val progress = if (p.busy) 1f else (p.offset / 64).coerceIn(0f, 1f); val u = 1.dp.toPx()
+    for (i in 0..4) {
+        val side = i - 2f; val spread = 1 - (1 - min(1f, progress / .55f)).pow(3); val from = .3f + abs(side) * .12f
+        val t = ((progress - from) / (1 - from)).coerceIn(0f, 1f); val rise = if (t > 0) 1 + 2.4f * (t - 1).pow(3) + 1.4f * (t - 1).pow(2) else 0f
+        var h = .15f + (BARS[i] - .15f) * rise
+        val late = p.time - abs(side) * 100
+        if (p.busy && late > 0) { val c = (late % 840) / 840; h += (.24f - h) * EasePlay.transform(if (c < .5f) c * 2 else 2 - c * 2) }
+        val x = size.width / 2 + (side * 8 * spread - 2) * u
+        scale(1f, h, Offset(x, size.height / 2)) { drawRoundRect(Brush.verticalGradient(listOf(accent, accent.copy(alpha = .5f))), Offset(x, 0f), Size(4 * u, size.height), CornerRadius(2 * u), alpha = if (progress >= 1) 1f else .6f) }
+    }
+})
+private val EasePlay = CubicBezierEasing(.45f, 0f, .55f, 1f)
+
+// ---- the screens ----
+
+private fun nameOf(kind: String) = when (kind) { "library" -> "ライブラリ"; "history" -> "履歴"; "stats" -> "統計"; "settings" -> "設定"; "home" -> greeting(); else -> "" }
+
+@Composable
+fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions, onNew: () -> Unit, onManage: () -> Unit, onLogin: () -> Unit, stats: @Composable () -> Unit, extra: @Composable () -> Unit) {
+    val pal = LocalPalette.current; val accent = m.accent
+    val place = b.place; val page = b.page
+    val width = met.width - 28.dp; val top = met.safeTop + 52.dp
+    val dens = LocalDensity.current.density
+    key(b.entrance) {
+        val clock = remember { Animatable(0f) }; val view = remember { Animatable(0f) }
+        LaunchedEffect(page != null || b.found != null) { if (page != null || b.found != null) clock.animateTo(1000f, tween(1000, easing = LinearEasing)) }
+        LaunchedEffect(Unit) { view.animateTo(1f, tween(450, easing = EaseOut)) }
+        val inline = place.kind == "playlist" || place.kind == "album" || place.kind == "artist"
+        val e = remember(inline) { Entrance(clock.asState(), inline) }
+        val scope = rememberCoroutineScope()
+        val pull = remember { Pull(scope, dens) { b.refresh() } }
+        pull.enabled = place.kind == "home" || place.kind == "library"
+        Box(Modifier.fillMaxSize().padding(top = top, bottom = met.safeBottom + 68.dp)) {
+            if (pull.enabled) PullMeter(pull, accent, Modifier.align(Alignment.TopCenter))
+            Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1 - view.value) * 10 * density + pull.offset * density; alpha = view.value }.nestedScroll(pull)) {
+                val bottom = PaddingValues(bottom = 84.dp)
+                when {
+                    place.kind == "search" -> SearchPage(m, b, width, touch, a, e)
+                    b.error != null -> Column(Modifier.padding(start = 12.dp, end = 16.dp, top = 51.dp)) { CssText(place.item?.title ?: nameOf(place.kind), 22f, pal.text, weight = 700); if (b.needsLogin) EmptyCard("YouTube Music にログインしていません", "ライブラリや個人用プレイリストを表示するには、設定画面から Cookie 認証またはアプリ内ログインを行ってください。", accent, touch, "設定でログイン", onLogin)
+                        else EmptyCard("読み込みに失敗しました", b.error!!, accent, touch) { b.retry() } }
+                    place.kind == "home" && page != null -> { val l = b.list(place.key)
+                    // The next shelves are fetched some 800 before the end.
+                    LaunchedEffect(l) { snapshotFlow { l.layoutInfo.let { i -> b.page.takeIf { i.totalItemsCount - (i.visibleItemsInfo.lastOrNull()?.index ?: 0) < 8 } } }.collect { while (it?.more != null && b.page === it) { b.more(); delay(1000) } } }
+                    LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                        item("hero", "hero") { CssText(page.title, 22f, pal.text, Modifier.padding(bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f) }
+                        if (page.picks.isNotEmpty()) item("picks", "title") { SectionTitle("クイックピック", accent) }
+                        itemsIndexed(page.picks, { i, _ -> "pick-$i" }, { _, _ -> "tile" }) { i, item -> Box(Modifier.height(if (i < page.picks.lastIndex) slot(i, 66.52.dp) else 73.52.dp)) { Tile(m, item, "pick-$i", touch, a, Modifier.fillMaxWidth().enter(e, min(i * 45, 400))) } }
+                        page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e) }
+                    } }
+                    inline -> LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                        item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", page, place.item, width, touch, onManage, place.id) }
+                        if (page == null) item("bones") { Bones(6) }
+                        page?.sections?.forEachIndexed { i, s -> section(m, s, "s$i", false, place.kind == "artist", width, 20.dp, touch, a, e) }
+                    }
+                    else -> Column(Modifier.fillMaxSize().padding(top = 51.dp)) {
+                        CssText(nameOf(place.kind), 22f, pal.text, Modifier.padding(start = 12.dp, bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
+                        if (place.kind == "library" && page != null) Chips(listOf("all" to "すべて", "playlist" to "プレイリスト", "album" to "アルバム", "artist" to "アーティスト", "song" to "曲"), b.chip, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth(), { Chip("＋ 新規プレイリスト", false, accent, touch, onTap = onNew) }) { b.chip = it; b.list(place.key).requestScrollToItem(0) }
+                        if (place.kind == "settings") extra() else if (page == null) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(6) }
+                        else if (place.kind == "stats") stats() else {
+                            val secs = remember(page, b.chip) { if (place.kind == "library") page.sections.map { s -> Section(s.title, s.items.filter { b.chip == "all" || it.kind == b.chip || b.chip == "song" && it.playable }) } else page.sections }
+                            LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+                                if (secs.all { it.items.isEmpty() }) item { if (place.kind == "history" && page.subtitle.isNotEmpty()) CssText(page.subtitle, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp)) else EmptyCard("アイテムがありません", "このカテゴリにはまだ項目がありません。検索やホームから追加できます。", accent, touch) }
+                                secs.forEachIndexed { i, s -> section(m, s, "s$i", place.kind == "library", place.kind == "library", width, 20.dp, touch, a, e) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPage(m: PlayerModel, b: Browse, width: Dp, touch: Touch, a: Actions, e: Entrance) {
+    val pal = LocalPalette.current; val accent = m.accent; val q = b.place.query; val f = b.found
+    Column(Modifier.fillMaxSize().padding(top = 13.6.dp)) {
+        CssText(if (q.isEmpty()) "検索" else "「$q」の検索結果", 20f, pal.text, Modifier.padding(start = 12.dp, bottom = 8.dp), weight = 700, spacing = .01f)
+        Chips(listOf("all" to "すべて", "song" to "曲", "video" to "ビデオ", "album" to "アルバム", "artist" to "アーティスト", "playlist" to "プレイリスト"), b.place.filter, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth()) { b.filter(it) }
+        CssText(if (q.isEmpty()) "曲名・アーティスト・アルバムを検索できます" else if (f == null) "" else if (f.total == 0) "結果が見つかりませんでした" else "${f.total}件", 12.5f, pal.sub, Modifier.padding(start = 12.dp, bottom = 10.dp).height(max(17f, lineOf(12.5f)).dp))
+        if (b.error != null) Box(Modifier.padding(horizontal = 12.dp)) { EmptyCard("検索に失敗しました", b.error!!, accent, touch) { b.retry() } }
+        else if (f == null) { if (q.isNotEmpty()) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(8) } }
+        else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list("search"), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+            listOf("曲" to f.songs, "ビデオ" to f.videos, "アルバム" to f.albums, "アーティスト" to f.artists, "プレイリスト" to f.playlists).forEachIndexed { i, (t, items) ->
+                section(m, Section(t, items), "g$i", false, t == "アルバム" || t == "プレイリスト", width, 25.dp, touch, a, e)
+            }
+        }
+    }
+}
+
+// ---- the bar at the top ----
+
+@Composable
+fun Toolbar(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, focus: FocusRequester, focused: Boolean, onFocus: (Boolean) -> Unit, modifier: Modifier) {
+    val pal = LocalPalette.current; val accent = m.accent; val fm = LocalFocusManager.current
+    val line = hair
+    Row(modifier.fillMaxWidth().height(met.safeTop + 52.dp).drawBehind {
+        if (m.look.low) drawRect(if (pal.light) Color(0xFFF6F4FB) else Color(0xFF14131E))
+        else { drawPlainBackdrop(m, pal, met); drawRect(if (pal.light) rgba(246, 244, 251, .72f) else rgba(13, 12, 20, .64f)) }
+        drawRect(white(.04f), Offset(0f, size.height - line.toPx() - 1.dp.toPx()), Size(size.width, 1.dp.toPx())); drawRect(pal.line, Offset(0f, size.height - line.toPx()), Size(size.width, line.toPx()))
+    }.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(start = 12.dp, end = 12.dp, top = met.safeTop, bottom = line), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.graphicsLayer { alpha = if (b.canBack) 1f else .32f }) { GhostButton("nav-back", "戻る", Icons.back, 34.dp, 19.dp, touch) { b.back() } }
+        Box(Modifier.padding(start = 2.dp, end = 8.dp).graphicsLayer { alpha = if (b.canForward) 1f else .32f }) { GhostButton("nav-forward", "進む", Icons.forward, 34.dp, 19.dp, touch) { b.forward() } }
+        var v by remember { mutableStateOf(TextFieldValue(b.typed)) }
+        if (v.text != b.typed) v = TextFieldValue(b.typed, TextRange(b.typed.length))
+        Row(Modifier.weight(1f).height(36.dp).cssBox(99.dp, if (focused) (if (pal.light) ink(.07f) else white(.11f)) else pal.glass, if (focused) accent.copy(alpha = .65f) else pal.line, white(.10f)).padding(horizontal = 12.dp + hair), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.search, 15.dp, pal.sub)
+            BasicTextField(v, { v = it; if (it.text != b.typed) { b.typed = it.text; b.suggest(it.text.trim(), true) } }, Modifier.padding(start = 10.dp).weight(1f).fillMaxHeight().focusRequester(focus).onFocusChanged { if (it.isFocused != focused) { onFocus(it.isFocused); if (it.isFocused) b.suggest(b.typed.trim(), false) } }.onPreviewKeyEvent { if (it.key != Key.Enter) false else { if (it.type == KeyEventType.KeyDown) { fm.clearFocus(); b.search(b.typed.trim()) }; true } }.semantics { contentDescription = "検索欄" },
+                singleLine = true, textStyle = TextStyle(color = pal.text, fontSize = cssSp(14f), platformStyle = PlatformTextStyle(includeFontPadding = false)), cursorBrush = SolidColor(pal.text),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onAny = { fm.clearFocus(); b.search(b.typed.trim()) }),
+                decorationBox = { inner -> Box(Modifier.fillMaxSize(), Alignment.CenterStart) { if (v.text.isEmpty()) CssText("曲・アーティスト・アルバムを検索", 14f, pal.sub, Modifier.offset(y = ((lineOf(14f, "a") - lineOf(14f)) * .45f).dp)); inner() } })
+            if (v.text.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(22.dp).cssTap("search-clear", touch, "検索をクリア", rememberTap { fm.clearFocus(); b.typed = "" }), Alignment.Center) { CssText("×", 16f, pal.sub) }
+        }
+    }
+}
+
+/** What to look for: earlier searches, or what fits the typed letters. */
+@Composable
+fun Suggestions(m: PlayerModel, b: Browse, met: Metrics, behind: GraphicsLayer, touch: Touch, onDone: () -> Unit, onOpen: (Item) -> Unit) {
+    val pal = LocalPalette.current
+    val s = b.suggested; val blank = b.typed.isBlank()
+    if (if (blank) b.recents.isEmpty() && b.lately.isEmpty() else s == null || s.first.isEmpty() && s.second.isEmpty()) return
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(250, easing = EaseOut)) }
+    Column(Modifier.padding(start = 90.dp + hair, end = 12.dp + hair, top = met.safeTop + 52.9.dp).fillMaxWidth().heightIn(max = met.height * .5f).graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 8 * density }
+        .glass(behind, 12.dp, 18.dp, if (pal.light) Color.White else Color(0xFF181726), if (pal.light) rgba(252, 251, 255, .96f) else rgba(18, 16, 28, .94f), pal.line, if (pal.light) white(.7f) else white(.10f), listOf(Shadow(26.dp, 60.dp, if (pal.light) ink(.18f) else Color.Black.copy(alpha = .55f))))
+        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.verticalScroll(rememberScrollState()).padding(8.dp + hair)) {
+        fun Modifier.row(k: String, f: () -> Unit) = fillMaxWidth().cssTapScroll(k, touch, f).drawBehind { if (touch.active == k) drawRoundRect(if (pal.light) ink(.07f) else white(.11f), cornerRadius = CornerRadius(11.dp.toPx())) }
+        val term = @Composable { k: String, sign: String, text: String, h: Dp, drop: (() -> Unit)? ->
+            Row(Modifier.row(k, rememberTap { onDone(); b.search(text) }).semantics { contentDescription = "検索 $text" }.height(h).padding(horizontal = 10.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                Box(Modifier.width(18.dp), Alignment.Center) { CssText(sign, 15f, pal.sub) }
+                CssText(text, 13.5f, pal.text, Modifier.weight(1f), weight = 600, lineHeight = 1.35f)
+                if (drop != null) Box(Modifier.size(28.dp).cssTap("$k-x", touch, "履歴から削除 $text", rememberTap(drop)), Alignment.Center) { CssText("×", 16f, pal.sub) }
+            }
+        }
+        val song = @Composable { k: String, i: Item ->
+            Row(Modifier.row(k, rememberTap { onDone(); onOpen(i) }).semantics { contentDescription = "候補 ${i.title}" }.height(52.42.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                Art(i.id, i.art, 36.dp, 36.dp, 8.dp)
+                Column(Modifier.weight(1f)) { CssText(i.title, 13.5f, pal.text, weight = 600, lineHeight = 1.35f); CssText(i.subtitle, 12f, pal.sub, Modifier.padding(top = 2.dp), lineHeight = 1.35f) }
+            }
+        }
+        if (blank) {
+            if (b.recents.isNotEmpty()) Row(Modifier.fillMaxWidth().height(35.62.dp).padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                CssText("検索履歴", 10.5f, pal.sub, spacing = .16f)
+                Box(Modifier.cssTap("recent-clear", touch, "検索履歴をすべて削除", rememberTap { b.remember(emptyList()) }).padding(horizontal = 8.dp, vertical = 4.dp)) { CssText("すべて削除", 11f, pal.sub) }
+            }
+            b.recents.forEach { t -> term("recent-$t", "◷", t, 44.dp) { b.remember(b.recents - t) } }
+            if (b.lately.isNotEmpty()) CssText("最近再生した曲", 10.5f, pal.sub, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), spacing = .16f)
+            b.lately.forEachIndexed { i, x -> song("lately-$i", x) }
+        } else if (s != null) {
+            val h = (16 + signLine(15f, "⌕")).dp
+            s.first.forEach { term("sug-$it", "⌕", it, h, null) }
+            s.second.forEachIndexed { i, x -> song("rich-$i", x) }
+        }
+    }
+}

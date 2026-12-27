@@ -1,0 +1,235 @@
+package com.ayular.lunar_light_music
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.util.LruCache
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.Calendar
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** `kind`: song, video, playlist, album or artist. */
+class Item(val kind: String, val id: String, val title: String, val subtitle: String, val duration: String = "", val track: Track? = null, val art: Picture? = null, val info: JSONObject? = null) {
+    val playable get() = kind == "song" || kind == "video"
+}
+class Section(val title: String, val items: List<Item>)
+class Page(val kind: String, val title: String, val subtitle: String = "", val description: String = "", val art: Item? = null, val owned: Boolean = false, val picks: List<Item> = emptyList(), val sections: List<Section> = emptyList(),
+    /** There is more to load after what is here; what a playlist needs for it. */
+    val more: JSONObject? = null) {
+    fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more)
+}
+class Found(val songs: List<Item>, val videos: List<Item>, val albums: List<Item>, val artists: List<Item>, val playlists: List<Item>, val more: Boolean = false) {
+    val total get() = songs.size + videos.size + albums.size + artists.size + playlists.size
+}
+
+/** Where the browsing screens get their contents. */
+interface Catalog {
+    suspend fun page(kind: String, id: String): Page
+    suspend fun search(q: String, filter: String): Found
+    suspend fun suggest(q: String): Pair<List<String>, List<Item>>
+
+    /** How long a page stays as it is before it is loaded again, in milliseconds; null: it is not kept at all. */
+    fun keeps(kind: String): Long? = if (kind == "home" || kind == "library" || kind == "history") 0 else null
+    /** `from` is the card that was tapped. */
+    suspend fun page(kind: String, id: String, from: Item?): Page = page(kind, id)
+    /** What was there the last time the app ran, to look at until the new one has come. */
+    suspend fun kept(kind: String, id: String): Page? = null
+    /** The page with its next part. */
+    suspend fun more(p: Page, id: String): Page = p
+    /** All results of a search whose first ones have `more`. */
+    suspend fun rest(q: String, filter: String): Found = search(q, filter)
+}
+
+/** Made-up contents, and the playlists and songs that are really on the phone. */
+class DemoCatalog(private val context: Context, private val m: PlayerModel) : Catalog {
+    private val d by lazy { JSONObject(context.assets.open("demo/pages.json").bufferedReader().use { it.readText() }) }
+    private fun <T> JSONArray.all(f: (Int) -> T) = List(length(), f)
+    private fun song(id: String, kind: String = "song"): Item {
+        val s = d.getJSONObject("songs").getJSONArray(id)
+        val t = m.tracks.first { it.id == "demo-$id" }
+        return Item(kind, t.id, s.getString(0), "${s.getString(1)} • ${s.getString(2).ifEmpty { "シングル" }} • 1:35", "1:35", t, t.art)
+    }
+    private fun own(t: Track) = Item("song", t.id, t.title, listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString(" • "), "", t, t.art)
+    private fun card(a: JSONArray) = Item(a.getString(0), a.getString(1), a.getString(2), a.getString(3), art = a.getString(4).ifEmpty { null }?.let { n -> { ImageDecoder.createSource(context.assets, "demo/$n.jpg") } })
+    private fun songs(a: JSONArray?) = a?.all { song(a.getString(it)) }.orEmpty()
+    private fun cards(a: JSONArray?) = a?.all { card(a.getJSONArray(it)) }.orEmpty()
+    private fun sections(a: JSONArray) = a.all { a.getJSONObject(it).let { s -> Section(s.getString("title"), songs(s.optJSONArray("songs")) + cards(s.optJSONArray("cards"))) } }
+
+    override suspend fun page(kind: String, id: String): Page = when (kind) {
+        "home" -> {
+            val picks = songs(d.getJSONArray("quick")); val ids = picks.map { it.id }.toSet()
+            // The feed's own first songs go when the tiles above already show most of them.
+            val secs = sections(d.getJSONArray("home")).toMutableList()
+            val i = secs.indexOfFirst { s -> s.items.any { it.playable } }
+            if (i >= 0) { val n = secs[i].items.count { it.id in ids }; if (n >= maxOf(3f, secs[i].items.size / 2f)) secs.removeAt(i) }
+            Page("home", greeting(), picks = picks, sections = secs)
+        }
+        "library" -> {
+            val files = m.tracks.filter { it.id.startsWith("content:") }.map(::own)
+            val mine = m.playlists.map { p -> Item("playlist", p.id, p.title, "プレイリスト • ${p.songs.size}曲", art = p.songs.firstOrNull()?.art) }
+            Page("library", "ライブラリ", sections = listOf(Section("", cards(d.getJSONArray("library")) + mine + songs(d.getJSONArray("librarySongs")) + files)))
+        }
+        "history" -> Page("history", "履歴", sections = sections(d.getJSONArray("history")))
+        "artist" -> d.getJSONObject("artist").let { Page("artist", it.getString("title"), it.getString("subtitle"), it.getString("description"), hero(it), sections = sections(it.getJSONArray("sections"))) }
+        "album" -> d.getJSONObject("album").let { Page("album", it.getString("title"), it.getString("subtitle"), art = hero(it), sections = listOf(Section("", songs(it.getJSONArray("songs"))))) }
+        "playlist" -> m.playlists.firstOrNull { it.id == id }?.let { p ->
+            Page("playlist", p.title, "${p.songs.size}曲", p.description, p.songs.firstOrNull()?.let(::own), true, sections = listOf(Section("", p.songs.map(::own))))
+        } ?: d.getJSONObject("playlist").let { Page("playlist", it.getString("title"), it.getString("subtitle"), it.getString("description"), hero(it), true, sections = listOf(Section("", songs(d.getJSONArray("list"))))) }
+        else -> Page(kind, if (kind == "stats") "統計" else "設定")
+    }
+    private fun hero(o: JSONObject) = song(o.getString("art"))
+
+    override suspend fun search(q: String, filter: String): Found = d.getJSONObject("search").let { s ->
+        fun on(f: String) = filter == "all" || filter == f
+        fun has(i: Item) = q == "月" || i.title.contains(q, true) || i.subtitle.contains(q, true)
+        Found(if (on("song")) (songs(s.getJSONArray("songs")) + m.tracks.filter { it.id.startsWith("content:") }.map(::own).filter { it.title.contains(q, true) || it.subtitle.contains(q, true) }).filter(::has) else emptyList(),
+            if (on("video")) s.getJSONArray("videos").let { a -> a.all { song(a.getString(it), "video") } }.filter(::has) else emptyList(),
+            if (on("album")) cards(s.getJSONArray("albums")).filter(::has) else emptyList(), if (on("artist")) cards(s.getJSONArray("artists")).filter(::has) else emptyList(),
+            if (on("playlist")) cards(s.getJSONArray("playlists")).filter(::has) else emptyList())
+    }
+    override suspend fun suggest(q: String): Pair<List<String>, List<Item>> {
+        if (q == "月") return d.getJSONArray("suggest").let { a -> a.all { a.getString(it) } } to listOf(song("neon"))
+        val t = m.tracks.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
+        return t.map { it.title }.take(5) to t.take(3).map(::own)
+    }
+}
+
+fun greeting(hour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) = if (hour in 4..10) "おはようございます" else if (hour in 11..16) "こんにちは" else "こんばんは"
+
+/** Small pictures for lists, no larger than they are shown. */
+object Thumbs {
+    private val cache = object : LruCache<String, ImageBitmap>(24 shl 20) { override fun sizeOf(key: String, v: ImageBitmap) = v.width * v.height * 4 }
+    private val work = Dispatchers.Default.limitedParallelism(2)
+    fun cached(id: String, px: Int): ImageBitmap? = cache["$id@$px"]
+    private val fetch = Dispatchers.IO.limitedParallelism(6)
+    suspend fun load(id: String, px: Int, art: Picture): ImageBitmap? = cached(id, px) ?: withContext(fetch) { runCatching { art(px) }.getOrNull() }?.let { src -> withContext(work) {
+        runCatching {
+            src.let { ImageDecoder.decodeBitmap(it) { d, info, _ ->
+                val s = min(1f, px / min(info.size.width, info.size.height).toFloat())
+                if (s < 1) d.setTargetSize((info.size.width * s).roundToInt().coerceAtLeast(1), (info.size.height * s).roundToInt().coerceAtLeast(1))
+                d.memorySizePolicy = ImageDecoder.MEMORY_POLICY_DEFAULT
+            } }.asImageBitmap()
+        }.getOrNull()
+    } }?.also { cache.put("$id@$px", it) }
+}
+
+class Place(val kind: String, val id: String = "", val item: Item? = null, val query: String = "", val filter: String = "all") { val key get() = if (kind == "search") "search" else "$kind:$id" }
+
+/** Which screen is open, the way back, and where each screen was scrolled to. */
+@Stable
+class Browse(private val scope: CoroutineScope, private val catalog: Catalog, private val recentStore: (List<String>?) -> List<String>) {
+    var place by mutableStateOf(Place("home")); private set
+    private val behind = mutableStateListOf<Place>(); private val ahead = mutableStateListOf<Place>()
+    val canBack get() = behind.isNotEmpty(); val canForward get() = ahead.isNotEmpty()
+    var page by mutableStateOf<Page?>(null); private set
+    var error by mutableStateOf<String?>(null); private set
+    var found by mutableStateOf<Found?>(null); private set
+    var chip by mutableStateOf("all")
+    /** Changes with every screen that should come in with its little animation. */
+    var entrance by mutableStateOf(0); private set
+    /** The page is only there for those who are signed in. */
+    var needsLogin by mutableStateOf(false); private set
+    private class Kept(val page: Page, val at: Long)
+    private val lists = HashMap<String, LazyListState>()
+    private val pages = object : LinkedHashMap<String, Kept>(16, .75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Kept>) = size > 30 }
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+    fun list(key: String) = lists.getOrPut(key) { LazyListState() }
+    private var job: Job? = null
+
+    var typed by mutableStateOf("")
+    var recents by mutableStateOf(recentStore(null)); private set
+    var suggested by mutableStateOf<Pair<List<String>, List<Item>>?>(null); private set
+    var lately by mutableStateOf(emptyList<Item>()); private set
+    private var suggestJob: Job? = null
+
+    init { load(Place("home")) }
+
+    private fun load(p: Place, again: Boolean = false) {
+        job?.cancel(); place = p; error = null; needsLogin = false; moreJob?.cancel()
+        if (p.kind == "search") {
+            typed = p.query; page = null
+            if (p.query.isEmpty()) { found = null; return }
+            found = null; entrance++
+            job = scope.launch { try { found = catalog.search(p.query, p.filter) } catch (e: IOException) { error = e.message ?: "不明なエラー"; return@launch }
+                if (found?.more == true) try { found = catalog.rest(p.query, p.filter) } catch (_: IOException) { } }
+            return
+        }
+        val kept = if (again) null else pages[p.key]; val keep = catalog.keeps(p.kind)
+        page = kept?.page; if (kept == null) entrance++
+        if (kept != null && keep != null && now() - kept.at < keep) return
+        job = scope.launch {
+            try {
+                if (kept == null && !again) page = catalog.kept(p.kind, p.id)
+                var got = catalog.page(p.kind, p.id, p.item)
+                if (keep != null) pages[p.key] = Kept(got, now())
+                // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
+                val l = list(p.key); if (page == null || !l.isScrollInProgress && l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) page = got
+                if (p.kind != "home" && got.more != null) { got = catalog.more(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
+            } catch (e: IOException) { if (page == null) { needsLogin = e is LoginNeeded; error = e.message ?: "不明なエラー" } }
+        }
+    }
+    private var moreJob: Job? = null
+    /** The end of the home screen is near. */
+    fun more() {
+        val p = page ?: return; val at = place
+        if (at.kind != "home" || p.more == null || moreJob?.isActive == true) return
+        moreJob = scope.launch {
+            try { val got = catalog.more(p, at.id); if (page === p) { page = got; pages[at.key] = Kept(got, pages[at.key]?.at ?: now()) } } catch (_: IOException) { kotlinx.coroutines.delay(5000) }
+        }
+    }
+    fun retry() = load(place, true)
+    /** Loads the screen again without taking it away; the pull at the top. */
+    suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); pages[p.key] = Kept(got, now()); page = got } } catch (_: IOException) { } }
+
+    fun open(p: Place) { behind.add(place); ahead.clear(); if (p.kind != place.kind) chip = "all"; load(p) }
+    fun open(i: Item) = open(Place(i.kind, i.id, i))
+    fun back() { if (behind.isNotEmpty()) { ahead.add(place); load(behind.removeAt(behind.lastIndex)) } }
+    fun forward() { if (ahead.isNotEmpty()) { behind.add(place); load(ahead.removeAt(ahead.lastIndex)) } }
+
+    /** What the settings allow to be kept and shown. */
+    var keepSearches: () -> Boolean = { true }; var showLately: () -> Boolean = { true }
+    fun search(q: String, filter: String = "all") {
+        if (q.isEmpty()) return
+        if (keepSearches()) remember((listOf(q) + recents.filter { it != q }).take(8))
+        lists.remove("search")
+        if (place.kind == "search") load(Place("search", query = q, filter = filter)) else open(Place("search", query = q, filter = filter))
+    }
+    fun filter(f: String) { if (place.query.isNotEmpty()) { lists.remove("search"); load(Place("search", query = place.query, filter = f)) } }
+    fun openSearch() { if (place.kind != "search") open(Place("search")) }
+    fun remember(l: List<String>) { recents = recentStore(l) }
+
+    fun suggest(q: String, wait: Boolean) {
+        suggestJob?.cancel()
+        suggestJob = scope.launch {
+            if (wait) kotlinx.coroutines.delay(250)
+            try {
+                if (q.isEmpty()) { suggested = null; lately = if (!showLately()) emptyList() else history().sections.firstOrNull()?.items.orEmpty().take(5) } else suggested = catalog.suggest(q)
+            } catch (e: IOException) { android.util.Log.w("browse", "suggest: ${e.message}"); suggested = null }
+        }
+    }
+    private suspend fun history(): Page {
+        val keep = catalog.keeps("history") ?: 0
+        return pages["history:"]?.takeIf { now() - it.at < keep }?.page ?: catalog.page("history", "").also { pages["history:"] = Kept(it, now()) }
+    }
+    fun forget(kind: String) { pages.keys.removeAll { it.startsWith("$kind:") }; if (place.kind == kind) load(place) }
+    /** Loads what is on screen again and swaps it in place. */
+    fun renew(kind: String) { pages.keys.removeAll { it.startsWith("$kind:") }; if (place.kind == kind) scope.launch { refresh() } }
+    /** Someone else is signed in: nothing of before may stay. */
+    fun forgetAll() { pages.clear(); lately = emptyList(); load(place) }
+}

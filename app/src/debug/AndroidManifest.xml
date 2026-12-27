@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only in debug builds: shows the current app's pages from the computer, to compare on the same phone. -->
+    <application android:usesCleartextTraffic="true">
+        <activity android:name=".RefActivity" android:exported="true" android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
+    </application>
+</manifest>

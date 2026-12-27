@@ -1,0 +1,12 @@
+<resources>
+    <!-- The screen while the app starts: first as the phone is, then as the app was set. -->
+    <style name="Theme.Lunar" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+    </style>
+    <style name="Theme.Lunar.Dark">
+        <item name="android:windowBackground">#FF0D0C13</item>
+    </style>
+    <style name="Theme.Lunar.Light">
+        <item name="android:windowBackground">#FFEFEDF6</item>
+    </style>
+</resources>

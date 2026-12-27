@@ -37,7 +37,8 @@ Thumbs.db
 
 # Local verification & benchmark scripts (the Android build scripts are tracked)
 /scripts/*
-!/scripts/build-android.sh
+!/scripts/build-rust.sh
+!/scripts/licenses.py
 !/scripts/release-android.sh
 !/scripts/cmake/
 
@@ -50,6 +51,12 @@ Thumbs.db
 keystore.properties
 *-android.properties
 
+# Gradle
+.gradle/
+.kotlin/
+build/
+/app/src/main/jniLibs/
+
 # Android packages and local SDK settings
 *.apk
 *.apk.idsig
@@ -59,6 +66,3 @@ local.properties
 # Personal work notes
 docs/MOBILE_UX_*.txt
 
-# Bundled yt-dlp / ffmpeg binaries (fetched in CI / local packaging)
-crates/llm-tauri/resources/yt-dlp/yt-dlp*
-crates/llm-tauri/resources/yt-dlp/ffmpeg*

@@ -1,0 +1,25 @@
+{
+  "songs": {
+    "moonlit": ["月明かりのメモ", "Lunar Demo", "試作のための五曲"],
+    "harbor": ["Harbor Lights — 港の灯りが消えるまでの長い長い夜の話 (Extended Mix)", "Lunar Demo feat. 夜更かし楽団", ""],
+    "paper": ["紙の月", "Lunar Demo", "試作のための五曲"],
+    "neon": ["Neon Tide", "夜更かし楽団", "Night Drive"],
+    "snow": ["雪どけの朝に", "Lunar Demo", "試作のための五曲"]
+  },
+  "quick": ["moonlit", "harbor", "paper", "neon", "snow"],
+  "home": [
+    {"title": "もう一度聴く", "cards": [["playlist", "PL-night", "夜に聴く", "プレイリスト • 12曲", "neon"], ["album", "AL-five", "試作のための五曲", "アルバム • Lunar Demo", "moonlit"], ["artist", "AR-owls", "夜更かし楽団", "アーティスト", "harbor"], ["playlist", "PL-morning", "朝の支度をしながら流しておきたい静かな曲", "プレイリスト • 8曲", "snow"]]},
+    {"title": "静かな夜に", "songs": ["snow", "neon", "paper"]},
+    {"title": "おすすめのアルバム", "cards": [["album", "AL-drive", "Night Drive", "アルバム • 夜更かし楽団", "neon"], ["album", "AL-paper", "紙の月", "シングル • Lunar Demo", "paper"]]}
+  ],
+  "library": [["playlist", "PL-night", "夜に聴く", "プレイリスト • 12曲", "neon"], ["playlist", "PL-morning", "朝の支度をしながら流しておきたい静かな曲", "プレイリスト • 8曲", "snow"], ["playlist", "PL-empty", "New playlist", "プレイリスト", ""], ["album", "AL-five", "試作のための五曲", "アルバム • Lunar Demo", "moonlit"], ["album", "AL-drive", "Night Drive", "アルバム • 夜更かし楽団", "neon"], ["artist", "AR-owls", "夜更かし楽団", "アーティスト", "harbor"]],
+  "librarySongs": ["paper", "harbor"],
+  "history": [{"title": "今日", "songs": ["moonlit", "neon", "harbor"]}, {"title": "昨日", "songs": ["paper", "snow"]}],
+  "list": ["moonlit", "harbor", "paper", "neon", "snow", "paper", "neon", "moonlit", "snow", "harbor", "paper", "neon"],
+  "playlist": {"title": "夜に聴く", "subtitle": "12曲 • 19分", "description": "眠る前に小さな音で流すための曲を集めました。", "art": "neon"},
+  "album": {"title": "試作のための五曲", "subtitle": "アルバム • Lunar Demo • 2026", "art": "moonlit", "songs": ["moonlit", "paper", "snow"]},
+  "artist": {"title": "夜更かし楽団", "subtitle": "チャンネル登録者数 1.2万人", "description": "夜だけ集まる、架空の楽団です。", "art": "harbor", "sections": [{"title": "人気曲", "songs": ["neon", "harbor"]}, {"title": "アルバム", "cards": [["album", "AL-drive", "Night Drive", "アルバム • 2026", "neon"], ["album", "AL-five", "試作のための五曲", "アルバム • 2026", "moonlit"], ["album", "AL-paper", "紙の月", "シングル • 2026", "paper"]]}]},
+  "search": {"songs": ["moonlit", "paper", "neon"], "videos": ["harbor"], "albums": [["album", "AL-five", "試作のための五曲", "アルバム • Lunar Demo", "moonlit"], ["album", "AL-paper", "紙の月", "シングル • Lunar Demo", "paper"], ["album", "AL-drive", "Night Drive", "アルバム • 夜更かし楽団", "neon"]], "artists": [["artist", "AR-owls", "夜更かし楽団", "アーティスト", "harbor"]], "playlists": [["playlist", "PL-night", "夜に聴く", "プレイリスト • 12曲", "neon"], ["playlist", "PL-morning", "朝の支度をしながら流しておきたい静かな曲", "プレイリスト • 8曲", "snow"]]},
+  "suggest": ["月明かりのメモ", "月", "月の光"],
+  "recent": ["Harbor Lights", "雪どけの朝に", "夜更かし楽団"]
+}

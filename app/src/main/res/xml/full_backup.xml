@@ -1,0 +1,6 @@
+<!-- Settings and statistics only: the login stays on this phone. -->
+<full-backup-content>
+    <include domain="sharedpref" path="." />
+    <include domain="file" path="lunar/lunar.db" />
+    <include domain="file" path="lunar/lunar.db-wal" />
+</full-backup-content>

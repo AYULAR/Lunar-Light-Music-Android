@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="crates/llm-tauri/icons/icon.png" alt="Lunar Light Music icon" width="112" height="112">
+  <img src="docs/icon.png" alt="Lunar Light Music icon" width="112" height="112">
 </p>
 
 <h1 align="center">Lunar Light Music for Android</h1>
 
 <p align="center">
-  Unofficial YouTube Music client for Android, built with a <strong>Rust backend + Tauri v2</strong>.
+  Unofficial YouTube Music client for Android, built with <strong>Kotlin (Jetpack Compose) + Rust</strong>.
 </p>
 
 <p align="center">
   <a href="https://github.com/AYULAR/Lunar-Light-Music-Android/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/AYULAR/Lunar-Light-Music-Android?style=flat-square"></a>
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
-  <img alt="Platform: Android 7.0+ (arm64)" src="https://img.shields.io/badge/platform-Android%207.0%2B%20(arm64)-lightgrey?style=flat-square">
-  <img alt="Built with Rust + Tauri" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri-orange?style=flat-square">
+  <img alt="License: GPL-3.0 (app) / MIT (source)" src="https://img.shields.io/badge/license-GPL--3.0%20(app)%20%2F%20MIT%20(source)-blue?style=flat-square">
+  <img alt="Platform: Android 10+ (arm64)" src="https://img.shields.io/badge/platform-Android%2010%2B%20(arm64)-lightgrey?style=flat-square">
+  <img alt="Built with Kotlin + Rust" src="https://img.shields.io/badge/built%20with-Kotlin%20%2B%20Rust-orange?style=flat-square">
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## English
 
-This is the Android port of [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music), the desktop client for Windows / macOS / Linux. It shares the desktop app's Rust audio engine and UI, adapted for phones.
+This is the Android port of [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music), the desktop client for Windows / macOS / Linux. It keeps the desktop app's look and shares its Rust code for YouTube Music, statistics and Last.fm. The screens and the player are native Android code since v0.3.0; versions up to v0.2.12 showed the desktop app's web page in a WebView.
 
 ### Screenshots
 
@@ -43,11 +43,13 @@ Get the APK from [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-A
 
 | Platform | Asset |
 | --- | --- |
-| Android 7.0 or later (arm64) | `*-android-arm64.apk` |
+| Android 10 or later (arm64) | `*-android-arm64.apk` |
 
 > Android asks for permission to install apps from your browser or file manager the first time.
 > To update, install the newer APK over the current one. The app tells you in Settings when a new version is out.
 > You can sign in to YouTube Music from the settings page; playback also works without signing in.
+> Share a song, playlist or artist from YouTube or YouTube Music with this app to open it here.
+> v0.3.0 does not take over the settings, statistics and login of v0.2.12 and earlier.
 
 ### Differences from the desktop version
 
@@ -56,11 +58,11 @@ Get the APK from [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-A
 
 ### Build from source
 
-Requires `rustup` with the `aarch64-linux-android` target, `tauri-cli` v2, JDK 17, and the Android SDK and NDK. See [docs/ANDROID_PORT_PLAN.md](docs/ANDROID_PORT_PLAN.md) for the setup.
+Requires `rustup` with the `aarch64-linux-android` target, CMake, Python 3, JDK 17, and the Android SDK and NDK.
 
 ```sh
-./scripts/build-android.sh             # debug APK
-./scripts/build-android.sh --release   # optimized APK
+./scripts/build-rust.sh           # the Rust part
+./gradlew :app:assembleDebug      # debug APK
 ```
 
 Release APKs are built and signed on the maintainer's machine with `scripts/release-android.sh`.
@@ -68,8 +70,8 @@ Release APKs are built and signed on the maintainer's machine with `scripts/rele
 ### Development
 
 ```sh
-cargo test --workspace                 # Rust unit tests
-node --test tests/frontend/*.test.mjs  # frontend unit & IPC contract tests
+cargo test --workspace            # Rust unit tests
+./gradlew :app:testDebugUnitTest  # screen and player tests, without a phone
 ```
 
 ---
@@ -78,7 +80,7 @@ node --test tests/frontend/*.test.mjs  # frontend unit & IPC contract tests
 
 ## 日本語
 
-Windows / macOS / Linux 向けデスクトップクライアント [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music) の Android 版です。Rust 製のオーディオエンジンと UI をデスクトップ版と共有し、スマートフォン向けに調整しています。
+Windows / macOS / Linux 向けデスクトップクライアント [Lunar Light Music](https://github.com/AYULAR/Lunar-Light-Music) の Android 版です。見た目はデスクトップ版にそろえ、YouTube Music との通信、統計、Last.fm の Rust コードを共有しています。画面と再生は v0.3.0 から Android ネイティブです（v0.2.12 までは WebView でデスクトップ版の画面を表示していました）。
 
 ### スクリーンショット
 
@@ -93,11 +95,13 @@ APK は [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-Android/re
 
 | プラットフォーム | 配布ファイル |
 | --- | --- |
-| Android 7.0 以降（arm64） | `*-android-arm64.apk` |
+| Android 10 以降（arm64） | `*-android-arm64.apk` |
 
 > 初回は、ブラウザやファイルアプリからのインストールを許可するか確認されます。
 > 更新するときは、新しい APK をそのまま上書きインストールしてください。新しいバージョンが出ると、設定画面に表示されます。
 > 設定ページから YouTube Music にログインできます（未ログインのまま再生も可能です）。
+> YouTube や YouTube Music の「共有」からこのアプリを選ぶと、曲、プレイリスト、アーティストをここで開けます。
+> v0.3.0 は、v0.2.12 以前の設定、統計、ログインを引き継ぎません。
 
 ### デスクトップ版との違い
 
@@ -106,11 +110,11 @@ APK は [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-Android/re
 
 ### ソースからビルド
 
-`rustup`（`aarch64-linux-android` ターゲット）、`tauri-cli` v2、JDK 17、Android SDK / NDK が必要です。環境構築は [docs/ANDROID_PORT_PLAN.md](docs/ANDROID_PORT_PLAN.md) を参照してください。
+`rustup`（`aarch64-linux-android` ターゲット）、CMake、Python 3、JDK 17、Android SDK / NDK が必要です。
 
 ```sh
-./scripts/build-android.sh             # デバッグ版 APK
-./scripts/build-android.sh --release   # リリース版 APK
+./scripts/build-rust.sh           # Rust の部分
+./gradlew :app:assembleDebug      # デバッグ版 APK
 ```
 
 配布用の APK は、開発者の PC で `scripts/release-android.sh` を使ってビルド・署名しています。
@@ -118,15 +122,19 @@ APK は [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-Android/re
 ### 開発
 
 ```sh
-cargo test --workspace                 # Rust ユニットテスト
-node --test tests/frontend/*.test.mjs  # フロントエンド ユニット・IPC 契約テスト
+cargo test --workspace            # Rust ユニットテスト
+./gradlew :app:testDebugUnitTest  # 画面と再生のテスト（スマートフォン不要）
 ```
 
 ---
 
 ## ライセンス / License
 
-[MIT License](./LICENSE)
+自作のソースコードは [MIT License](./LICENSE) です。配布するアプリは GPL-3.0 の [rustypipe](https://codeberg.org/ThetaDev/rustypipe) を組み込んでいるため、アプリ全体を [GNU General Public License v3.0](./LICENSE-GPL-3.0) の条件で配布します。
+
+Our own source code is under the [MIT License](./LICENSE). The distributed app includes [rustypipe](https://codeberg.org/ThetaDev/rustypipe) (GPL-3.0), so the app as a whole is distributed under the [GNU General Public License v3.0](./LICENSE-GPL-3.0).
+
+使っているライブラリのライセンスは [licenses.txt](./app/src/main/assets/licenses.txt) にあり、アプリの設定からも読めます。/ The licenses of the libraries are in [licenses.txt](./app/src/main/assets/licenses.txt) and in the app's settings.
 
 ## 免責事項 / Disclaimer
 

@@ -250,6 +250,21 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** YouTube Music; without it there are only the phone's songs and the samples. */
     var account: Account? = null
         set(a) { field = a; if (a != null) scope.launch { try { val l = a.likes(); liked.clear(); liked.addAll(l) } catch (_: java.io.IOException) { } } }
+    /** Music that stays on the phone; whether there is no connection at all, and whether a song can be heard all the same. */
+    var saves: Saves? = null; var offline: () -> Boolean = { false }; var here: (Track) -> Boolean = { true }
+    /** Saving has to wait for another connection. */
+    var savesLater: () -> Boolean = { false }
+    /** A playlist has got or lost songs here. */
+    var onListChanged: (String) -> Unit = {}
+    fun toldSaving(text: String, t: Track?) = told(if (savesLater()) (if (offline()) "つながったら保存します" else "Wi-Fiにつながったら保存します") else "オフラインに保存しています", text, t)
+    /** The next song; without a connection the next one that can be heard, if there is one. */
+    private fun onward(): Track? {
+        val n = neighbour(1)
+        if (n == null || !offline() || here(n)) return n
+        if (shuffle) return queue.filter { it !== track && it.uid !in heard && here(it) }.randomOrNull()?.also { picked = it } ?: n
+        val i = queue.indexOf(track)
+        return (queue.drop(i + 1) + if (repeat == Repeat.All) queue.take(max(0, i)) else emptyList()).firstOrNull(here) ?: n
+    }
     /** The playlists that can be added to. */
     val mine get() = account?.let { a -> a.playlists.orEmpty().map { Playlist(it.id, it.title, "", "", emptyList(), it.art) } } ?: playlists
     /** Fetches the beginning of a song that will be wanted soon. */
@@ -360,13 +375,13 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** Something in the account; `then` once it is done. */
     private fun change(a: Account, cmd: String, vararg args: Pair<String, Any?>, bad: String, then: () -> Unit) = a.change(cmd, *args) { why -> if (why == null) { then(); onPlaylists() } else told(bad, why, null) }
     fun addToPlaylist(p: Playlist, t: Track) {
-        account?.let { a -> return change(a, "playlist_add", "id" to p.id, "videoIds" to listOf(t.id), bad = "追加できませんでした") { told("プレイリストに追加しました", "${t.title} → ${p.title}", t) } }
+        account?.let { a -> return change(a, "playlist_add", "id" to p.id, "videoIds" to listOf(t.id), bad = "追加できませんでした") { told("プレイリストに追加しました", "${t.title} → ${p.title}", t); onListChanged(p.id) } }
         val i = playlists.indexOf(p); if (i < 0) return
         playlists[i] = Playlist(p.id, p.title, p.description, p.privacy, p.songs + t)
         onPlaylists(); showToast(ToastInfo("プレイリストに追加しました", "${t.title} → ${p.title}", covers.cached(t)?.thumb, false))
     }
     fun removeFromPlaylist(p: Playlist, t: Track) {
-        account?.let { a -> return change(a, "playlist_remove", "id" to p.id, "videoIds" to listOf(t.id), bad = "削除できませんでした") { told("プレイリストから削除しました", t.title, t) } }
+        account?.let { a -> return change(a, "playlist_remove", "id" to p.id, "videoIds" to listOf(t.id), bad = "削除できませんでした") { told("プレイリストから削除しました", t.title, t); onListChanged(p.id) } }
         val i = playlists.indexOf(p); if (i < 0) return; playlists[i] = Playlist(p.id, p.title, p.description, p.privacy, p.songs.filter { it.id != t.id }); onPlaylists(); showToast(ToastInfo("プレイリストから削除しました", t.title, covers.cached(t)?.thumb, false)) }
     fun editPlaylist(p: Playlist, title: String, description: String) {
         account?.let { a ->
@@ -378,7 +393,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         playlists[i] = Playlist(p.id, title, description, p.privacy, p.songs); onPlaylists(); showToast(ToastInfo("保存しました", title, null, false))
     }
     fun deletePlaylist(p: Playlist) {
-        account?.let { a -> return change(a, "playlist_delete", "id" to p.id, bad = "削除できませんでした") { told("プレイリストを削除しました", p.title, null) } }
+        account?.let { a -> return change(a, "playlist_delete", "id" to p.id, bad = "削除できませんでした") { told("プレイリストを削除しました", p.title, null); saves?.let { s -> s.find("playlist", p.id)?.let(s::drop) } } }
         if (playlists.remove(p)) { onPlaylists(); showToast(ToastInfo("プレイリストを削除しました", p.title, null, false)) } }
     /** Into the library, or out of it. */
     fun keepPlaylist(i: Item) { account?.let { a -> val on = !a.owns(i.id); change(a, "playlist_keep", "id" to i.id, "keep" to on, bad = "変更できませんでした") { told(if (on) "ライブラリに追加しました" else "ライブラリから削除しました", i.title, null) } } }
@@ -435,7 +450,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
                 sleepAtEnd -> { clearSleep(); playback.seek(0.0); playback.setPlaying(false) }
                 repeat == Repeat.One -> { playback.seek(0.0); playback.setPlaying(true) }
                 // The last song: it stays at its end.
-                else -> neighbour(1).let { if (it != null) select(it, true, asked = false) else playback.setPlaying(false) }
+                else -> onward().let { if (it != null) select(it, true, asked = false) else playback.setPlaying(false) }
             }
         }
         set.onChange = { applySettings(); watchEnd() }; applySettings()
@@ -452,6 +467,9 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             if (repeat == Repeat.One || passed >= 5) return
             passed++; showToast(ToastInfo("再生できない曲をとばします", t.title, null, false))
             scope.launch { delay(1200); if (still()) neighbour(1)?.let { if (it !== t) select(it, true, asked = false) } }
+        } else if (offline() && !here(t) && repeat != Repeat.One && onward()?.let { it !== t && here(it) } == true) {
+            showToast(ToastInfo("通信がないため、聴ける曲へ進みます", t.title, null, false))
+            scope.launch { delay(1200); if (still()) onward()?.let { if (it !== t) select(it, true, asked = false) } }
         } else if (tries < 12) {
             if (tries++ == 0) showToast(ToastInfo("通信が戻るのを待っています", t.title, null, false))
             val wait = minOf(20_000L, 2000L * tries)
@@ -512,7 +530,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (account != null) fillJob = scope.launch { fill(now, list) }
     }
     private suspend fun fill(now: Track, list: String) {
-        val l = try { account?.upNext(now.id, list) ?: return } catch (_: java.io.IOException) { return }
+        val l = try { if (offline()) emptyList() else account?.upNext(now.id, list) ?: return } catch (_: java.io.IOException) { emptyList() }.ifEmpty { saves?.tracks(list).orEmpty().takeIf { s -> s.any { it.id == now.id } } ?: return }
         if (queue.size > 1 || track !== now) return
         val i = l.indexOfFirst { it.id == now.id }
         if (i < 0) queue.addAll(l) else { queue.addAll(0, l.take(i)); queue.addAll(l.drop(i + 1)) }
@@ -630,7 +648,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var ended = false
     fun toggle() { if (ended && !playing) { ended = false; playback.seek(0.0) }; if (track == null) tracks.firstOrNull()?.let { select(it) } else { val on = !playing; playing = on; playback.setPlaying(on) } }
     private fun again() { playback.seek(0.0); playback.setPlaying(true); showProgress(true) }
-    fun next() { if (repeat == Repeat.One && track != null) again() else neighbour(1)?.let { select(it) } }
+    fun next() { if (repeat == Repeat.One && track != null) again() else onward()?.let { select(it) } }
     fun prev() { if (playback.positionSec > 3) { playback.seek(0.0); showProgress(true) } else neighbour(-1)?.let { if (it === track || repeat == Repeat.One) again() else select(it) } }
     fun cycleRepeat() { repeat = Repeat.entries[(repeat.ordinal + 1) % 3] }
     private fun likes(id: String, on: Boolean) { if (!on) liked.remove(id) else if (id !in liked) liked.add(id) }
@@ -695,7 +713,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         endJob?.cancel(); if (!want) return
         endJob = scope.launch { while (true) {
             val at = playback.positionSec; val left = (duration - at) / speed.coerceAtLeast(.1f); val sec = blendSec(set.num("crossfadeSec").roundToInt(), duration)
-            if (sec > 0 && at >= 1 && duration - at <= sec && ab == null && !sleepAtEnd && !seeking && repeat != Repeat.One) neighbour(1)?.let { n ->
+            if (sec > 0 && at >= 1 && duration - at <= sec && ab == null && !sleepAtEnd && !seeking && repeat != Repeat.One) onward()?.let { n ->
                 if (n !== track && n.id != track?.id) { ended = true; heardNow(false); select(n, true, asked = false, blend = left.roundToInt().coerceIn(1, 12)) }
             }
             delay((((duration - playback.positionSec - sec) / speed) * 1000 * .9).toLong().coerceIn(200, 5000))

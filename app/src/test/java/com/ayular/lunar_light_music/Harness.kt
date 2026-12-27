@@ -45,7 +45,8 @@ class FakeLyrics(private val demo: (Track) -> Lyrics?) : LyricsSource {
 class FakeCatalog(private val demo: Catalog) : Catalog {
     var hold = ""; var failing = false; var gate = kotlinx.coroutines.CompletableDeferred<Unit>(); val asked = mutableListOf<String>()
     private suspend fun pass(what: String) { asked += what; if (hold.isNotEmpty() && what.startsWith(hold)) gate.await(); if (failing) throw java.io.IOException("つながりません") }
-    override suspend fun page(kind: String, id: String): Page { pass("$kind:$id"); return demo.page(kind, id) }
+    override suspend fun page(kind: String, id: String): Page { pass("$kind:$id"); return change(demo.page(kind, id)) }
+    var change: (Page) -> Page = { it }
     override suspend fun search(q: String, filter: String): Found { pass("search:$q:$filter"); return demo.search(q, filter) }
     override suspend fun suggest(q: String): Pair<List<String>, List<Item>> { pass("suggest:$q"); return demo.suggest(q) }
 }

@@ -24,15 +24,17 @@ class Core private constructor(app: Context, intent: Intent) {
         demo = BuildConfig.DEBUG && (intent.hasExtra("track") || intent.hasExtra("demo"))
         set = Settings(prefs.getString("settings", null)); set.onSave = { prefs.edit().putString("settings", it).apply(); rate() }
         val streams = if (demo) null else Streams.of(app)
-        fun wishes() { streams?.wish = StreamWish(set.text("preferredCodec") == "aac", set.on("mobileDataSaver")); streams?.limit(set.text("audioCacheMaxMb").toLong()) }
-        wishes(); val save = set.onSave; set.onSave = { save(it); wishes() }
+        fun wishes() { streams?.wish = Streams.wishOf(set); streams?.limit(set.text("audioCacheMaxMb").toLong()) }
+        wishes(); val saves = if (demo) null else Saves.of(app); var wifi = set.on("saveWifiOnly")
+        val save = set.onSave; set.onSave = { save(it); wishes(); if (wifi != set.on("saveWifiOnly")) { wifi = !wifi; if (saves?.waiting() == true) SaveJob.ask(app, true, anew = true) } }
         sound = ExoPlayback(app, tap, streams)
         model = PlayerModel(scope, sound, tap, set)
         model.lyrics = LrcLib(prefs, demoLyrics(app))
         val net = if (demo) null else { Pictures.open(app.cacheDir); RustNet(app, scope) }
         if (net == null) model.tracks.addAll(demoTracks(app)) else {
             val a = Account(scope, net); model.account = a; a.start()
-            model.lyrics = RemoteLyrics(net, model.lyrics!!).also { l -> l.picks = { t, x -> scope.launch { runCatching { l.keep(t, x) } } } }
+            model.lyrics = RemoteLyrics(net, model.lyrics!!, saves!!::lyrics).also { l -> l.picks = { t, x -> scope.launch { runCatching { l.keep(t, x) } } } }
+            model.saves = saves; model.offline = { offline(app) }; model.here = { streams!!.here(it.id) }; model.savesLater = { offline(app) || set.on("saveWifiOnly") && metered(app) }
             model.ahead = { streams!!.prepare(it.audio) }; model.kept = { streams!!.bytes to streams.songs }; model.dropKept = { streams!!.clear() }
             LoginActivity.onCookies = a::login; model.onLogin = { app.startActivity(Intent(app, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; model.onLogout = LoginActivity::forget
             model.onOpen = { u -> if (u.startsWith("https://")) runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -52,9 +54,10 @@ class Core private constructor(app: Context, intent: Intent) {
             i.getStringExtra("theme")?.let { set.put("theme" to it) }; i.getStringExtra("viz")?.let { set.put("vizStyle" to it) }; if (i.hasExtra("fps")) set.put("vizFps" to i.getIntExtra("fps", 20).toFloat())
         }
         i.getStringExtra("track")?.let { id -> model.tracks.firstOrNull { it.id == "demo-$id" }?.let { model.select(it, i.getBooleanExtra("play", false)) } }
-        browse = Browse(scope, if (net == null) DemoCatalog(app, model) else RemoteCatalog(net)) { l -> if (l != null) prefs.edit().putString("recent", l.joinToString("\n")).apply(); prefs.getString("recent", null)?.split("\n")?.filter { it.isNotEmpty() }.orEmpty() }
+        browse = Browse(scope, if (net == null) DemoCatalog(app, model) else RemoteCatalog(net, saves) { offline(app) }) { l -> if (l != null) prefs.edit().putString("recent", l.joinToString("\n")).apply(); prefs.getString("recent", null)?.split("\n")?.filter { it.isNotEmpty() }.orEmpty() }
         if (model.track == null && set.on("resumePlayback")) (prefs.getString("lastInfo", null)?.takeIf { !demo }?.let { trackOf(org.json.JSONObject(it)) } ?: prefs.getString("last", null)?.let { id -> model.tracks.firstOrNull { it.id == id } })?.let { model.resume(it, prefs.getFloat("lastAt", 0f).toDouble(), model.account?.let { a -> { a.lastTime() } }) }
             ?: model.account?.let { a -> scope.launch { a.lastTime()?.let { l -> if (model.track == null) model.resume(l.track, l.at) { l } } } }
+        model.onListChanged = { id -> saves?.find("playlist", id)?.let { s -> scope.launch { kotlinx.coroutines.delay(4000); browse.whole(s.item) {} } } }
         browse.keepSearches = { set.on("recordSearchHistory") }; browse.showLately = { set.on("showRecentPlays") }
         val saved = model.onPlaylists; model.onPlaylists = { saved(); if (demo) browse.forget("library") else { browse.renew("library"); browse.renew("playlist")
             // YouTube Music needs a moment before a new list is among the others.

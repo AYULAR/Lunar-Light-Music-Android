@@ -377,13 +377,14 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                 val t = i.track
                                 val here = nav.place
                                 val list = if (here.kind != "playlist") null else if (m.account == null) m.playlists.firstOrNull { it.id == here.id } else if (nav.page?.owned == true) Playlist(here.id, "", "", "", emptyList()) else null
-                                sheet = if (t != null) songActions(m, t, false, { adding = t; modal = "add" }, { share(t) }, list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t); if (m.account == null) nav.retry() }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
+                                sheet = if (t != null) songActions(m, t, false, { adding = t; modal = "add" }, { share(t) }, saveActions(m, t) + list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t); if (m.account == null) nav.retry() }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
                                     + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList())
                                 else buildList { add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
                                     if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
+                                    addAll(saveActions(m, nav, i))
                                     add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
                             },
-                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }) }
+                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }, { sheet = it }) }
                         CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = null; modal = "create" }, {
                             managing = if (m.account != null) nav.page?.let { Playlist(nav.place.id, it.title, it.description, "", emptyList()) } else m.playlists.firstOrNull { it.id == nav.place.id }; if (managing != null) modal = "manage" else m.notYet("見本のプレイリストの管理")
                         }, { groups.clear(); groups.add(7); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
@@ -411,7 +412,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
                 if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let(::share) }
             }
-            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, ways(t.known("artistId"), t.known("albumId"))) }
+            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, saveActions(m, t) + ways(t.known("artistId"), t.known("albumId"))) }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
             }
             sheet?.let { ActionSheet(it, met, everything, touch) { sheet = null } }

@@ -53,7 +53,7 @@ impl YtmClient {
         self.rp.query().visitor_data_opt(saved)
     }
 
-    fn set_visitor(&self, id: Option<String>) {
+    pub(crate) fn set_visitor(&self, id: Option<String>) {
         if let Ok(mut v) = self.visitor.write() {
             *v = id;
         }

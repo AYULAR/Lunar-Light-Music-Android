@@ -96,9 +96,11 @@ fn parse_row(item: &Value) -> Option<Track> {
 
 /// Every artist named before the first " • ".
 fn byline_artists(runs: Option<&Value>) -> Vec<String> {
-    runs.and_then(|r| r.as_array())
-        .into_iter()
-        .flatten()
+    artists_in(runs.and_then(|r| r.as_array()).map_or(&[], Vec::as_slice))
+}
+
+pub(crate) fn artists_in(runs: &[Value]) -> Vec<String> {
+    runs.iter()
         .filter_map(|run| run.get("text")?.as_str())
         .map(str::trim)
         .take_while(|t| *t != "•")

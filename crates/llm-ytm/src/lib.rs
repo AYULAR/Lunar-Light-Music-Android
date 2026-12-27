@@ -7,6 +7,7 @@ mod lyrics;
 pub mod search_staged;
 mod song_name;
 pub mod sponsorblock;
+mod suggest;
 mod visitor;
 
 use std::collections::{HashMap, HashSet};
@@ -1233,33 +1234,6 @@ impl YtmClient {
             page += 1;
         }
         Ok(out)
-    }
-
-    /// Search suggestions for the query box: plain terms plus rich
-    /// artist/track entries.
-    pub async fn search_suggestions(
-        &self,
-        query: &str,
-    ) -> Result<(Vec<String>, Vec<SearchResultItem>), String> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        let res = self
-            .query()
-            .music_search_suggestion(trimmed)
-            .await
-            .map_err(|e| format!("YouTube Music suggestion failed: {}", e))?;
-        let items = res
-            .items
-            .into_iter()
-            .filter_map(|mi| match mi {
-                MusicItem::Track(t) => Some(SearchResultItem::Track(convert_track(t))),
-                MusicItem::Artist(a) => Some(SearchResultItem::Artist(convert_artist(a))),
-                _ => None,
-            })
-            .collect();
-        Ok((res.terms, items))
     }
 
     /// Composed "All" search: full result sets per category, fetched in

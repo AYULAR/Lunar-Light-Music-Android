@@ -1091,6 +1091,8 @@ export function createLibraryViews(deps) {
     homeRenderToken++;
     clearChunkObservers();
     els.pageSections.textContent = '';
+    // A page drawn at once would otherwise keep how far the last one was scrolled.
+    els.pageSections.scrollTop = 0;
     els.pageStatus.textContent = '';
     els.pageHero.classList.remove('artist-hero');
     els.pageHero.classList.toggle('root-hero', ['home', 'library', 'history', 'stats', 'settings'].includes(kind));

@@ -22,6 +22,9 @@ const SAME_LENGTH_SECS: f64 = 5.0;
 /// Up to here it is likely the same song with another intro or ending.
 const NEAR_LENGTH_SECS: f64 = 20.0;
 
+/// How KuGou's credit lines start.
+const CREDITS: &[&str] = &["作詞", "作曲", "編曲", "作词", "编曲", "詞:", "曲:"];
+
 /// Timed lyrics for a YouTube Music lyrics id. Only the mobile app's client gets
 /// the times, and not for every video; without them this returns `None`.
 pub(crate) async fn fetch_ytm_timed(
@@ -96,11 +99,11 @@ struct KugouSearchData {
 }
 
 #[derive(Deserialize)]
-struct KugouSong {
-    songname: String,
-    singername: String,
-    duration: u64,
-    hash: String,
+pub(crate) struct KugouSong {
+    pub songname: String,
+    pub singername: String,
+    pub duration: u64,
+    pub hash: String,
 }
 
 #[derive(Deserialize)]
@@ -126,8 +129,13 @@ pub(crate) async fn fetch_kugou(
     artist: &str,
     duration_secs: u64,
 ) -> Option<Vec<LyricLine>> {
-    let keyword = format!("{title} {artist}");
-    let found: KugouSearch = get_json(
+    let songs = search_kugou(http, &format!("{title} {artist}")).await;
+    let song = pick_kugou_song(&songs, title, artist, duration_secs)?;
+    fetch_kugou_lyrics(http, &song.hash).await
+}
+
+pub(crate) async fn search_kugou(http: &reqwest::Client, keyword: &str) -> Vec<KugouSong> {
+    let found: Option<KugouSearch> = get_json(
         http,
         "https://mobileservice.kugou.com/api/v3/search/song",
         &[
@@ -138,8 +146,14 @@ pub(crate) async fn fetch_kugou(
             ("keyword", keyword.trim()),
         ],
     )
-    .await?;
-    let song = pick_kugou_song(&found.data.info, title, artist, duration_secs)?;
+    .await;
+    found.map(|f| f.data.info).unwrap_or_default()
+}
+
+pub(crate) async fn fetch_kugou_lyrics(
+    http: &reqwest::Client,
+    hash: &str,
+) -> Option<Vec<LyricLine>> {
     let list: KugouCandidates = get_json(
         http,
         "https://lyrics.kugou.com/search",
@@ -147,7 +161,7 @@ pub(crate) async fn fetch_kugou(
             ("ver", "1"),
             ("man", "yes"),
             ("client", "pc"),
-            ("hash", &song.hash),
+            ("hash", hash),
         ],
     )
     .await?;
@@ -328,7 +342,12 @@ fn parse_kugou_lrc(raw: &str) -> Option<Vec<LyricLine>> {
     let credits = lines
         .iter()
         .enumerate()
-        .take_while(|(i, l)| l.text.contains('：') || (*i == 0 && l.text.contains(" - ")))
+        .take_while(|(i, l)| {
+            let t = &l.text;
+            t.contains('：')
+                || CREDITS.iter().any(|c| t.starts_with(c))
+                || (*i == 0 && (t.contains(" - ") || t.contains(" ‐ ")))
+        })
         .count();
     lines.drain(..credits);
     // "纯音乐，请欣赏" marks an instrumental.
@@ -394,7 +413,7 @@ mod tests {
     #[test]
     fn kugou_credits_and_instrumentals_are_dropped() {
         let lines = parse_kugou_lrc(
-            "\u{feff}[ar:A]\n[00:00.06]T - A\n[00:00.70]作词：X\n[00:01.67]one\n[00:03.43]two：2",
+            "\u{feff}[ar:A]\n[00:00.06]T - A\n[00:00.70]作词：X\n[00:00.90]編曲Y\n[00:01.67]one\n[00:03.43]two：2",
         )
         .unwrap();
         let text: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();

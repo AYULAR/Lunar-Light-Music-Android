@@ -19,12 +19,18 @@ const NOISE: &[&str] = &[
     "cover by",
     "cover",
     "オリジナルmv",
+    "オリジナルpv",
+    "オリジナル曲",
+    "フルバージョン",
+    "フルver",
+    "full ver",
     "mv",
+    "pv",
 ];
 const COVER: &[&str] = &["歌", "うたってみた", "弾き語り", "カバー", "cover"];
 /// What follows these, up to the next separator, is a singer.
 const FEAT: &[&str] = &["feat.", "feat", "ft."];
-const QUOTES: &[(char, char)] = &[('「', '」'), ('『', '』')];
+const QUOTES: &[(char, char)] = &[('「', '」'), ('『', '』'), ('｢', '｣')];
 const BRACKETS: &[(char, char)] = &[
     ('【', '】'),
     ('[', ']'),
@@ -78,14 +84,82 @@ fn take_enclosed(text: &mut String, pairs: &[(char, char)]) -> Vec<String> {
     inside
 }
 
+/// Stands for a slash that belongs to a name.
+const KEPT_SLASH: char = '\u{1}';
+
+/// Keeps the slashes of names such as "D/N/A": single letters on both sides.
+fn keep_slashes(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let letter = |i: Option<usize>| {
+        i.and_then(|i| c.get(i))
+            .is_some_and(char::is_ascii_alphanumeric)
+    };
+    let alone = |i: usize, beyond: Option<usize>| letter(Some(i)) && !letter(beyond);
+    (0..c.len())
+        .map(|i| {
+            let inside = c[i] == '/' && i > 0;
+            if inside && alone(i - 1, i.checked_sub(2)) && alone(i + 1, Some(i + 2)) {
+                KEPT_SLASH
+            } else {
+                c[i]
+            }
+        })
+        .collect()
+}
+
+/// Takes out hashtags, except one that the title opens with: that can be the name.
+fn drop_hashtags(text: &str) -> String {
+    let words = text.split(' ').enumerate();
+    let kept: Vec<&str> = words
+        .filter(|(i, w)| *i == 0 || !w.starts_with(['#', '＃']))
+        .map(|(_, w)| w)
+        .collect();
+    kept.join(" ")
+}
+
+/// Splits "夜想-Nocturne-" but not "J-POP": a hyphen next to a letter that is not Latin.
+fn split_at_hyphens(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let other = |i: Option<usize>| {
+        i.and_then(|i| c.get(i))
+            .is_some_and(|c| c.is_alphabetic() && !c.is_ascii())
+    };
+    (0..c.len())
+        .map(|i| match c[i] {
+            '-' if other(i.checked_sub(1)) || other(Some(i + 1)) => '/',
+            c => c,
+        })
+        .collect()
+}
+
+fn split_at_marks(text: &str) -> String {
+    let mut text = split_at_hyphens(text);
+    for sep in [
+        "／", "|", "｜", "＿", "_", "--", " -", "- ", " – ", " — ", "\n", "✦", "◆", "◇", " ★ ",
+        " ☆ ", " ♪ ",
+    ] {
+        text = text.replace(sep, "/");
+    }
+    text
+}
+
 /// The names the song may go by, the likeliest first.
 pub(crate) fn song_names(title: &str, artist: &str) -> Vec<String> {
-    let mut rest = title.to_string();
+    let mut rest = drop_hashtags(&keep_slashes(title));
     take_enclosed(&mut rest, BRACKETS);
-    let mut pieces = take_enclosed(&mut rest, QUOTES);
-
-    for sep in ["／", "|", "｜", "＿", "_", "--", " - ", " – ", " — ", "\n"] {
-        rest = rest.replace(sep, "/");
+    let mut pieces: Vec<String> = take_enclosed(&mut rest, QUOTES)
+        .iter()
+        .flat_map(|q| {
+            split_at_marks(q)
+                .split('/')
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    rest = split_at_marks(&rest);
+    // "…を歌ってみた": the particle is not part of the name.
+    for verb in ["歌", "うた"] {
+        rest = rest.replace(&format!("を{verb}"), &format!("/{verb}"));
     }
     for word in NOISE {
         // ASCII lowercasing keeps every byte position.
@@ -105,7 +179,7 @@ pub(crate) fn song_names(title: &str, artist: &str) -> Vec<String> {
     for piece in pieces {
         let name = piece
             .trim_matches(|c: char| c.is_whitespace() || "*＊-:：・~～".contains(c))
-            .to_string();
+            .replace(KEPT_SLASH, "/");
         let key = normalize(&name);
         if key.is_empty() || artist.contains(&key) || seen.contains(&key) {
             continue;
@@ -146,6 +220,38 @@ mod tests {
             ("歌ってみた『ナンセンス文学』", "x", "ナンセンス文学"),
             ("だめだね（feat. 花隈千冬）", "monet", "だめだね"),
             ("バカ通信 feat. 知声", "isonosuke", "バカ通信"),
+            ("【Rap ver.】D/N/A / 初兎【歌ってみた】", "初兎", "D/N/A"),
+            (
+                "ラビットホール -ユノ Cover- - Rabbit Hole -Yuno Cover-",
+                "x",
+                "ラビットホール",
+            ),
+            ("『晩餐歌 - tuki.』男性キーで歌ってみた", "x", "晩餐歌"),
+            (
+                "旧支配者のキャロル ✦ The Carol of the Old Ones",
+                "x",
+                "旧支配者のキャロル",
+            ),
+            ("ホロウ / 重音テトSV #ボカロ #オリジナル曲", "x", "ホロウ"),
+            (
+                "[歌ってみた]低音ボイス女が｢lemon｣を歌ってみた",
+                "x",
+                "lemon",
+            ),
+            ("レモンを歌ってみた", "x", "レモン"),
+            ("夜想-Nocturne-", "x", "夜想"),
+            ("J-POPの歌", "x", "J-POPの歌"),
+            ("#あの色 / だれか", "だれか", "#あの色"),
+            (
+                "マジLOVE1000％　オリジナルPV【歌ってみた】",
+                "x",
+                "マジLOVE1000％",
+            ),
+            (
+                "初音ミクオリジナル曲 「初音ミクの暴走（LONG VERSION）」",
+                "x",
+                "初音ミクの暴走",
+            ),
         ] {
             assert_eq!(song_names(title, artist)[0], want, "{title}");
         }

@@ -36,8 +36,8 @@ class FakePlayback : Playback {
 class FakeLyrics(private val demo: (Track) -> Lyrics?) : LyricsSource {
     var plain = false; var failing = false; val asked = mutableListOf<String>(); private val picked = HashMap<String, Lyrics>()
     override suspend fun find(t: Track, duration: Double): Lyrics { if (failing) throw java.io.IOException("つながりません"); return picked[t.id] ?: demo(t)!!.let { if (plain) Lyrics(it.lines, false) else it } }
-    override suspend fun search(text: String, t: Track): Pair<String, List<LyricHit>> { asked += text; if (text == "ない") return text to emptyList()
-        return text.ifEmpty { SongName.of(t.title, t.artist).first() } to listOf(LyricHit("Harbor Lights (Live)", "Lunar Demo feat. 夜更かし楽団", 140.0, Lyrics(listOf(LyricLine(0.0, "仮の歌詞の一行め")), false)), LyricHit("Harbor Lights", "Lunar Demo", 96.0, demo(t)!!)) }
+    override suspend fun search(text: String, t: Track, duration: Double): Pair<String, List<RankedHit>> { asked += text; if (text == "ない") return text to emptyList()
+        return text.ifEmpty { SongName.of(t.title, t.artist).first() } to rankLyrics(listOf(LyricHit("Harbor Lights (Live)", "Lunar Demo feat. 夜更かし楽団", 140.0, Lyrics(listOf(LyricLine(0.0, "仮の歌詞の一行め")), false), "LRCLIB"), LyricHit("Harbor Lights", "Lunar Demo", 96.0, demo(t)!!, "YouTube Music")), duration) }
     override fun pick(t: Track, l: Lyrics) { picked[t.id] = l }
 }
 

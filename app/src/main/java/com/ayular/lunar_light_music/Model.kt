@@ -315,6 +315,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             showProgress(true)
             tick(); listen(); watchEnd()
             if (p) { prepareNext(); prepareLyrics() }
+            if (p && coverless) { coverless = false; track?.let { loadCover(it, false) } }
             if (error != null && wanted) trouble(error)
         }
         playback.onEnded = {
@@ -528,7 +529,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         step = 0f; seekStep = 0f; miniStep = 0f; curText = "0:00"; duration = 0.0
         if (play) { playing = true; status = "読み込み中" }
         val ready = covers.cached(t)
-        if (ready != null) applyCover(ready, !asked) else scope.launch { val c = covers.load(t); if (track === t) applyCover(c, !asked) }
+        if (ready != null) applyCover(ready, !asked) else loadCover(t, !asked)
         if (blend > 0) playback.blend(t.audio, blend) else playback.load(t.audio, play)
         playback.setTuning(speed, semitones, keepVoice)
         // The neighbours' covers are there before they are needed.
@@ -538,8 +539,11 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         scope.launch { for (o in near) covers.load(o) }
     }
 
+    /** The song's picture could not be had, as without a connection; asked for again when the song plays. */
+    private var coverless = false
+    private fun loadCover(t: Track, animate: Boolean) { scope.launch { val c = covers.load(t); if (track === t) applyCover(c, animate) } }
     private fun applyCover(c: Cover?, animate: Boolean) {
-        cover = c
+        cover = c; coverless = c == null
         if (animate) swaps++
         (manual ?: c?.accent)?.let { accentInt = it; accent = Color(it) }
         bake(fade = true)

@@ -5,6 +5,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -103,6 +105,10 @@ class PanelTest {
         press("プレイリストに追加"); s.settle(600); press("夜"); s.settle(300); press("保存"); s.settle(600); assertEquals("it was in there already", 0, s.m.playlists.single().songs.size)
         rule.runOnIdle { s.m.select(s.m.tracks[2], false); s.sound.log.clear() }; s.settle(600); press("プレイリストに追加"); s.settle(600); press("夜"); s.settle(300); press("保存"); s.settle(600); assertEquals(1, s.m.playlists.single().songs.size); assertEquals("プレイリストに追加しました", s.m.toast!!.title); assertEquals(3, saved); assertTrue(s.sound.log.isEmpty()) }
 
+    /** Fetched before the panel opens, or opened a second time: the lines are there, too. */
+    @Test fun lyricsThatWereThereBefore() { val s = Stage(rule, track = 1); rule.runOnIdle { s.m.openLyrics() }; s.settle(300); s.sound.pos = 52.0; tap(275f, 813f); s.settle(1500)
+        fun bright(): Int { val b = rule.onRoot().captureToImage().asAndroidBitmap(); var n = 0; for (y in (400 * dp).toInt() until (860 * dp).toInt() step 2) for (x in (60 * dp).toInt() until (350 * dp).toInt() step 2) if (android.graphics.Color.luminance(b.getPixel(x, y)) > .3f) n++; return n }
+        assertTrue("lines are drawn", bright() > 500) }
     @Test fun lyricsSearch() { val s = Stage(rule, track = 1); val f = s.m.lyrics as FakeLyrics; f.plain = true; tap(275f, 813f); s.settle(1500)
         assertFalse(s.m.lyricsTimed); assertEquals(-1, s.m.lyricIndex)
         press("歌詞を検索"); s.settle(600); assertEquals(listOf(""), f.asked); assertTrue(shown("歌詞の候補 Harbor Lights (Live)"))

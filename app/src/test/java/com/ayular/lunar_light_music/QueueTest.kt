@@ -89,6 +89,12 @@ class QueueTest {
         fails(); m.pause(); Thread.sleep(2500); assertFalse(m.playing)
         m.toggle(); fails(); m.toggle(); m.toggle(); assertFalse(m.playing); Thread.sleep(2500); assertFalse(m.playing)
     }
+    /** Chosen without a connection, a song gets its picture as soon as it plays with one. */
+    @Test fun missingCoverIsAskedForAgain() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>(); var there = false
+        val m = PlayerModel(scope, sound); m.select(Track("a", "a", "", "", songUri("a"), { if (there) android.graphics.ImageDecoder.createSource(app.assets, "demo/paper.jpg") else null })); Thread.sleep(500); assertNull(m.cover)
+        m.toggle(); there = true; m.toggle(); val end = System.currentTimeMillis() + 8000; while (m.cover == null && System.currentTimeMillis() < end) Thread.sleep(50); assertNotNull(m.cover)
+    }
     @Test fun nextIsNextInAMixToo() {
         val m = PlayerModel(scope, sound); m.playAll((1..30).map { trackOf(song("s$it")) }, true); m.playNext(trackOf(song("x"))); m.next(); assertEquals("x", m.track!!.id)
         m.line(listOf("y", "z").map { trackOf(song(it)) }, true); m.next(); assertEquals("y", m.track!!.id); m.next(); assertEquals("z", m.track!!.id)

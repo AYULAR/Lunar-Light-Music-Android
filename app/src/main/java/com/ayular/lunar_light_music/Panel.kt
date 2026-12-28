@@ -240,7 +240,9 @@ private fun Lyrics(m: PlayerModel, met: Metrics, touch: Touch, onSearch: () -> U
     // A finger that scrolls keeps its place for four seconds.
     var byHand by remember(lines) { mutableStateOf(-4000L) }
     LaunchedEffect(lines, index, m.lyricJump) {
-        if (jumped != m.lyricJump) { jumped = m.lyricJump; byHand = -4000L; androidx.compose.runtime.withFrameNanos { }; scroll.scrollTo(target(index)); placed = true }
+        val jump = m.lyricJump
+        // Counted only once it is done: opening the panel can jump again before that, which starts this over.
+        if (jumped != jump) { byHand = -4000L; androidx.compose.runtime.withFrameNanos { }; scroll.scrollTo(target(index)); jumped = jump; placed = true }
         else if (m.set.on("lyricsAutoScroll") && android.os.SystemClock.uptimeMillis() - byHand > 4000) scroll.glideTo(target(index), density)
     }
     LaunchedEffect(scroll) { scroll.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction) byHand = android.os.SystemClock.uptimeMillis() } }

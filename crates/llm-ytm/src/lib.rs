@@ -1,6 +1,7 @@
 mod album;
 mod artist;
 pub mod cookies;
+mod covers;
 pub mod download;
 pub mod guest;
 mod lyrics;

@@ -319,7 +319,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     LaunchedEffect(Unit) { snapshotFlow { bars.covered() }.collect { if (it) bars.clear() } }
     val focus = LocalFocusManager.current
     val book = stats ?: remember { StatsBook(app, m) }; val groups = remember { mutableStateListOf<Int>() }; var managing by remember { mutableStateOf<Playlist?>(null) }; var coloring by remember { mutableStateOf("") }
-    var adding by remember { mutableStateOf<Track?>(null) }
+    var adding by remember { mutableStateOf<Track?>(null) }; var comparing by remember { mutableStateOf<Track?>(null) }
     fun share(t: Track) = onShare(t.title, if (t.remote) "https://music.youtube.com/watch?v=${t.id}" else "${t.title} — ${t.artist}")
     /** To the artist and the album, where they are known. */
     fun ways(artist: String, album: String) = buildList<Pair<String, () -> Unit>> {
@@ -378,7 +378,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                 val here = nav.place
                                 val list = if (here.kind != "playlist") null else if (m.account == null) m.playlists.firstOrNull { it.id == here.id } else if (nav.page?.owned == true) Playlist(here.id, "", "", "", emptyList()) else null
                                 sheet = if (t != null) songActions(m, t, false, { adding = t; modal = "add" }, { share(t) }, saveActions(m, t) + list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t); if (m.account == null) nav.retry() }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
-                                    + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList())
+                                    + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList()) { comparing = t; modal = "compare" }
                                 else buildList { add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
                                     if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
                                     addAll(saveActions(m, nav, i))
@@ -410,9 +410,9 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 }
             }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
-                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let { t -> sheet = ShareCard.ways(m, t) { share(t) } } }
+                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; comparing = m.track; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let { t -> sheet = ShareCard.ways(m, t) { share(t) } } }
             }
-            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, saveActions(m, t) + ways(t.known("artistId"), t.known("albumId"))) }
+            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, saveActions(m, t) + ways(t.known("artistId"), t.known("albumId"))) { comparing = t; modal = "compare" } }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
             }
             sheet?.let { ActionSheet(it, met, everything, touch) { sheet = null } }
@@ -423,6 +423,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 "" -> {}
                 "add" -> PlaylistPicker(m, adding!!, everything, touch, { modal = "create" }) { modal = "" }
                 "manage" -> PlaylistManage(m, managing!!, everything, touch, { nav.forget("library"); nav.back() }) { modal = "" }
+                "compare" -> CompareWindow(m, comparing!!, everything, touch, { q -> modal = ""; panel.close(); if (motion.expanded) motion.close(); nav.search(q, "video") }) { modal = "" }
                 "licenses" -> Licenses(everything, touch) { modal = "" }
                 "stats" -> StatsReset(m, book, everything, touch) { modal = "" }
                 "color" -> ColorWindow(if (coloring == "accentColor") "アクセントカラー" else "ビジュアライザーの色", m.set.text(coloring).ifEmpty { "#a78bfa" }, m, everything, touch, { if (coloring == "accentColor") m.set.put(coloring to it) else m.set.put(coloring to it, "vizColorMode" to "custom") }) { modal = "" }
@@ -630,6 +631,7 @@ private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor
             MenuButton("menu-share", "共有", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
             MenuButton("menu-radio", "ラジオを開始", "ラジオ", Icons.radio, null, false, m.accent, touch) { onRadio() }
         }
+        if (m.canCompare(m.track)) CompareTile(touch) { onModal("compare") }
     }
 }
 

@@ -267,6 +267,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     }
     /** The playlists that can be added to. */
     val mine get() = account?.let { a -> a.playlists.orEmpty().map { Playlist(it.id, it.title, "", "", emptyList(), it.art) } } ?: playlists
+    /** Finds the original of a song and covers of it. */
+    var sameSongs: SameSongs? = null
     /** Fetches the beginning of a song that will be wanted soon. */
     var ahead: (Track) -> Unit = {}
     /** Opens a page in the browser. */

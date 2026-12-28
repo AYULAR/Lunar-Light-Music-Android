@@ -32,7 +32,7 @@ class Core private constructor(app: Context, intent: Intent) {
         model.lyrics = LrcLib(prefs, demoLyrics(app))
         val net = if (demo) null else { Pictures.open(app.cacheDir); RustNet(app, scope) }
         if (net == null) model.tracks.addAll(demoTracks(app)) else {
-            val a = Account(scope, net); model.account = a; a.start()
+            val a = Account(scope, net); model.account = a; model.sameSongs = remoteSameSongs(net); a.start()
             model.lyrics = RemoteLyrics(net, model.lyrics!!, saves!!::lyrics).also { l -> l.picks = { t, x -> scope.launch { runCatching { l.keep(t, x) } } } }
             model.saves = saves; model.offline = { offline(app) }; model.here = { streams!!.here(it.id) }; model.savesLater = { offline(app) || set.on("saveWifiOnly") && metered(app) }
             model.ahead = { streams!!.prepare(it.audio) }; model.kept = { streams!!.bytes to streams.songs }; model.dropKept = { streams!!.clear() }

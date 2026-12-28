@@ -1187,10 +1187,16 @@ impl AuthenticatedYtmClient {
         let Err(why) = self.edit_playlist(playlist_id, &all).await else {
             return Ok(());
         };
-        let page = self.fetch_playlist_page(playlist_id).await.map_err(|_| why.clone())?;
+        let page = self
+            .fetch_playlist_page(playlist_id)
+            .await
+            .map_err(|_| why.clone())?;
         let there: HashSet<&str> = page.tracks.iter().map(|t| t.track.id.as_str()).collect();
-        let new: Vec<Value> =
-            video_ids.iter().filter(|id| !there.contains(id.as_str())).map(add).collect();
+        let new: Vec<Value> = video_ids
+            .iter()
+            .filter(|id| !there.contains(id.as_str()))
+            .map(add)
+            .collect();
         if new.len() == all.len() {
             return Err(why);
         }
@@ -1944,12 +1950,7 @@ fn collect_tracks_from_json(val: &Value, out: &mut Vec<Track>) {
                     if artist.is_empty() {
                         // No browse endpoint on the subtitle runs: fall back to text.
                         let raw_artist = extract_runs_text(subtitle_val);
-                        artist = raw_artist
-                            .split(" • ")
-                            .next()
-                            .unwrap_or(&raw_artist)
-                            .trim()
-                            .to_string();
+                        artist = artist_in_text(&raw_artist);
                     }
                     let duration_secs = item
                         .get("fixedColumns")
@@ -2230,12 +2231,7 @@ fn parse_music_two_row_item(item: &Value) -> Option<Value> {
         let (mut artist_name, artist_id, album_name, album_id) =
             extract_artist_and_album_from_runs(item.get("subtitle"));
         if artist_name.is_empty() {
-            artist_name = subtitle
-                .split(" • ")
-                .next()
-                .unwrap_or(&subtitle)
-                .trim()
-                .to_string();
+            artist_name = artist_in_text(&subtitle);
         }
         return Some(json!({
             "id": vid,
@@ -2308,12 +2304,7 @@ fn parse_music_responsive_list_item(item: &Value) -> Option<Value> {
         let (mut artist_name, artist_id, album_name, album_id) =
             extract_artist_and_album_from_runs(sub_text_val);
         if artist_name.is_empty() {
-            artist_name = subtitle
-                .split(" • ")
-                .next()
-                .unwrap_or(&subtitle)
-                .trim()
-                .to_string();
+            artist_name = artist_in_text(&subtitle);
         }
         return Some(json!({
             "id": vid,
@@ -2356,14 +2347,23 @@ const LIBRARY_MAX_PAGES: usize = 40;
 const LIKE_FIELDS: &str = "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer(target,likeStatus),frameworkUpdates.entityBatchUpdate.mutations.payload.likeStatusEntity(key,likeStatus)";
 
 fn parse_liked(v: &Value, video_id: &str) -> Option<bool> {
-    let list = |at: &str| v.pointer(at).and_then(Value::as_array).into_iter().flatten();
+    let list = |at: &str| {
+        v.pointer(at)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
     let button = list("/playerOverlays/playerOverlayRenderer/actions")
         .filter_map(|a| a.get("likeButtonRenderer"))
         .find(|b| b.pointer("/target/videoId").and_then(Value::as_str) == Some(video_id));
     let entity = || {
         list("/frameworkUpdates/entityBatchUpdate/mutations")
             .filter_map(|m| m.pointer("/payload/likeStatusEntity"))
-            .find(|e| e["key"].as_str().is_some_and(|k| entity_key_names(k, video_id)))
+            .find(|e| {
+                e["key"]
+                    .as_str()
+                    .is_some_and(|k| entity_key_names(k, video_id))
+            })
     };
     button
         .or_else(entity)?
@@ -2703,12 +2703,7 @@ pub(crate) fn parse_list_item_track(r: &Value) -> Option<Track> {
         .get(1)
         .map(|c| extract_runs_text(c.pointer("/musicResponsiveListItemFlexColumnRenderer/text")))
         .unwrap_or_default();
-    let fallback_artist = raw_sub
-        .split(" • ")
-        .map(|s| s.trim())
-        .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"))
-        .unwrap_or("")
-        .to_string();
+    let fallback_artist = artist_in_text(&raw_sub);
     let artists = if !artist_name.is_empty() {
         vec![artist_name]
     } else if !fallback_artist.is_empty() {
@@ -2795,8 +2790,10 @@ fn collect_add_options(val: &Value, out: &mut Vec<Value>) {
                         _ => Value::Null,
                     };
                     let thumbnail = extract_last_thumbnail(Some(r)).unwrap_or_default();
-                    out.push(json!({ "id": id, "title": title, "kind": "playlist", "has": has,
-                        "subtitle": plain_text(&r["shortBylineText"]), "thumbnail": thumbnail }));
+                    out.push(
+                        json!({ "id": id, "title": title, "kind": "playlist", "has": has,
+                        "subtitle": plain_text(&r["shortBylineText"]), "thumbnail": thumbnail }),
+                    );
                 }
                 return;
             }
@@ -2812,6 +2809,30 @@ fn plain_text(v: &Value) -> String {
         Some(t) => t.to_string(),
         None => extract_runs_text(Some(v)),
     }
+}
+
+/// The artist in a line such as "artist • album". On the home page the line may begin with what
+/// kind of thing it is ("song • artist").
+fn artist_in_text(line: &str) -> String {
+    const KINDS: [&str; 6] = [
+        "曲",
+        "動画",
+        "ビデオ",
+        "ミュージック ビデオ",
+        "Song",
+        "Video",
+    ];
+    let mut parts = line
+        .split(" • ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"));
+    let first = parts.next().unwrap_or("");
+    let artist = if KINDS.contains(&first) {
+        parts.next().unwrap_or(first)
+    } else {
+        first
+    };
+    artist.to_string()
 }
 
 /// One place in a playlist: the same song can stand there twice.
@@ -2966,12 +2987,7 @@ fn collect_playlist_panel_tracks(val: &Value, out: &mut Vec<Track>) {
                 if artist.is_empty() {
                     // No browse endpoint on the byline runs: fall back to text.
                     let raw_artist = extract_runs_text(byline);
-                    artist = raw_artist
-                        .split(" • ")
-                        .next()
-                        .unwrap_or(&raw_artist)
-                        .trim()
-                        .to_string();
+                    artist = artist_in_text(&raw_artist);
                 }
                 let duration_secs = parse_duration_str(&extract_runs_text(item.get("lengthText")));
                 if !vid.is_empty() && !title.is_empty() && !out.iter().any(|t| t.id == vid) {
@@ -3452,10 +3468,15 @@ mod tests {
         let key = base64::engine::general_purpose::URL_SAFE
             .encode(b"\x12\x0bYK7MEcvpHnA \x3e(\x01")
             .replace('=', "%3D");
-        let entity = |s: &str| json!({ "frameworkUpdates": { "entityBatchUpdate": { "mutations": [
-            { "payload": { "likeStatusEntity": { "key": key, "likeStatus": s } } } ] } } });
+        let entity = |s: &str| {
+            json!({ "frameworkUpdates": { "entityBatchUpdate": { "mutations": [
+            { "payload": { "likeStatusEntity": { "key": key, "likeStatus": s } } } ] } } })
+        };
         assert_eq!(parse_liked(&entity("LIKE"), "YK7MEcvpHnA"), Some(true));
-        assert_eq!(parse_liked(&entity("INDIFFERENT"), "YK7MEcvpHnA"), Some(false));
+        assert_eq!(
+            parse_liked(&entity("INDIFFERENT"), "YK7MEcvpHnA"),
+            Some(false)
+        );
         assert_eq!(parse_liked(&entity("LIKE"), "HdjrIrRDhic"), None);
     }
 
@@ -3499,6 +3520,14 @@ mod tests {
     }
 
     #[test]
+    fn the_kind_is_not_the_artist() {
+        assert_eq!(artist_in_text("曲 • いよわ"), "いよわ");
+        assert_eq!(artist_in_text("sanoma • 2.6万回視聴"), "sanoma");
+        assert_eq!(artist_in_text("曲"), "曲");
+        assert_eq!(artist_in_text(""), "");
+    }
+
+    #[test]
     fn a_song_can_stand_in_a_playlist_twice() {
         let row = |video: &str, set: &str| {
             json!({ "musicResponsiveListItemRenderer": {
@@ -3515,7 +3544,10 @@ mod tests {
         ]);
         let mut out = Vec::new();
         parse_playlist_tracks(&page, &mut HashSet::new(), &mut out);
-        let sets: Vec<_> = out.iter().filter_map(|t| t.set_video_id.as_deref()).collect();
+        let sets: Vec<_> = out
+            .iter()
+            .filter_map(|t| t.set_video_id.as_deref())
+            .collect();
         assert_eq!(sets, ["A", "B"]);
     }
 }

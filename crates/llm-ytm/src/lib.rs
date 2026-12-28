@@ -1541,7 +1541,11 @@ impl YtmClient {
         for _ in 0..cookies::PLAYLIST_PAGES {
             let Some(t) = token else { break };
             let Ok(next) = q
-                .continuation::<TrackItem, _>(&t, rustypipe::model::paginator::ContinuationEndpoint::MusicBrowse, visitor)
+                .continuation::<TrackItem, _>(
+                    &t,
+                    rustypipe::model::paginator::ContinuationEndpoint::MusicBrowse,
+                    visitor,
+                )
                 .await
             else {
                 return (out, false);

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -70,7 +71,9 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,7 +102,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /** What a row or card can do. */
-class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit, val sheet: (List<Pair<String, () -> Unit>>) -> Unit = {})
+class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit, val sheet: (List<Pair<String, () -> Unit>>) -> Unit = {}, /** Where several songs can be chosen. */ val choice: Choice? = null)
 
 /** The way a screen's parts come in one after another (rowIn). Read while drawing only. */
 private class Entrance(val clock: State<Float>, val fade: Boolean)
@@ -118,7 +121,7 @@ private fun slot(i: Int, pitch: Dp): Dp = with(LocalDensity.current) { val p = p
 private const val PRESS_MS = 100L
 
 /** A tap in a list, or a long press; the finger may still scroll. */
-fun Modifier.cssPress(key: String, touch: Touch, onLong: () -> Unit, onTap: () -> Unit) = semantics { role = Role.Button; onClick { onTap(); true } }.pointerInput(key) {
+fun Modifier.cssPress(key: String, touch: Touch, onLong: () -> Unit, onTap: () -> Unit, hold: Long = 0) = semantics { role = Role.Button; onClick { onTap(); true } }.pointerInput(key) {
     awaitEachGesture {
         val d = awaitFirstDown()
         var tapped = false; var pressed = false
@@ -134,7 +137,7 @@ fun Modifier.cssPress(key: String, touch: Touch, onLong: () -> Unit, onTap: () -
         }
         val rest = PRESS_MS
         var ended = withTimeoutOrNull(rest, follow)
-        if (ended == null) { press(); ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - rest, follow) }
+        if (ended == null) { press(); ended = withTimeoutOrNull(maxOf(hold, viewConfiguration.longPressTimeoutMillis) - rest, follow) }
         if (tapped && !pressed) press()
         touch.active = null
         if (tapped) onTap() else if (ended == null) {
@@ -171,7 +174,7 @@ private val HintQueue = icon("M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-1v-
 
 @Composable
 private fun Swipe(i: Item, a: Actions, modifier: Modifier, content: @Composable () -> Unit) {
-    if (!i.playable) { Box(modifier) { content() }; return }
+    if (!i.playable || a.choice?.on == true) { Box(modifier) { content() }; return }
     val m = i; val accent = LocalAccent.current; val pal = LocalPalette.current
     var dx by remember { mutableFloatStateOf(0f) }; var shown by remember { mutableStateOf(0) } // -1 queue, 1 next
     var ready by remember { mutableStateOf(false) }
@@ -231,22 +234,22 @@ private val videoHeight: Dp @Composable get() = max(55.52f, 17.53f + lineOf(15f)
 @Composable
 private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
     val pal = LocalPalette.current; val accent = m.accent
-    val video = i.kind == "video"; val current = m.track?.id == i.id
+    val video = i.kind == "video"; val choice = a.choice; val choosing = choice?.on == true; val chosen = choosing && choice!!.has(i); val current = if (choosing) chosen else m.track?.id == i.id
     val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
     Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp)) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }
             .cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else if (current) accent.copy(alpha = .16f) else Color.Transparent, if (current && !active) accent.copy(alpha = .45f) else Color.Transparent)
-            .semantics { contentDescription = "曲 ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(horizontal = 4.dp + hair), verticalAlignment = Alignment.CenterVertically) {
+            .semantics { contentDescription = "曲 ${i.title}" }.cssPress(key, touch, rememberTap { if (choice == null) a.menu(i) else if (!choosing) choice.toggle(i) }, rememberTap { if (choosing) choice!!.toggle(i) else a.open(i) }, if (choice == null) 0 else 650).padding(horizontal = 4.dp + hair), verticalAlignment = Alignment.CenterVertically) {
             if (i.art != null) Art(i.id, i.art, if (video) 64.dp else 44.dp, if (video) 40.dp else 44.dp, if (i.kind == "artist") 22.dp else 8.dp)
             Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
-                CssText(i.title, 15f, if (current) pal.readable(accent) else pal.text, weight = 600)
+                CssText(i.title, 15f, if (current && !choosing) pal.readable(accent) else pal.text, weight = 600)
                 CssText(i.subtitle.ifEmpty { i.kind }, 12.5f, pal.sub, Modifier.padding(top = 2.dp))
             }
             if (!i.playable) Box(Modifier.height((9.52f + lineOf(10f)).dp).cssBox(99.dp, accent.copy(alpha = .14f), accent.copy(alpha = .5f)).padding(horizontal = 8.dp + hair), Alignment.Center) { CssText(KIND[i.kind] ?: i.kind, 10f, pal.readable(accent), spacing = .12f) }
             else SavedMark(m, i, Modifier.padding(start = 2.dp, end = 4.dp))
             if (i.playable && i.duration.isNotEmpty()) CssText(i.duration, 11.5f, pal.sub.copy(alpha = pal.sub.alpha * .78f), Modifier.padding(start = 2.dp))
-            Box(Modifier.padding(start = 16.dp).size(14.dp)) { if (current) NowBars(m.playing, accent, 0.dp, 14.dp) }
-            Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 12.dp))
+            Box(Modifier.padding(start = 16.dp).size(14.dp)) { if (current && !choosing) NowBars(m.playing, accent, 0.dp, 14.dp) }
+            if (choosing) Box(Modifier.padding(start = 12.dp).size(32.dp, 34.dp), Alignment.Center) { Tick(chosen, accent) } else Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 12.dp))
         }
     }
 }
@@ -451,7 +454,7 @@ private val EasePlay = CubicBezierEasing(.45f, 0f, .55f, 1f)
 private fun nameOf(kind: String) = when (kind) { "library" -> "ライブラリ"; "history" -> "履歴"; "stats" -> "統計"; "settings" -> "設定"; "home" -> greeting(); else -> "" }
 
 @Composable
-fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions, onNew: () -> Unit, onManage: () -> Unit, onLogin: () -> Unit, stats: @Composable () -> Unit, extra: @Composable () -> Unit) {
+fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions, onNew: () -> Unit, onManage: () -> Unit, onLogin: () -> Unit, stats: @Composable () -> Unit, onFile: (List<Track>) -> Unit = {}, extra: @Composable () -> Unit) {
     val pal = LocalPalette.current; val accent = m.accent
     val place = b.place; val page = b.page
     val width = met.width - 28.dp; val top = met.safeTop + 52.dp
@@ -464,6 +467,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
         val e = remember(inline) { Entrance(clock.asState(), inline) }
         val scope = rememberCoroutineScope()
         val pull = remember { Pull(scope, dens) { b.refresh() } }
+        val select = remember { SelectState() }
         pull.enabled = place.kind == "home" || place.kind == "library"
         Box(Modifier.fillMaxSize().padding(top = top, bottom = met.safeBottom + 68.dp)) {
             if (pull.enabled) PullMeter(pull, accent, Modifier.align(Alignment.TopCenter))
@@ -482,11 +486,19 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                         itemsIndexed(page.picks, { i, _ -> "pick-$i" }, { _, _ -> "tile" }) { i, item -> Box(Modifier.height(if (i < page.picks.lastIndex) slot(i, 66.52.dp) else 73.52.dp)) { Tile(m, item, "pick-$i", touch, a, Modifier.fillMaxWidth().enter(e, min(i * 45, 400))) } }
                         page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e) }
                     } }
-                    inline -> LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
-                        item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", page, place.item, width, touch, onManage, place.id) { SaveButton(m, place.kind, place.id, page, touch, a.sheet, b) } }
+                    inline -> { val sift = b.sift(place.key); val list = place.kind == "playlist"
+                    // Found songs start at the top, where the keyboard leaves them in sight.
+                    val open = list && sift.open; val keys = if (open) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+                    val seen = if (!list || page == null) page else remember(page, b.gone, sift.sign) { page.with(b.shown(page, place), page.more) }
+                    val a = if (!list) a else { val buzz = LocalHapticFeedback.current; remember(a, sift) { Actions(a.open, a.menu, a.next, a.queue, a.sheet, Choice(sift, { b.spot(place.id, it) }) { buzz.performHapticFeedback(HapticFeedbackType.LongPress) }) } }
+                    if (list) DisposableEffect(sift) { onDispose { sift.settle() } }
+                    if (list && sift.arranging && page != null) ArrangeList(m, b, sift, seen!!, touch)
+                    else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (open) 14.dp else 53.dp, 16.dp, 84.dp + keys + if (sift.chosen.isEmpty()) 0.dp else CHOOSE_BAR), flingBehavior = rememberGlide(), overscrollEffect = null) {
+                        if (!open) item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", seen, place.item, width, touch, onManage, place.id) { SaveButton(m, place.kind, place.id, page, touch, a.sheet, b) } }
+                        if (list && page != null && page.sections.sumOf { it.items.size } > 1) item("sift", "sift") { SiftBar(m, sift, page.title, seen!!, if (m.account != null) bare(place.id) else "", select, touch) { b.list(place.key).requestScrollToItem(0) } }
                         if (page == null) item("bones") { Bones(6) }
-                        page?.sections?.forEachIndexed { i, s -> section(m, s, "s$i", false, place.kind == "artist", width, 20.dp, touch, a, e) }
-                    }
+                        seen?.sections?.forEachIndexed { i, s -> section(m, s, "s$i", false, place.kind == "artist", width, 20.dp, touch, a, e) }
+                    } }
                     else -> Column(Modifier.fillMaxSize().padding(top = 51.dp)) {
                         CssText(nameOf(place.kind), 22f, pal.text, Modifier.padding(start = 12.dp, bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
                         if (place.kind == "library" && page != null) Chips(listOf("all" to "すべて", "playlist" to "プレイリスト", "album" to "アルバム", "artist" to "アーティスト", "song" to "曲").let { l -> if (m.saves?.all.isNullOrEmpty()) l else l.take(1) + ("saved" to "保存済み") + l.drop(1) }, b.chip, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth(), { Chip("＋ 新規プレイリスト", false, accent, touch, onTap = onNew) }) { b.chip = it; b.list(place.key).requestScrollToItem(0) }
@@ -502,6 +514,8 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     }
                 }
             }
+            if (place.kind == "playlist" && page != null) ChooseBars(m, b, b.sift(place.key), page, touch, onFile)
+            SelectMenu(select, touch, accent)
         }
     }
 }

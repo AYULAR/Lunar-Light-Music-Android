@@ -92,6 +92,10 @@ fn fail(e: impl ToString) -> Value {
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
+fn video_ids(a: &Value) -> Vec<String> {
+    let all = a["videoIds"].as_array().into_iter().flatten();
+    all.filter_map(|v| v.as_str()).filter(|v| is_valid_video_id(v)).map(String::from).collect()
+}
 fn page(p: Value) -> Value {
     json!({ "ok": true, "page": p })
 }
@@ -105,7 +109,12 @@ fn songs(p: &[Track]) -> Vec<Value> {
     p.iter().map(track_to_js_item).collect()
 }
 fn playlist_items(tracks: &[YtmPlaylistTrack], bare: &str) -> Vec<Value> {
-    tracks.iter().map(|t| listed(&t.track, bare)).collect()
+    let item = |t: &YtmPlaylistTrack| {
+        let mut v = listed(&t.track, bare);
+        v["setVideoId"] = json!(t.set_video_id);
+        v
+    };
+    tracks.iter().map(item).collect()
 }
 fn playlist_secs(tracks: &[YtmPlaylistTrack]) -> u64 {
     tracks.iter().filter_map(|t| t.track.duration_secs).sum()
@@ -289,27 +298,45 @@ impl Lunar {
                     Err(e) => fail(e),
                 },
             },
+            "playlists_for" => match self.client() {
+                None => fail(LOGIN_NEEDED),
+                Some(c) => match self.rt.block_on(c.fetch_playlists_for(&video_ids(a))) {
+                    Ok(items) => json!({ "ok": true, "items": items }),
+                    Err(e) => fail(e),
+                },
+            },
             "playlist_create" => self.create(a),
             "playlist_add" | "playlist_remove" => {
-                let ids: Vec<String> = a["videoIds"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str())
-                    .filter(|v| is_valid_video_id(v))
-                    .map(String::from)
-                    .collect();
+                let ids = video_ids(a);
                 if id.is_empty() || ids.is_empty() {
                     return fail("対象が不正です");
                 }
                 let add = cmd == "playlist_add";
+                // Which places in the list, when the page has said it for all of them.
+                let entries: Vec<(String, String)> = a["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| (text(e, "setVideoId").to_string(), text(e, "id").to_string()))
+                    .filter(|(set, _)| !set.is_empty())
+                    .collect();
                 self.edit(|c| async move {
                     if add {
                         c.add_videos_to_playlist(id, &ids).await
+                    } else if entries.len() == ids.len() {
+                        c.remove_playlist_entries(id, &entries).await
                     } else {
                         c.remove_videos_from_playlist(id, &ids).await
                     }
                 })
+            }
+            "playlist_move" => {
+                let (set, before) = (text(a, "setVideoId"), text(a, "before"));
+                if id.is_empty() || set.is_empty() {
+                    return fail("対象が不正です");
+                }
+                let before = Some(before).filter(|b| !b.is_empty());
+                self.edit(|c| async move { c.move_playlist_entry(id, set, before).await })
             }
             "playlist_rename" | "playlist_describe" | "playlist_delete" | "playlist_keep" => {
                 let title = text(a, "title").trim();
@@ -703,31 +730,44 @@ impl Lunar {
         };
         let items: Vec<Value> = p.tracks.iter().map(|t| listed(t, bare)).collect();
         let secs = p.tracks.iter().filter_map(|t| t.duration_secs).sum();
-        let subtitle = playlist_subtitle(&p.author.unwrap_or_default(), items.len(), secs);
-        page(json!({ "title": p.name, "subtitle": subtitle, "kind": "playlist",
-            "thumbnail": p.thumbnail_url, "sections": [{ "title": "収録曲", "items": items }] }))
+        let author = p.author.unwrap_or_default();
+        let subtitle = match p.more {
+            Some(_) => author.clone(),
+            None => playlist_subtitle(&author, items.len(), secs),
+        };
+        let mut v = json!({ "title": p.name, "subtitle": subtitle, "kind": "playlist",
+            "thumbnail": p.thumbnail_url, "sections": [{ "title": "収録曲", "items": items }] });
+        if let Some((token, visitor)) = p.more {
+            v["more"] = json!({ "token": token, "visitor": visitor, "public": true,
+                "secs": secs, "subtitle": author });
+        }
+        page(v)
     }
 
     /// What a long playlist holds after its first page; `more` is what that page said.
     async fn playlist_rest(&self, a: &Value) -> Value {
-        let Some(c) = self.client() else {
-            return json!({ "ok": false });
-        };
-        let mut seen: HashSet<String> = a["seen"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(String::from))
-            .collect();
-        let shown = seen.len();
+        let shown = a["shown"].as_u64().unwrap_or(0) as usize;
+        let bare = bare_playlist_id(text(a, "id"));
         let more = &a["more"];
-        let (tracks, complete) =
-            c.fetch_playlist_rest(text(more, "token").to_string(), &mut seen).await;
-        let items = playlist_items(&tracks, bare_playlist_id(text(a, "id")));
+        let token = text(more, "token");
+        let (items, secs, complete) = if more["public"] == true {
+            let visitor = more["visitor"].as_str();
+            let (tracks, complete) = self.ytm.fetch_playlist_detail_rest(token, visitor).await;
+            let items: Vec<Value> = tracks.iter().map(|t| listed(t, bare)).collect();
+            let secs: u64 = tracks.iter().filter_map(|t| t.duration_secs).sum();
+            (items, secs, complete)
+        } else {
+            let Some(c) = self.client() else {
+                return fail(LOGIN_NEEDED);
+            };
+            let mut seen = HashSet::new();
+            let (tracks, complete) = c.fetch_playlist_rest(token.to_string(), &mut seen).await;
+            (playlist_items(&tracks, bare), playlist_secs(&tracks), complete)
+        };
         let subtitle = playlist_subtitle(
             text(more, "subtitle"),
             shown + items.len(),
-            more["secs"].as_u64().unwrap_or(0) + playlist_secs(&tracks),
+            more["secs"].as_u64().unwrap_or(0) + secs,
         );
         json!({ "ok": true, "complete": complete, "items": items, "subtitle": subtitle })
     }

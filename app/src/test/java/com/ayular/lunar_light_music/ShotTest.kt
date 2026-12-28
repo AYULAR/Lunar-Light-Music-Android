@@ -55,7 +55,7 @@ class OverlayShotTest : Shots() {
     private fun extras(light: Boolean) { val c = if (light) "light" else "dark"; val s = Stage(rule, light = light, track = 1)
         rule.runOnIdle { val t = s.m.tracks; s.m.playlists.addAll(listOf(Playlist("1", "夜に聴く", "", "PRIVATE", listOf(t[3])), Playlist("2", "おきにいり", "", "PRIVATE", listOf(t[4])), Playlist("3", "New playlist", "", "PRIVATE", emptyList()))) }
         tap("プレイリストに追加"); s.settle(1500); s.shot("picker-$c"); boxes("picker")
-        tap("新しいプレイリストを作成"); s.settle(); rule.onNodeWithContentDescription("プレイリスト名").fetchSemanticsNode(); rule.runOnIdle { s.blur() }; s.settle(100); s.shot("create-$c"); boxes("create"); tap("公開設定"); s.settle(); s.shot("select-$c"); boxes("select") }
+        tap("＋ 新規"); s.settle(); rule.onNodeWithContentDescription("プレイリスト名").fetchSemanticsNode(); rule.runOnIdle { s.blur() }; s.settle(100); s.shot("create-$c"); boxes("create"); tap("公開設定"); s.settle(); s.shot("select-$c"); boxes("select") }
     @Test fun pickerDark() = extras(false)
     @Test fun pickerLight() = extras(true)
     private fun sheets(light: Boolean) { val c = if (light) "light" else "dark"; val s = Stage(rule, light = light, track = 1)

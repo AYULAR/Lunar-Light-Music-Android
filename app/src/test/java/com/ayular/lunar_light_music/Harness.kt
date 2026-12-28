@@ -76,7 +76,7 @@ class Stage(private val rule: ComposeContentTestRule, light: Boolean = false, tr
             catalog = FakeCatalog(DemoCatalog(ApplicationProvider.getApplicationContext(), m)); nav = Browse(scope!!, catalog) { l -> if (l != null) recent = l; recent }
             ready = true
         }
-        rule.waitUntil(20_000) { m.cover != null && m.backdrop != null }
+        rule.waitUntil(60_000) { m.cover != null && m.backdrop != null } // The first test of a process warms everything up, which takes long on a busy computer.
         rule.runOnIdle { m.showProgress(true) }
         settle()
     }

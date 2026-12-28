@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -37,7 +39,7 @@ class Page(val kind: String, val title: String, val subtitle: String = "", val d
     /** Without a login only the first hundred or so of a playlist come, and nothing says so. */
     val whole get() = more == null && (kind != "playlist" || sections.sumOf { it.items.size } < 90)
     fun here() = Page(kind, title, subtitle, description, art, owned, picks, sections, null, true)
-    fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more)
+    fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more, local)
 }
 class Found(val songs: List<Item>, val videos: List<Item>, val albums: List<Item>, val artists: List<Item>, val playlists: List<Item>, val more: Boolean = false) {
     val total get() = songs.size + videos.size + albums.size + artists.size + playlists.size
@@ -179,7 +181,8 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
         }
         val kept = if (again) null else pages[p.key]; val keep = catalog.keeps(p.kind)
         page = kept?.page; if (kept == null) entrance++
-        if (kept != null && keep != null && now() - kept.at < keep) return
+        // Left before all of a long list was there: the rest is still wanted.
+        if (kept != null && keep != null && now() - kept.at < keep && (p.kind == "home" || kept.page.more == null)) return
         job = scope.launch {
             try {
                 if (kept == null && !again) page = catalog.kept(p.kind, p.id)
@@ -187,9 +190,51 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
                 if (keep != null) keepPage(p, got)
                 // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
                 val l = list(p.key); if (page == null || !l.isScrollInProgress && l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) page = got
-                if (p.kind != "home" && got.more != null) { got = catalog.more(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
+                if (p.kind != "home" && got.more != null) { got = whole(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
             } catch (e: IOException) { if (page == null) { needsLogin = e is LoginNeeded; error = e.message ?: "不明なエラー" } }
         }
+    }
+    private var ending: Pair<Page, Deferred<Result<Page>>>? = null
+    /** All of a long list. Fetched once for the screen and the queue, and to its end even if the screen is left. */
+    private suspend fun whole(p: Page, id: String): Page {
+        val d = ending?.takeIf { it.first === p }?.second ?: scope.async { try { Result.success(catalog.more(p, id)) } catch (e: IOException) { Result.failure(e) } }.also { ending = p to it }
+        return d.await().getOrThrow()
+    }
+    /** The songs of the list on screen, if it is this one. */
+    fun listed(list: String): Listed? {
+        val at = place; val p = page ?: return null
+        if (at.kind != "playlist" && at.kind != "album" || bare(at.id) != list) return null
+        val s = sift(at.key); val q = s.query; val o = s.order
+        fun Page.songs() = shown(this, at, q, o).flatMap { it.items }.mapNotNull { it.track }
+        return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } }, s.sign)
+    }
+    /** The songs of a playlist that is not open. */
+    suspend fun songsOf(i: Item): Listed {
+        val at = Place(i.kind, i.id, i)
+        val p = pages[at.key]?.page ?: catalog.page(i.kind, i.id, i).also { pages[at.key] = Kept(it, now()) }
+        fun Page.songs() = shown(this, at, "", Order.Own).flatMap { it.items }.mapNotNull { it.track }
+        return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } })
+    }
+
+    // ---- what is looked for in a playlist, and what was just taken out of it ----
+    private val sifts = HashMap<String, Sift>()
+    fun sift(key: String = place.key) = sifts.getOrPut(key) { Sift() }
+    var gone by mutableStateOf(emptySet<String>()); private set
+    fun spot(list: String, t: Track) = t.known("setVideoId").ifEmpty { "${bare(list)}/${t.id}" }
+    /** Takes songs off the screen, or puts them back. */
+    fun veil(list: String, l: List<Track>, on: Boolean) { val s = l.map { spot(list, it) }.toSet(); gone = if (on) gone + s else gone - s }
+    /** They are out of the playlist for good. A place that YouTube Music has named never comes back; a song may. */
+    fun removed(list: String, l: List<Track>) { if (l.any { it.known("setVideoId").isEmpty() }) { pages.keys.removeAll { it.startsWith("playlist:") }; scope.launch { if (place.kind == "playlist") refresh(); veil(list, l, false) } } }
+    /** Puts a song of the open playlist before another, or at its end. */
+    fun moved(i: Item, before: Item?) {
+        val p = page ?: return; val s = p.sections.firstOrNull { i in it.items } ?: return
+        val l = s.items - i; val at = if (before == null) l.size else l.indexOf(before); if (at < 0) return
+        val n = p.with(p.sections.map { if (it === s) Section(s.title, l.take(at) + i + l.drop(at)) else it }, p.more)
+        page = n; pages[place.key]?.let { pages[place.key] = Kept(n, it.at) }
+    }
+    fun shown(p: Page, at: Place = place, query: String = sift(at.key).query, order: Order = sift(at.key).order): List<Section> {
+        if (at.kind != "playlist") return p.sections
+        return p.sections.map { s -> Section(s.title, sift(at.key).view(if (gone.isEmpty()) s.items else s.items.filter { i -> i.track == null || spot(at.id, i.track) !in gone }, query, order)) }
     }
     private var moreJob: Job? = null
     /** The end of the home screen is near. */

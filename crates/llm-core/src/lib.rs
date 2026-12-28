@@ -985,6 +985,8 @@ pub struct PlaylistDetail {
     pub track_count: Option<u64>,
     pub thumbnail_url: Option<String>,
     pub tracks: Vec<Track>,
+    /// What to ask for the tracks after these, and the visitor to ask as.
+    pub more: Option<(String, Option<String>)>,
 }
 
 /// A single timestamped lyric line.

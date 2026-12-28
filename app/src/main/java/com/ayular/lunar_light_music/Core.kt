@@ -57,6 +57,7 @@ class Core private constructor(app: Context, intent: Intent) {
         browse = Browse(scope, if (net == null) DemoCatalog(app, model) else RemoteCatalog(net, saves) { offline(app) }) { l -> if (l != null) prefs.edit().putString("recent", l.joinToString("\n")).apply(); prefs.getString("recent", null)?.split("\n")?.filter { it.isNotEmpty() }.orEmpty() }
         if (model.track == null && set.on("resumePlayback")) (prefs.getString("lastInfo", null)?.takeIf { !demo }?.let { trackOf(org.json.JSONObject(it)) } ?: prefs.getString("last", null)?.let { id -> model.tracks.firstOrNull { it.id == id } })?.let { model.resume(it, prefs.getFloat("lastAt", 0f).toDouble(), model.account?.let { a -> { a.lastTime() } }) }
             ?: model.account?.let { a -> scope.launch { a.lastTime()?.let { l -> if (model.track == null) model.resume(l.track, l.at) { l } } } }
+        model.listed = browse::listed; model.songsOf = browse::songsOf; model.veil = browse::veil; model.removed = browse::removed; model.refiled = { browse.renew("playlist") }
         model.onListChanged = { id -> saves?.find("playlist", id)?.let { s -> scope.launch { kotlinx.coroutines.delay(4000); browse.whole(s.item) {} } } }
         browse.keepSearches = { set.on("recordSearchHistory") }; browse.showLately = { set.on("showRecentPlays") }
         val saved = model.onPlaylists; model.onPlaylists = { saved(); if (demo) browse.forget("library") else { browse.renew("library"); browse.renew("playlist")

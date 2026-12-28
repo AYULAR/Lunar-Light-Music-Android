@@ -142,12 +142,13 @@ class Place(val kind: String, val id: String = "", val item: Item? = null, val q
 @Stable
 class Browse(private val scope: CoroutineScope, private val catalog: Catalog, private val recentStore: (List<String>?) -> List<String>) {
     var place by mutableStateOf(Place("home")); private set
-    private val behind = mutableStateListOf<Place>(); private val ahead = mutableStateListOf<Place>()
-    val canBack get() = behind.isNotEmpty(); val canForward get() = ahead.isNotEmpty()
+    private val behind = mutableStateListOf<Place>()
+    val canBack get() = behind.isNotEmpty()
     var page by mutableStateOf<Page?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var found by mutableStateOf<Found?>(null); private set
-    var chip by mutableStateOf("all")
+    /** What the library shows: its playlists first. */
+    var chip by mutableStateOf("playlist")
     /** Changes with every screen that should come in with its little animation. */
     var entrance by mutableStateOf(0); private set
     /** The page is only there for those who are signed in. */
@@ -188,6 +189,7 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
                 if (kept == null && !again) page = catalog.kept(p.kind, p.id)
                 var got = catalog.page(p.kind, p.id, p.item)
                 if (keep != null) keepPage(p, got)
+                if (p.kind == "library" && got.local && chip == "playlist") chip = "all" // Without a connection, everything that is on the phone.
                 // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
                 val l = list(p.key); if (page == null || !l.isScrollInProgress && l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) page = got
                 if (p.kind != "home" && got.more != null) { got = whole(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
@@ -251,10 +253,9 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     /** Loads the screen again without taking it away; the pull at the top. */
     suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); keepPage(p, got); page = got } } catch (_: IOException) { } }
 
-    fun open(p: Place) { behind.add(place); ahead.clear(); if (p.kind != place.kind) chip = "all"; load(p) }
+    fun open(p: Place) { behind.add(place); if (p.kind == "library" && place.kind != "library" && chip != "playlist") { chip = "playlist"; list(p.key).requestScrollToItem(0) }; load(p) }
     fun open(i: Item) = open(Place(i.kind, i.id, i))
-    fun back() { if (behind.isNotEmpty()) { ahead.add(place); load(behind.removeAt(behind.lastIndex)) } }
-    fun forward() { if (ahead.isNotEmpty()) { behind.add(place); load(ahead.removeAt(ahead.lastIndex)) } }
+    fun back() { if (behind.isNotEmpty()) load(behind.removeAt(behind.lastIndex)) }
 
     /** What the settings allow to be kept and shown. */
     var keepSearches: () -> Boolean = { true }; var showLately: () -> Boolean = { true }

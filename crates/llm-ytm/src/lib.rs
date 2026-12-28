@@ -1658,31 +1658,18 @@ impl YtmClient {
         }
 
         // 3. If exact match returned nothing, try LRCLIB search
+        let secs = duration_secs.filter(|&d| d > 0);
+        let mut other_length = None;
         if data.synced.is_empty()
             && (more_sources || data.plain.is_empty())
             && !title.trim().is_empty()
         {
-            let search_q = if artist.trim().is_empty() {
-                title.to_string()
-            } else {
-                format!("{} {}", title, artist)
-            };
-            if let Ok(resp) = self
-                .http
-                .get("https://lrclib.net/api/search")
-                .query(&[("q", search_q)])
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(list) = resp.json::<Vec<lyrics::LrcLibSong>>().await {
-                        if let Some(best) = list
-                            .into_iter()
-                            .find(|r| r.synced_lyrics.as_ref().is_some_and(|s| !s.is_empty()))
-                        {
-                            Self::apply_lrclib(&mut data, best);
-                        }
-                    }
+            let query = format!("{title} {artist}");
+            if let Ok(songs) = lyrics::search_lrclib(&self.http, "q", query.trim()).await {
+                match lyrics::pick_recording(&songs, title, artist, secs) {
+                    Some((song, true)) => Self::apply_lrclib(&mut data, song),
+                    Some((song, false)) => other_length = Some(song),
+                    None => {}
                 }
             }
         }
@@ -1715,7 +1702,13 @@ impl YtmClient {
             }
         }
 
-        // 6. Fallback to YouTube Music plain lyrics if needed
+        // 6. The song in another length: its times are off, mostly by the same amount
+        // all along, which the user can correct
+        if let Some(song) = other_length.filter(|_| data.synced.is_empty()) {
+            Self::apply_lrclib(&mut data, song);
+        }
+
+        // 7. Fallback to YouTube Music plain lyrics if needed
         if data.synced.is_empty() && data.plain.is_empty() {
             if ytm_lyrics_id.is_none() && !more_sources {
                 ytm_lyrics_id = self.ytm_lyrics_id(video_id).await;

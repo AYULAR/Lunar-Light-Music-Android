@@ -277,18 +277,19 @@ private fun Lyrics(m: PlayerModel, met: Metrics, touch: Touch, onSearch: () -> U
             .glass(words, 10.dp, 14.dp, if (pal.light) Color(0xFFF7F5FC) else Color(0xFF151420), if (pal.light) rgba(252, 251, 255, .74f) else rgba(18, 16, 28, .76f), if (pal.light) ink(.12f) else white(.1f), local = true)
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(horizontal = 10.dp + hair, vertical = 6.dp + hair), Between, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             Box(Modifier.drawBehind { drawRoundRect(if (pal.light) ink(.07f) else white(.07f), cornerRadius = CornerRadius(size.height / 2)) }.padding(horizontal = 8.dp, vertical = 2.dp)) { CssText(if (timed) "同期歌詞" else "テキスト歌詞", 11f, if (pal.light) pal.text else pal.sub, spacing = .04f) }
-            if (timed) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SmallButton("−0.25s", touch, accent) { m.nudgeLyrics(-.25) }
-                val off = m.track?.let { m.lyricOffsets[it.id] } ?: 0.0
-                SmallButton(if (abs(off) < 1e-4) "±0.00s" else "%+.2fs".format(java.util.Locale.ROOT, off).replace('-', '-'), touch, accent, Modifier.widthIn(min = 52.dp)) { m.nudgeLyrics(null) }
-                SmallButton("+0.25s", touch, accent) { m.nudgeLyrics(.25) }
-            }
             if (timed) SmallButton("現在位置へ", touch, accent) { byHand = -4000L; scope.launch { scroll.glideTo(target(m.lyricIndex), density) } }
             SmallButton("コピー", touch, accent) {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌詞", lines.joinToString("\n") { it.text }))
                 m.showToast(ToastInfo("歌詞をコピーしました", m.track?.title.orEmpty(), null, false))
             }
             SmallButton("歌詞を検索", touch, accent) { onSearch() }
+            // Large steps outside, fine ones next to the value.
+            if (timed) Row(Modifier.fillMaxWidth(), Between, Alignment.CenterVertically) {
+                val off = m.track?.let { m.lyricOffsets[it.id] } ?: 0.0
+                for ((by, name) in listOf(-5.0 to "−5", -1.0 to "−1", -.25 to "−0.25")) SmallButton(name, touch, accent, Modifier.widthIn(min = 34.dp)) { m.nudgeLyrics(by) }
+                SmallButton(if (abs(off) < 1e-4) "±0.00s" else "%+.2fs".format(java.util.Locale.ROOT, off).replace('-', '−'), touch, accent, Modifier.widthIn(min = 64.dp)) { m.nudgeLyrics(null) }
+                for ((by, name) in listOf(.25 to "+0.25", 1.0 to "+1", 5.0 to "+5")) SmallButton(name, touch, accent, Modifier.widthIn(min = 34.dp)) { m.nudgeLyrics(by) }
+            }
         }
     }
 }

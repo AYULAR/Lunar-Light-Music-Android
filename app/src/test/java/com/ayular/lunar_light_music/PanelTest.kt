@@ -67,10 +67,12 @@ class PanelTest {
 
     @Test fun lyrics() { val s = Stage(rule, track = 1); tap(275f, 813f); s.settle(1500); assertEquals(6, s.m.lyricIndex)
         tap(206f, 654f); s.settle(1500); assertEquals(listOf("seek 35.0"), s.sound.log); assertEquals(7, s.m.lyricIndex)
-        tap(255f, 298f); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); assertEquals("a later offset brings the line back", 6, s.m.lyricIndex)
-        repeat(30) { tap(255f, 298f); s.settle(60) }; assertEquals(5.0, s.m.lyricOffsets["demo-harbor"]!!, 1e-9)
-        tap(200f, 298f); s.settle(400); assertTrue(s.m.lyricOffsets.isEmpty())
-        tap(53f, 326f); s.settle(300); assertEquals("歌詞をコピーしました", s.m.toast!!.let { it.toString() + "歌詞をコピーしました" }.takeLast(10)) }
+        press("+0.25"); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); assertEquals("a later offset brings the line back", 6, s.m.lyricIndex)
+        press("+5"); press("+1"); press("−0.25"); s.settle(400); assertEquals(6.0, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); assertTrue(shown("+6.00s"))
+        repeat(14) { press("+5"); s.settle(60) }; assertEquals(60.0, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); s.shot("lyrics-shift")
+        press("+60.00s"); s.settle(400); assertTrue(s.m.lyricOffsets.isEmpty())
+        repeat(14) { press("−5"); s.settle(60) }; press("−1"); s.settle(400); assertEquals(-60.0, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); press("−60.00s"); s.settle(400)
+        press("コピー"); s.settle(300); assertEquals("歌詞をコピーしました", s.m.toast!!.let { it.toString() + "歌詞をコピーしました" }.takeLast(10)) }
 
     private fun press(label: String, n: Int = 0) = rule.onAllNodes(hasContentDescription(label))[n].performTouchInput { down(center); advanceEventTime(60); up() }
 
@@ -86,7 +88,7 @@ class PanelTest {
     /** How far beside a small button a finger still counts. */
     @Test fun smallButtonsReachOut() { val s = Stage(rule, track = 1); tap(275f, 813f); s.settle(1500)
         fun near(label: String, dy: Float) = rule.onAllNodes(hasContentDescription(label))[0].performTouchInput { down(Offset(center.x, center.y + dy * dp)); advanceEventTime(60); up() }
-        near("+0.25s", 19f); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"] ?: 0.0, 1e-9); near("−0.25s", -15f); s.settle(400); assertTrue(s.m.lyricOffsets.isEmpty()); assertTrue(s.sound.log.isEmpty()) }
+        near("+0.25", 19f); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"] ?: 0.0, 1e-9); near("−0.25", -15f); s.settle(400); assertTrue(s.m.lyricOffsets.isEmpty()); assertTrue(s.sound.log.isEmpty()) }
 
     @Test fun moveFrontAndPast() { val s = Stage(rule, track = 2); tap(205f, 813f); s.settle(600)
         rule.runOnIdle { s.m.moveFront(s.m.queue[4]) }; assertEquals(listOf("moonlit", "harbor", "paper", "snow", "neon"), s.order())

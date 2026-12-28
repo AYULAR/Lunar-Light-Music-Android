@@ -21,6 +21,9 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(12);
 const SAME_LENGTH_SECS: f64 = 5.0;
 /// Up to here it is likely the same song with another intro or ending.
 const NEAR_LENGTH_SECS: f64 = 20.0;
+/// Up to here a video may only have a longer opening than the song. Beyond it, times
+/// of the other recording are of no use.
+const OTHER_LENGTH_SECS: f64 = 60.0;
 
 /// How KuGou's credit lines start.
 const CREDITS: &[&str] = &["作詞", "作曲", "編曲", "作词", "编曲", "詞:", "曲:"];
@@ -219,6 +222,16 @@ impl LrcLibSong {
     fn has_times(&self) -> bool {
         self.synced_lyrics.as_ref().is_some_and(|s| !s.is_empty())
     }
+
+    fn without_times(mut self) -> Self {
+        if self.plain_lyrics.as_ref().is_none_or(|p| p.is_empty()) {
+            let lines = parse_lrc(self.synced_lyrics.as_deref().unwrap_or_default());
+            let text: Vec<String> = lines.into_iter().map(|l| l.text).collect();
+            self.plain_lyrics = Some(text.join("\n"));
+        }
+        self.synced_lyrics = None;
+        self
+    }
 }
 
 /// `key` is `q` for anything, or `track_name` for names only.
@@ -242,6 +255,47 @@ pub(crate) async fn search_lrclib(
         .json()
         .await
         .map_err(|e| format!("歌詞の検索結果を読めませんでした: {e}"))
+}
+
+/// The timed lyrics from a search that fit this recording best, and whether they are for
+/// one of the same length; only the words when the lengths are far apart. A song is there many times over: the album's, the video's with
+/// its longer opening, live ones. Each has times of its own.
+pub(crate) fn pick_recording(
+    songs: &[LrcLibSong],
+    title: &str,
+    artist: &str,
+    duration_secs: Option<u64>,
+) -> Option<(LrcLibSong, bool)> {
+    let names: Vec<String> = song_names(title, artist)
+        .iter()
+        .map(|n| normalize(n))
+        .chain([normalize(title)])
+        .collect();
+    let artist = normalize(artist);
+    let timed = songs.iter().filter(|s| {
+        let name = normalize(&s.track_name);
+        s.has_times() && names.iter().any(|n| overlaps(n, &name))
+    });
+    let Some(secs) = duration_secs else {
+        return timed.into_iter().next().map(|s| (s.clone(), false));
+    };
+    let (diff, song) = timed
+        .filter_map(|s| Some(((s.duration? - secs as f64).abs(), s)))
+        .filter(|(diff, s)| {
+            *diff <= SAME_LENGTH_SECS || overlaps(&normalize(&s.artist_name), &artist)
+        })
+        .min_by(|a, b| {
+            let rank = |x: &(f64, &LrcLibSong)| {
+                let same_artist = overlaps(&normalize(&x.1.artist_name), &artist);
+                (x.0 > SAME_LENGTH_SECS, !same_artist)
+            };
+            rank(a).cmp(&rank(b)).then(a.0.total_cmp(&b.0))
+        })?;
+    let mut song = song.clone();
+    if diff > OTHER_LENGTH_SECS {
+        song = song.without_times();
+    }
+    Some((song, diff <= SAME_LENGTH_SECS))
 }
 
 /// Lyrics of the song that a video title names: a cover has the words of the original.
@@ -289,20 +343,14 @@ fn pick_original(
                 |x: &(f64, bool, &LrcLibSong)| (!x.1, x.0 > SAME_LENGTH_SECS, !x.2.has_times());
             rank(a).cmp(&rank(b)).then(a.0.total_cmp(&b.0))
         })?;
-    let mut song = song.clone();
+    let song = song.clone();
     if diff <= SAME_LENGTH_SECS {
         return Some(song);
     }
     if !named && !(is_cover(title) && diff <= NEAR_LENGTH_SECS) {
         return None;
     }
-    if song.plain_lyrics.as_ref().is_none_or(|p| p.is_empty()) {
-        let lines = parse_lrc(song.synced_lyrics.as_deref().unwrap_or_default());
-        let text: Vec<String> = lines.into_iter().map(|l| l.text).collect();
-        song.plain_lyrics = Some(text.join("\n"));
-    }
-    song.synced_lyrics = None;
-    Some(song)
+    Some(song.without_times())
 }
 
 fn overlaps(a: &str, b: &str) -> bool {
@@ -430,6 +478,30 @@ mod tests {
             synced_lyrics: Some("[00:01.00]a\n[00:02.00]b".into()),
             plain_lyrics: None,
         }
+    }
+
+    #[test]
+    fn a_search_gives_the_recording_of_the_same_length() {
+        let songs = [
+            lrc("アイドル", "YOASOBI", 226.0),
+            lrc("アイドル", "YOASOBI", 214.0),
+            lrc("アイドル", "Someone Else", 213.0),
+            lrc("アイドル", "Someone Else", 260.0),
+            lrc("別の曲", "YOASOBI", 240.0),
+        ];
+        let pick = |title: &str, secs| {
+            pick_recording(&songs, title, "YOASOBI", secs)
+                .map(|(s, same)| (s.duration.unwrap(), same))
+        };
+        assert_eq!(pick("アイドル", Some(213)), Some((214.0, true)));
+        assert_eq!(pick("アイドル - Idol", Some(225)), Some((226.0, true)));
+        // Another length only of the same singer, and without times when it is far off.
+        assert_eq!(pick("アイドル", Some(250)), Some((226.0, false)));
+        let (far, same) = pick_recording(&songs, "アイドル", "YOASOBI", Some(400)).unwrap();
+        assert!(!same && !far.has_times());
+        assert_eq!(far.plain_lyrics.as_deref(), Some("a\nb"));
+        assert_eq!(pick("アイドル", None), Some((226.0, false)));
+        assert_eq!(pick("違う", Some(240)), None);
     }
 
     #[test]

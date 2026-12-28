@@ -24,7 +24,9 @@ pub struct LyricsCache {
 
 impl LyricsCache {
     pub fn new(dir: PathBuf) -> Self {
-        let found = dir.join("found");
+        // Up to 0.4.0 "found" also got lyrics of recordings with another length.
+        let _ = std::fs::remove_dir_all(dir.join("found"));
+        let found = dir.join("fitting");
         if std::fs::create_dir_all(&found).is_ok() {
             // Up to 0.2.10 these were kept in `dir` itself, some of them for the wrong song.
             for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -97,8 +99,8 @@ impl LyricsCache {
         }
     }
 
-    /// The stored lyrics, or what `fetch` finds, which is stored when it is `ok`.
-    pub async fn get_or_fetch<F>(&self, id: &str, fetch: F) -> Value
+    /// The stored lyrics, or what `fetch` finds, which is stored when it is `ok` and `keep`.
+    pub async fn get_or_fetch<F>(&self, id: &str, keep: bool, fetch: F) -> Value
     where
         F: std::future::Future<Output = Value>,
     {
@@ -108,7 +110,7 @@ impl LyricsCache {
             Some(found) => found,
             None => {
                 let value = fetch.await;
-                if value["ok"] == true {
+                if keep && value["ok"] == true {
                     self.put(id, &value);
                 }
                 value

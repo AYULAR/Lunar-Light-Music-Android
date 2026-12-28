@@ -37,7 +37,7 @@ class Saved(val kind: String, val id: String, val info: JSONObject, val ids: Lis
 /** Music that stays until it is taken away again, to be heard without a connection. Unlike the cache, Android and the size limit leave it alone. */
 @Stable
 class Saves(private val dir: File, private val read: () -> DataSource, private val ask: (String, JSONObject) -> JSONObject, private val offline: () -> Boolean = { false }) {
-    private val audio = File(dir, "audio"); private val pages = File(dir, "pages"); private val words = File(dir, "lyrics"); private val index = File(dir, "index.json")
+    private val audio = File(dir, "audio"); private val pages = File(dir, "pages"); private val words = File(dir, "words"); private val index = File(dir, "index.json")
     /** The newest first. */
     var all by mutableStateOf(emptyList<Saved>()); private set
     /** Songs that are there as a whole. */
@@ -86,7 +86,9 @@ class Saves(private val dir: File, private val read: () -> DataSource, private v
         val s = all.firstOrNull { it.kind != "song" && it.id == bare(id) }
         return if (s != null) page(s.kind, s.id)?.let(::songsOf).orEmpty().map(::trackOf).filter { it.id in done } else if (id.isEmpty()) all.filter { it.kind == "song" && it.id in done }.mapNotNull { it.item.track } else emptyList()
     }
-    fun lyrics(id: String): JSONObject? = File(words, id).takeIf { ID.matches(id) && it.length() > 0 }?.let { f -> runCatching { JSONObject(f.readText()) }.getOrNull() }
+    /** Up to 0.4.0 these could be of a recording with another length. They serve until they are looked for again. */
+    private val oldWords = File(dir, "lyrics")
+    fun lyrics(id: String): JSONObject? = File(words, id).let { if (it.exists()) it else File(oldWords, id) }.takeIf { ID.matches(id) && it.length() > 0 }?.let { f -> runCatching { JSONObject(f.readText()) }.getOrNull() }
     /** Songs, pictures and texts together. */
     fun bytes() = if (dir.exists()) dir.walk().filter { it.isFile }.sumOf { it.length() } else 0L
 
@@ -121,7 +123,7 @@ class Saves(private val dir: File, private val read: () -> DataSource, private v
     /** Takes away what no list wants any more. */
     private fun tidy() {
         synchronized(lock) { done = done.filterTo(HashSet()) { it in wanted }; failed = failed.filterTo(HashSet()) { it in wanted } }
-        for (d in listOf(audio, words)) for (f in d.listFiles().orEmpty()) if (f.name.removeSuffix(PART) !in wanted) f.delete()
+        for (d in listOf(audio, words, oldWords)) for (f in d.listFiles().orEmpty()) if (f.name.removeSuffix(PART) !in wanted) f.delete()
         val faces = HashSet<String>()
         for (s in all) { faces += s.info.str("thumbnail"); if (s.kind != "song") runCatching { songsOf(JSONObject(pageFile(s.kind, s.id).readText())).mapTo(faces) { it.str("thumbnail") } } }
         Pictures.keepOnly(faces)
@@ -204,6 +206,7 @@ class Saves(private val dir: File, private val read: () -> DataSource, private v
             val l = runCatching { ask("lyrics", JSONObject().put("id", id).put("title", t.title).put("artist", t.artist).put("duration", secondsOf(o.str("duration")))) }.getOrNull() ?: return
             if (id !in wanted) continue
             if (l.optBoolean("ok")) write(f, l.toString()) else if ("見つかりません" in l.optString("error")) f.createNewFile()
+            if (f.exists()) File(oldWords, id).delete()
         }
     }
 

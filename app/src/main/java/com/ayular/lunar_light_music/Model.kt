@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -39,6 +40,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.math.sin
@@ -236,6 +239,9 @@ class ExoPlayback(private val context: Context, val tap: PcmTap, private val str
     }
 }
 
+/** As far as lyrics can be moved, in seconds: a video may have a long opening that the song lacks. */
+const val LYRIC_SHIFT = 60.0
+
 /** How long the end of a song is blended with the next: at most a third of it, and not for very short ones. */
 fun blendSec(wanted: Int, duration: Double) = if (wanted <= 0 || duration < 8) 0 else minOf(wanted, 12, (duration / 3).toInt())
 
@@ -353,10 +359,16 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         lyricsFor = t; lyricLines = emptyList(); lyricsError = null; lyricsTimed = false
         lyricsWaiting = t != null
         if (t != null) lyricsJob = scope.launch {
-            try { val l = lyrics?.find(t, duration); lyricsTimed = l?.timed == true; lyricLines = l?.lines.orEmpty(); followLyrics(); lyricJump++ }
+            try { val l = lyrics?.find(t, lengthOf(t)); lyricsTimed = l?.timed == true; lyricLines = l?.lines.orEmpty(); followLyrics(); lyricJump++ }
             catch (e: java.io.IOException) { lyricsError = "歌詞の取得に失敗しました: ${e.message ?: "不明なエラー"}" }
             lyricsWaiting = false
         }
+    }
+    /** Which recording's lyrics fit is told by its length. A song that has only just begun does not know it yet. */
+    private suspend fun lengthOf(t: Track): Double {
+        if (track === t && duration > 0) return duration
+        Saves.secondsOf(t.known("duration")).let { if (it > 0) return it.toDouble() }
+        return withTimeoutOrNull(8000) { snapshotFlow { if (track === t) duration else 0.0 }.first { it > 0 } } ?: 0.0
     }
     fun pickLyrics(t: Track, l: Lyrics) { lyrics?.pick(t, l); if (track?.id == t.id) openLyrics(true) }
     fun followLyrics(pos: Double = playback.positionSec) {
@@ -366,7 +378,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     fun nudgeLyrics(by: Double?) {
         val id = track?.id ?: return
         val v = if (by == null) 0.0 else (((lyricOffsets[id] ?: 0.0) + by) * 20).roundToInt() / 20.0
-        if (abs(v) < 1e-4) lyricOffsets.remove(id) else lyricOffsets[id] = v.coerceIn(-5.0, 5.0)
+        if (abs(v) < 1e-4) lyricOffsets.remove(id) else lyricOffsets[id] = v.coerceIn(-LYRIC_SHIFT, LYRIC_SHIFT)
         set.put("lyricsOffsets" to org.json.JSONObject(lyricOffsets.toMap()).toString())
         followLyrics(); lyricJump++
     }

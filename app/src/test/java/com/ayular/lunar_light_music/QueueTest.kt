@@ -78,6 +78,20 @@ class QueueTest {
         m.nudgeLyrics(null); assertTrue(PlayerModel(scope, sound, set = Settings(kept)).lyricOffsets.isEmpty())
     }
 
+    /** The lyrics are asked for as the song begins, before the player knows how long it is. */
+    @Test fun lyricsKnowTheLength() {
+        val asked = ArrayList<Double>()
+        val source = object : LyricsSource {
+            override suspend fun find(t: Track, duration: Double): Lyrics { asked += duration; return Lyrics(emptyList(), false) }
+            override suspend fun search(text: String, t: Track, duration: Double) = text to emptyList<RankedHit>()
+            override fun pick(t: Track, l: Lyrics) {}
+        }
+        sound.dur = 0.0; val m = PlayerModel(scope, sound); m.lyrics = source
+        m.playAll(listOf("a").map { trackOf(songInfo(it)) }, false); m.openLyrics(); Thread.sleep(300); assertEquals("as listed", listOf(180.0), asked.toList())
+        m.playAll(listOf(trackOf(songInfo("b").put("duration", ""))), false); m.openLyrics(); Thread.sleep(300); assertEquals("waits", 1, asked.size)
+        sound.dur = 201.0; sound.onChange(true, false, null); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); Thread.sleep(300); assertEquals(listOf(180.0, 201.0), asked.toList())
+    }
+
     @Test fun links() {
         fun f(s: String) = Link.find(s)
         assertEquals(Link("song", "ZRtdQ81jPUQ", "RDAMVMZRtdQ81jPUQ"), f("聴いて https://music.youtube.com/watch?v=ZRtdQ81jPUQ&list=RDAMVMZRtdQ81jPUQ&si=x"))

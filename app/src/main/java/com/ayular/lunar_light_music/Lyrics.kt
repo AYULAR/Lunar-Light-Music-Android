@@ -99,7 +99,9 @@ class LrcLib(private val kept: SharedPreferences, private val demo: (Track) -> L
             if (code == 200) best = lyrics(JSONObject(body))
             if (best?.timed != true) {
                 val (c2, list) = get("search", "q" to "${t.title} ${t.artist}".trim())
-                if (c2 == 200) JSONArray(list).let { a -> (0 until a.length()).firstNotNullOfOrNull { lyrics(a.getJSONObject(it))?.takeIf { l -> l.timed } } }?.let { best = it }
+                // The one closest in length: another recording has other times.
+                if (c2 == 200) JSONArray(list).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.sortedBy { abs(it.optDouble("duration", 0.0) - duration) }
+                    .firstNotNullOfOrNull { o -> lyrics(o)?.takeIf { l -> l.timed && (duration <= 0 || abs(o.optDouble("duration", 0.0) - duration) <= LYRIC_SHIFT) } }?.let { best = it }
             }
             best ?: Lyrics(emptyList(), false)
         }.also { found[t.id] = it }

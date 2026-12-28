@@ -844,7 +844,8 @@ impl Lunar {
                 Err(e) => fail(e),
             }
         };
-        self.lyrics.get_or_fetch(id, fetch).await
+        // Without the length they may be another recording's, so they are not kept.
+        self.lyrics.get_or_fetch(id, secs.is_some(), fetch).await
     }
 
     // ---- playing ----

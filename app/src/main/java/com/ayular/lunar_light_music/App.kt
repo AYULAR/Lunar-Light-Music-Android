@@ -498,7 +498,8 @@ private fun MiniPlayer(m: PlayerModel, met: Metrics, motion: Motion, touch: Touc
             if (!bars.kept || bars.unseen() || bars.covered() || c == null || !c.isAttached) { surface.away(); false } else {
                 val at = c.positionInWindow(); val w = c.size.width.toFloat(); val h = c.size.height.toFloat(); val r = with(dens) { 17.dp.toPx() }
                 surface.place(android.graphics.Rect(at.x.roundToInt(), at.y.roundToInt(), (at.x + w).roundToInt(), (at.y + h).roundToInt()))
-                surface.paint { round.rewind(); round.addRoundRect(at.x, at.y, at.x + w, at.y + 4 * r, r, r, android.graphics.Path.Direction.CW); clipRect(at.x, at.y, at.x + w * step / 1000f, at.y + h); paint.color = color.toArgb(); drawPath(round, paint) }
+                fun line() = surface.paint { round.rewind(); round.addRoundRect(at.x, at.y, at.x + w, at.y + 4 * r, r, r, android.graphics.Path.Direction.CW); clipRect(at.x, at.y, at.x + w * step / 1000f, at.y + h); paint.color = color.toArgb(); drawPath(round, paint) }
+                if (surface.shown) { bars.withBars { if (surface.shown) line() }; true } else line()
             }
         }
         onDispose { m.stripAbove = null; surface?.let(bars::remove) }

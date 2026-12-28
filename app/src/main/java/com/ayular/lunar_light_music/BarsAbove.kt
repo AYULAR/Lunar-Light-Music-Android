@@ -30,8 +30,14 @@ class BarsAbove(val host: ViewGroup?, val unseen: () -> Boolean, val covered: ()
     var kept = false
     private val all = mutableSetOf<BarsSurface>()
 
+    private var stepped = 0L; private var waiting: (() -> Unit)? = null
+    /** The bars have moved: what waited for them is painted now, so that the screen is put together once for both. */
+    fun stepped() { stepped = System.nanoTime(); waiting?.let { waiting = null; it() } }
+    /** Runs `f` with the next step of the bars if they are moving, else now. */
+    fun withBars(f: () -> Unit) { if (System.nanoTime() - stepped < 100_000_000L) waiting = f else { waiting = null; f() } }
+
     fun touched(pressed: Boolean) { down = pressed; touches++; if (pressed) { kept = false; clear() } }
-    fun clear() = all.forEach { it.away() }
+    fun clear() { waiting = null; all.forEach { it.away() } }
     fun add(onShown: (Boolean) -> Unit): BarsSurface? = host?.let { h -> BarsSurface(h.context, onShown).also { all.add(it); it.visibility = View.GONE; h.addView(it, ViewGroup.LayoutParams(1, 1)) } }
     fun remove(s: BarsSurface) { all.remove(s); s.away(); host?.removeView(s) }
 }
@@ -39,7 +45,7 @@ class BarsAbove(val host: ViewGroup?, val unseen: () -> Boolean, val covered: ()
 class BarsSurface(context: Context, private val onShown: (Boolean) -> Unit) : SurfaceView(context), SurfaceHolder.Callback {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var ready = false
-    private var shown = false
+    var shown = false; private set
     private val seen = Rect()
     private var tint = 0
 
@@ -65,7 +71,7 @@ class BarsSurface(context: Context, private val onShown: (Boolean) -> Unit) : Su
     /** Paints the surface with the window's coordinates. False while it cannot be painted yet. */
     fun paint(draw: Canvas.() -> Unit): Boolean {
         if (!ready) return false
-        val c: Canvas = try { holder.lockHardwareCanvas() } catch (_: IllegalStateException) { null } ?: return false
+        val c: Canvas = try { holder.lockCanvas() } catch (_: IllegalStateException) { null } ?: return false
         try { c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR); c.translate(-seen.left.toFloat(), -seen.top.toFloat()); c.draw() } finally { holder.unlockCanvasAndPost(c) }
         tell(true); return true
     }

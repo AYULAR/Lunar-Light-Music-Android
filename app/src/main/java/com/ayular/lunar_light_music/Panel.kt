@@ -371,6 +371,7 @@ fun NowBars(playing: Boolean, accent: Color, lead: Dp = 8.dp, width: Dp = 24.dp)
                                 if (surface == null) surface = above.add { aside = it }
                                 surface?.place(android.graphics.Rect(seen.left.roundToInt(), seen.top.roundToInt(), seen.right.roundToInt(), minOf(seen.bottom, above.bottom()).roundToInt()))
                                 with(dens) { surface?.step(at.x, at.y, lead.toPx(), 14.dp.toPx(), 1.dp.toPx(), color.toArgb(), from) }
+                                if (surface?.shown == true) above.stepped()
                             }
                         }
                     } else { rests = 0; surface?.away() }

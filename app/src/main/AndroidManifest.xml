@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Songs go on being saved when the app is left. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -53,6 +55,7 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.cards" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/cards" />
         </provider>
+        <service android:name=".SaveJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".LoginActivity" android:theme="@style/Theme.Lunar.Dark" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
     </application>
 </manifest>

@@ -90,7 +90,7 @@ class Settings(saved: String? = null) {
             "vizResponse" to 65f, "vizContrast" to 1.15f, "vizCeiling" to 1f, "vizBarHeight" to .26f, "vizBarWidth" to .66f, "vizBarCount" to 32f,
             "toastEnabled" to false, "notifyNextUp" to true, "autoContinue" to true, "startView" to "home", "showSplash" to false, "theme" to "dark", "reduceMotion" to false, "blurStrength" to 100f, "blurOpacity" to 100f, "highRefreshRate" to false,
             "lowPowerMode" to false, "playbackRate" to 1f, "pitchSemitones" to 0f, "pitchPreserveFormant" to false, "preferredCodec" to "auto", "mobileDataSaver" to false, "showUnofficialNote" to true, "showAmbientClock" to true, "lyricsAutoScroll" to true, "lyricsOffsets" to "{}", "lyricsFontSize" to 15f, "accentColor" to "",
-            "audioCacheMaxMb" to "512", "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
+            "audioCacheMaxMb" to "512", "saveWifiOnly" to true, "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
             "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true,
         )
     }
@@ -359,6 +359,7 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
         row("キャッシュ使用量", lineOf(16f)) { val (used, songs) = remember(cleared) { m.kept() }; CssText("${(used / 1048576.0).roundToInt()} MB / ${s.text("audioCacheMaxMb")} MB（$songs 曲）", 16f, LocalPalette.current.text) }
         select("キャッシュ上限", "audioCacheMaxMb", listOf("64", "128", "256", "512", "1024", "2048", "4096").map { it to if (it.length < 4) "$it MB" else "${it.toInt() / 1024} GB" })
         row("音声キャッシュ", 32f) { small("キャッシュをクリア") { if (m.account == null) m.notYet("音声キャッシュ") else { m.dropKept(); cleared++; m.showToast(ToastInfo("音声キャッシュを削除しました", "", null, false)) } } }
+        m.saves?.let { SavedRows(m, it, { t, h, c -> row(t, h, c) }, { t, k -> toggle(t, k) }) { t, f -> small(t, f) } }
     }
     4 -> { toggle("再生をYouTube Music履歴に記録", "recordYtmHistory", idle = m.account == null); toggle("前回の再生状況を復元", "resumePlayback"); toggle("検索履歴を保存", "recordSearchHistory"); toggle("検索候補に最近再生した曲を表示", "showRecentPlays") }
     5 -> {

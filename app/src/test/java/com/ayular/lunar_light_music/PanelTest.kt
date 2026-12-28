@@ -86,7 +86,7 @@ class PanelTest {
     /** How far beside a small button a finger still counts. */
     @Test fun smallButtonsReachOut() { val s = Stage(rule, track = 1); tap(275f, 813f); s.settle(1500)
         fun near(label: String, dy: Float) = rule.onAllNodes(hasContentDescription(label))[0].performTouchInput { down(Offset(center.x, center.y + dy * dp)); advanceEventTime(60); up() }
-        near("+0.25s", 19f); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"] ?: 0.0, 1e-9); near("+0.25s", -15f); s.settle(400); assertEquals(.5, s.m.lyricOffsets["demo-harbor"]!!, 1e-9); assertTrue(s.sound.log.isEmpty()) }
+        near("+0.25s", 19f); s.settle(400); assertEquals(.25, s.m.lyricOffsets["demo-harbor"] ?: 0.0, 1e-9); near("−0.25s", -15f); s.settle(400); assertTrue(s.m.lyricOffsets.isEmpty()); assertTrue(s.sound.log.isEmpty()) }
 
     @Test fun moveFrontAndPast() { val s = Stage(rule, track = 2); tap(205f, 813f); s.settle(600)
         rule.runOnIdle { s.m.moveFront(s.m.queue[4]) }; assertEquals(listOf("moonlit", "harbor", "paper", "snow", "neon"), s.order())

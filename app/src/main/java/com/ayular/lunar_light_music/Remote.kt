@@ -81,9 +81,25 @@ object Pictures {
         val size = intArrayOf(120, 226, 544).firstOrNull { it >= px } ?: 1200
         return listOf(url.replace(SIZED) { if (it.groupValues[1] == "s") "=s$size" else "=w$size-h$size" })
     }
+    // Pictures of the music that stays on the phone lie apart, in one size.
+    private const val KEPT = 544
+    @Volatile private var own: File? = null; private var offline: () -> Boolean = { false }
+    val closed get() = dir == null
+    fun saved(d: File, offline: () -> Boolean) { own = d; this.offline = offline }
+    private fun name(url: String) = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun ownFile(url: String) = own?.let { File(it, name(urls(url, KEPT)[0])) }
+    fun save(url: String) { if (url.isEmpty()) return; val to = ownFile(url) ?: return; if (to.exists()) return
+        val from = file(url, KEPT) ?: return; to.parentFile!!.mkdirs(); val t = File(to.path + ".tmp"); from.copyTo(t, true); t.renameTo(to) }
+    fun keepOnly(used: Collection<String>) { val names = used.filter { it.isNotEmpty() }.mapTo(HashSet()) { name(urls(it, KEPT)[0]) }; for (f in own?.listFiles().orEmpty()) if (f.name !in names) f.delete() }
+
     private fun file(url: String, px: Int): File? {
+        val kept = ownFile(url)?.takeIf { it.exists() }
+        return try { if (kept != null && offline()) cached(url, px) ?: kept else web(url, px) ?: kept } catch (e: IOException) { kept ?: throw e }
+    }
+    private fun cached(url: String, px: Int): File? = dir?.let { File(it, name(urls(url, px)[0])) }?.takeIf { it.exists() }
+    private fun web(url: String, px: Int): File? {
         val d = dir ?: return null; val all = urls(url, px)
-        val f = File(d, MessageDigest.getInstance("SHA-1").digest(all[0].toByteArray()).joinToString("") { "%02x".format(it) })
+        val f = File(d, name(all[0]))
         if (f.exists()) { f.setLastModified(System.currentTimeMillis()); return f }
         for (u in all) {
             val c = URL(u).openConnection() as HttpURLConnection
@@ -101,7 +117,7 @@ object Pictures {
 
 const val SONG = "lunar"
 fun songUri(id: String): Uri = Uri.fromParts(SONG, id, null)
-private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
+fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 private fun JSONArray?.all(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
 
 fun trackOf(o: JSONObject) = Track(o.str("id"), o.str("title"), o.str("artistName").ifEmpty { o.str("subtitle").substringBefore(" • ") }, o.str("albumName"), songUri(o.str("id")), Pictures.of(o.str("thumbnail")) ?: { null }, o)
@@ -117,17 +133,23 @@ fun pageOf(o: JSONObject): Page {
 private fun sectionsOf(a: JSONArray?) = a.all().map { s -> Section(s.str("title"), s.optJSONArray("items").all().map(::itemOf)) }
 
 /** The browsing screens' contents from YouTube Music. */
-class RemoteCatalog(private val net: Net, private val files: () -> List<Item> = { emptyList() }) : Catalog {
+class RemoteCatalog(private val net: Net, private val saves: Saves? = null, private val offline: () -> Boolean = { false }) : Catalog {
     override fun keeps(kind: String) = when (kind) { "home", "history" -> 180_000L; "library", "playlist", "album", "artist" -> 600_000L; else -> null }
     override suspend fun page(kind: String, id: String) = page(kind, id, null)
-    override suspend fun page(kind: String, id: String, from: Item?): Page = when (kind) {
+    /** What was saved stands in for what cannot be had now; and what can be had brings the saved list up to date. */
+    override suspend fun page(kind: String, id: String, from: Item?): Page {
+        val list = kind == "playlist" || kind == "album"
+        suspend fun own(): Page? = if (list) saves?.page(kind, id)?.let { pageOf(it).here() } else if (kind == "library") saves?.all?.map { it.item }?.takeIf { it.isNotEmpty() }?.let { Page(kind, "ライブラリ", sections = listOf(Section("保存した曲とリスト", it)), local = true) } else null
+        if (offline()) own()?.let { return it }
+        return try { asked(kind, id, from).also { if (list && it.more == null) saves?.keep(it, id, it.whole, false) } } catch (e: IOException) { own() ?: throw e }
+    }
+    private suspend fun asked(kind: String, id: String, from: Item?): Page = when (kind) {
         "stats", "settings" -> Page(kind, if (kind == "stats") "統計" else "設定")
         // An album is looked up along with what the tapped card already said about it.
         "album" -> pageOf(net.ask(kind, "id" to id, "title" to from?.title, "subtitle" to from?.subtitle, "thumbnail" to from?.info?.str("thumbnail")).getJSONObject("page"))
         "library" -> {
-            val own = files()
-            val p = try { pageOf(net.ask(kind, "fresh" to true).getJSONObject("page")) } catch (e: LoginNeeded) { if (own.isEmpty()) throw e; Page(kind, "ライブラリ") }
-            Page(kind, p.title, p.subtitle, sections = listOf(Section("", p.sections.flatMap { it.items } + own)))
+            val p = pageOf(net.ask(kind, "fresh" to true).getJSONObject("page"))
+            Page(kind, p.title, p.subtitle, sections = listOf(Section("", p.sections.flatMap { it.items })))
         }
         "history" -> pageOf(net.ask(kind, "fresh" to true).getJSONObject("page"))
         else -> pageOf(net.ask(kind, "id" to id).getJSONObject("page"))
@@ -141,7 +163,7 @@ class RemoteCatalog(private val net: Net, private val files: () -> List<Item> = 
         }
         val first = p.sections.first()
         val o = net.ask("playlist_rest", "id" to id, "seen" to first.items.map { it.id }, "more" to p.more)
-        return p.with(listOf(Section(first.title, first.items + o.optJSONArray("items").all().map(::itemOf))), null, o.str("subtitle"))
+        return p.with(listOf(Section(first.title, first.items + o.optJSONArray("items").all().map(::itemOf))), null, o.str("subtitle")).also { saves?.keep(it, id, whole = o.optBoolean("complete"), fresh = false) }
     }
     private fun same(s: Section) = "${s.title}|${s.items.firstOrNull()?.id}|${s.items.size}"
 
@@ -158,7 +180,7 @@ class RemoteCatalog(private val net: Net, private val files: () -> List<Item> = 
 }
 
 /** Lyrics as the current app finds them; songs from the phone and the samples keep their old way. */
-class RemoteLyrics(private val net: Net, private val other: LyricsSource) : LyricsSource {
+class RemoteLyrics(private val net: Net, private val other: LyricsSource, private val saved: (String) -> JSONObject? = { null }) : LyricsSource {
     private fun read(o: JSONObject): Lyrics {
         val timed = o.optJSONArray("synced").all().map { LyricLine(it.getDouble("t"), it.str("text")) }
         if (timed.isNotEmpty()) return Lyrics(timed, true)
@@ -169,6 +191,7 @@ class RemoteLyrics(private val net: Net, private val other: LyricsSource) : Lyri
         if (!t.remote) return other.find(t, duration)
         val o = net.call("lyrics", JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist).put("duration", duration))
         if (o.optBoolean("ok")) return read(o)
+        withContext(Dispatchers.IO) { saved(t.id) }?.let { return read(it) }
         val why = o.str("error"); if ("見つかりません" in why) return Lyrics(emptyList(), false)
         throw IOException(why)
     }
@@ -252,4 +275,5 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
 fun bare(id: String) = if (id.startsWith("VL")) id.drop(2) else id
 
 /** On a connection that costs money. */
+fun offline(c: Context) = (c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).activeNetwork == null
 fun metered(c: Context) = (c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered

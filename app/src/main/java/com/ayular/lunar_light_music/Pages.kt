@@ -99,7 +99,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /** What a row or card can do. */
-class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit)
+class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit, val sheet: (List<Pair<String, () -> Unit>>) -> Unit = {})
 
 /** The way a screen's parts come in one after another (rowIn). Read while drawing only. */
 private class Entrance(val clock: State<Float>, val fade: Boolean)
@@ -243,7 +243,8 @@ private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actio
                 CssText(i.subtitle.ifEmpty { i.kind }, 12.5f, pal.sub, Modifier.padding(top = 2.dp))
             }
             if (!i.playable) Box(Modifier.height((9.52f + lineOf(10f)).dp).cssBox(99.dp, accent.copy(alpha = .14f), accent.copy(alpha = .5f)).padding(horizontal = 8.dp + hair), Alignment.Center) { CssText(KIND[i.kind] ?: i.kind, 10f, pal.readable(accent), spacing = .12f) }
-            else if (i.duration.isNotEmpty()) CssText(i.duration, 11.5f, pal.sub.copy(alpha = pal.sub.alpha * .78f), Modifier.padding(start = 2.dp))
+            else SavedMark(m, i, Modifier.padding(start = 2.dp, end = 4.dp))
+            if (i.playable && i.duration.isNotEmpty()) CssText(i.duration, 11.5f, pal.sub.copy(alpha = pal.sub.alpha * .78f), Modifier.padding(start = 2.dp))
             Box(Modifier.padding(start = 16.dp).size(14.dp)) { if (current) NowBars(m.playing, accent, 0.dp, 14.dp) }
             Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 12.dp))
         }
@@ -365,7 +366,7 @@ private fun EmptyCard(title: String, sub: String, accent: Color, touch: Touch, l
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Hero(m: PlayerModel, kind: String, title: String, page: Page?, preview: Item?, width: Dp, touch: Touch, onManage: () -> Unit, id: String) {
+private fun Hero(m: PlayerModel, kind: String, title: String, page: Page?, preview: Item?, width: Dp, touch: Touch, onManage: () -> Unit, id: String, save: @Composable () -> Unit = {}) {
     val pal = LocalPalette.current; val accent = m.accent
     val art = page?.art ?: preview
     Column(Modifier.fillMaxWidth().padding(bottom = 15.7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -385,6 +386,7 @@ private fun Hero(m: PlayerModel, kind: String, title: String, page: Page?, previ
                 Icon(PlaySoft, 15.dp, Color.White); CssText("Play", 13f, Color.White, weight = 600, spacing = .02f)
             }
             if (songs.isNotEmpty()) Row(press("shuffle-all").height(36.dp).cssTap("shuffle-all", touch, "シャッフル再生", rememberTap { m.playAll(songs, true, list) }).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(start = 13.dp + hair, end = 16.dp + hair), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Icons.shuffle, 15.dp, pal.text); CssText("Shuffle", 12.5f, pal.text) }
+            if (songs.isNotEmpty() && kind != "artist") save()
             if (page?.owned == true) Box(press("manage").height(32.dp).cssTap("manage", touch, "管理", rememberTap(onManage)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 12.dp + hair), Alignment.Center) { CssText("管理", 12.5f, pal.text) }
             // As wide as its longest label, so that changing it moves nothing.
             if (saves) Box(press("save").widthIn(min = 176.dp).height(32.dp).cssTap("save", touch, if (saved) "ライブラリに追加済み" else "ライブラリに追加", rememberTap { m.keepPlaylist(Item("playlist", id, title, "")) }).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 12.dp + hair), Alignment.Center) { CssText(if (saved) "✓ ライブラリに追加済み" else "＋ ライブラリに追加", 12.5f, pal.text) }
@@ -481,16 +483,17 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                         page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e) }
                     } }
                     inline -> LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
-                        item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", page, place.item, width, touch, onManage, place.id) }
+                        item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", page, place.item, width, touch, onManage, place.id) { SaveButton(m, place.kind, place.id, page, touch, a.sheet, b) } }
                         if (page == null) item("bones") { Bones(6) }
                         page?.sections?.forEachIndexed { i, s -> section(m, s, "s$i", false, place.kind == "artist", width, 20.dp, touch, a, e) }
                     }
                     else -> Column(Modifier.fillMaxSize().padding(top = 51.dp)) {
                         CssText(nameOf(place.kind), 22f, pal.text, Modifier.padding(start = 12.dp, bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
-                        if (place.kind == "library" && page != null) Chips(listOf("all" to "すべて", "playlist" to "プレイリスト", "album" to "アルバム", "artist" to "アーティスト", "song" to "曲"), b.chip, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth(), { Chip("＋ 新規プレイリスト", false, accent, touch, onTap = onNew) }) { b.chip = it; b.list(place.key).requestScrollToItem(0) }
+                        if (place.kind == "library" && page != null) Chips(listOf("all" to "すべて", "playlist" to "プレイリスト", "album" to "アルバム", "artist" to "アーティスト", "song" to "曲").let { l -> if (m.saves?.all.isNullOrEmpty()) l else l.take(1) + ("saved" to "保存済み") + l.drop(1) }, b.chip, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth(), { Chip("＋ 新規プレイリスト", false, accent, touch, onTap = onNew) }) { b.chip = it; b.list(place.key).requestScrollToItem(0) }
                         if (place.kind == "settings") extra() else if (page == null) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(6) }
                         else if (place.kind == "stats") stats() else {
-                            val secs = remember(page, b.chip) { if (place.kind == "library") page.sections.map { s -> Section(s.title, s.items.filter { b.chip == "all" || it.kind == b.chip || b.chip == "song" && it.playable }) } else page.sections }
+                            val saved = if (b.chip == "saved") m.saves?.all else null
+                            val secs = remember(page, b.chip, saved) { if (place.kind == "library" && saved != null) listOf(Section("", saved.map { it.item })) else if (place.kind == "library") page.sections.map { s -> Section(s.title, s.items.filter { b.chip == "all" || it.kind == b.chip || b.chip == "song" && it.playable }) } else page.sections }
                             LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                                 if (secs.all { it.items.isEmpty() }) item { if (place.kind == "history" && page.subtitle.isNotEmpty()) CssText(page.subtitle, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp)) else EmptyCard("アイテムがありません", "このカテゴリにはまだ項目がありません。検索やホームから追加できます。", accent, touch) }
                                 secs.forEachIndexed { i, s -> section(m, s, "s$i", place.kind == "library", place.kind == "library", width, 20.dp, touch, a, e) }

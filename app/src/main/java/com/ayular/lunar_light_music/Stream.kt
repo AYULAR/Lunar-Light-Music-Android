@@ -30,9 +30,11 @@ import kotlin.math.min
 class StreamWish(val aac: Boolean = false, val saver: Boolean = false)
 
 /** Songs from YouTube Music, looked up when they are first read and kept on the phone. */
-class Streams private constructor(private val app: Context) {
-    @Volatile var wish = StreamWish()
-    private val evictor = Oldest(512L shl 20)
+class Streams private constructor(private val app: Context, set: Settings) {
+    @Volatile var wish = wishOf(set)
+    /** Songs that were asked to stay; they need neither cache nor network. */
+    @Volatile var saved: (String) -> File? = { null }
+    private val evictor = Oldest(set.text("audioCacheMaxMb").toLong() shl 20) // from the start: the cache is trimmed while it is read in
     val cache = SimpleCache(File(app.cacheDir, "audio"), evictor, StandaloneDatabaseProvider(app))
     /** Each kept song goes on in the format it was begun with. */
     private val formats = app.getSharedPreferences("streams", Context.MODE_PRIVATE)
@@ -47,6 +49,7 @@ class Streams private constructor(private val app: Context) {
     private fun look(id: String, fresh: Boolean): Found {
         if (fresh) found.remove(id)
         found[id]?.let { if (System.currentTimeMillis() - it.at < 3 * 3600_000L) return it }
+        if (offline(app)) throw IOException("通信がありません")
         val begun = cache.getCachedSpans(id).isNotEmpty()
         val how = formats.getString(id, null)?.takeIf { begun } ?: ((if (wish.aac) "a" else "") + if (wish.saver && metered(app)) "s" else "")
         val o = RustNet.now(app, "stream", JSONObject().put("id", id).put("aac", 'a' in how).put("saver", 's' in how).put("retry", fresh))
@@ -98,11 +101,16 @@ class Streams private constructor(private val app: Context) {
     }
 
     private val songsOnly: CacheDataSource.Factory = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory { Pieces() }.setCacheKeyFactory { it.uri.schemeSpecificPart }.setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    /** For a song that is to stay: what the cache has of it, and the rest from YouTube, without pushing other songs out of the cache. */
+    fun forKeeping(): DataSource = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory { Pieces() }.setCacheKeyFactory { it.uri.schemeSpecificPart }.setCacheWriteDataSinkFactory(null).createDataSource()
+    /** The whole song can be heard without a connection. */
+    fun here(id: String) = saved(id) != null || ContentMetadata.getContentLength(cache.getContentMetadata(id)).let { it > 0 && cache.isCached(id, 0, it) }
     /** Songs through the cache; files and samples as before. */
     val factory = DataSource.Factory { object : DataSource {
         private var now: DataSource? = null; private val listeners = ArrayList<TransferListener>()
         override fun addTransferListener(l: TransferListener) { listeners += l }
-        override fun open(s: DataSpec): Long { val d = if (s.uri.scheme == SONG) songsOnly.createDataSource() else DefaultDataSource.Factory(app).createDataSource(); listeners.forEach(d::addTransferListener); now = d; return d.open(s) }
+        override fun open(spec: DataSpec): Long { val own = if (spec.uri.scheme == SONG) saved(spec.uri.schemeSpecificPart) else null; val s = if (own == null) spec else spec.buildUpon().setUri(Uri.fromFile(own)).build()
+            val d = if (s.uri.scheme == SONG) songsOnly.createDataSource() else DefaultDataSource.Factory(app).createDataSource(); listeners.forEach(d::addTransferListener); now = d; return d.open(s) }
         override fun read(b: ByteArray, off: Int, n: Int) = now!!.read(b, off, n)
         override fun getUri() = now?.uri
         override fun close() { now?.close(); now = null }
@@ -112,16 +120,17 @@ class Streams private constructor(private val app: Context) {
     @Volatile private var writer: CacheWriter? = null
     /** Fetches the beginning of the song that comes next, so that it starts at once. */
     fun prepare(uri: Uri) {
-        if (uri.scheme != SONG) return
+        if (uri.scheme != SONG || here(uri.schemeSpecificPart)) return
         writer?.cancel()
         ahead.execute { runCatching { CacheWriter(songsOnly.createDataSource(), DataSpec(uri, 0, PIECE), null, null).also { writer = it }.cache() } }
     }
 
     companion object {
         private const val PIECE = 512L * 1024
+        fun wishOf(s: Settings) = StreamWish(s.text("preferredCodec") == "aac", s.on("mobileDataSaver"))
         private var one: Streams? = null
         /** One for the whole app: two would fight over the same folder. */
-        @Synchronized fun of(c: Context) = one ?: Streams(c.applicationContext).also { one = it }
+        @Synchronized fun of(c: Context) = one ?: Streams(c.applicationContext, Settings(c.getSharedPreferences("lunar", Context.MODE_PRIVATE).getString("settings", null))).also { one = it }
     }
 }
 

@@ -265,6 +265,8 @@ private class SettingsUi(val m: PlayerModel, val touch: Touch, val select: Selec
     @Composable fun select(text: String, k: String, options: List<Pair<String, String>>) = row(text, 34f) {
         SelectBox(k, text, options.map { it.second }, options.indexOfFirst { it.first == s.text(k) }.coerceAtLeast(0), select, touch, m.accent) { s.put(k to options[it].first); if (m.account == null) m.notYet(text) }
     }
+    /** Over the settings of a part that belong together. */
+    @Composable fun head(text: String) = CssText(text, 12.5f, LocalPalette.current.readable(m.accent), Modifier.tall(22 + lineOf(12.5f, text)).fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), weight = 700, spacing = .04f)
     @Composable fun note(text: String, lines: Int) = CssText(text, 12.5f, LocalPalette.current.sub, Modifier.tall(25 + lines * lineOf(12.5f)).fillMaxWidth().padding(vertical = 12.5.dp), maxLines = 5, lineHeight = ratioOf(12.5f))
     @Composable fun input(hint: String, modifier: Modifier, radius: Dp, size: Float) {
         val pal = LocalPalette.current
@@ -281,7 +283,10 @@ private val VIZ = listOf(Triple("subtle", "控えめ", floatArrayOf(.85f, 25f, 1
 private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
 private fun plain(v: Float) = if (v == v.roundToInt().toFloat()) "${v.roundToInt()}" else "$v"
 
-val SETTING_GROUPS = listOf("YouTube Music ログイン", "オーディオ", "ビジュアライザー", "一般", "音声キャッシュ・設定バックアップ", "履歴・プライバシー", "外部連携（オプトイン）", "アップデート", "このアプリについて")
+/** The parts of the settings, each with what is in it. */
+private val PARTS = listOf("YouTube Music ログイン" to "ライブラリ、高評価、おすすめ", "再生" to "続けて再生、曲のつなぎ、速度、通知", "音質・イコライザー" to "コーデック、音量、イコライザー", "見た目" to "テーマ、色、ぼかし、起動画面", "再生画面・歌詞" to "歌詞の大きさ、時計、表記", "ビジュアライザー" to "形、色、動き",
+    "電池・通信量" to "軽量モード、画面の書き換え、通信の節約", "オフライン保存・キャッシュ" to "保存した曲、使っている容量", "履歴・プライバシー" to "再生と検索の記録", "外部連携（オプトイン）" to "SponsorBlock、Last.fm", "このアプリについて" to "バージョン、更新、ライセンス")
+val SETTING_GROUPS = PARTS.map { it.first }
 
 @Composable
 fun SettingsPage(m: PlayerModel, list: LazyListState, open: SnapshotStateList<Int>, touch: Touch, bottom: Dp, onLicenses: () -> Unit, onColor: (String) -> Unit) {
@@ -294,10 +299,10 @@ fun SettingsPage(m: PlayerModel, list: LazyListState, open: SnapshotStateList<In
                 val edge = hair; val gap = with(LocalDensity.current) { (((i + 1) * 93.52f).dp.toPx().roundToInt() - (i * 93.52f).dp.toPx().roundToInt() - 48.dp.roundToPx() - 2 * (14.dp + edge).roundToPx()).toDp() }
                 Rows(Modifier.padding(bottom = gap).fillMaxWidth().cssBox(14.dp, if (pal.light) white(.62f) else white(.04f), if (pal.light) ink(.08f) else white(.07f), white(.10f)).padding(14.dp + hair)) {
                     Row(Modifier.fillMaxWidth().cssTapScroll("group-$i", touch, rememberTap { if (on) open.remove(i) else open.add(i) }).semantics { contentDescription = title }.height(48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        CssText(title, 16f, pal.text, weight = 700, spacing = .04f)
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) { CssText(title, 16f, pal.text, weight = 700, spacing = .04f); CssText(PARTS[i].second, 12f, pal.sub, Modifier.padding(top = 3.dp)) }
                         Chevron(on, 10.dp)
                     }
-                    if (on) { Spacer(Modifier.tall(8f).height(8.dp)); Group(ui, if (i == 0) 7 else if (i < 8) i - 1 else i, onLicenses) }
+                    if (on) { Spacer(Modifier.tall(8f).height(8.dp)); Group(ui, i, onLicenses) }
                 }
             } }
         }
@@ -314,97 +319,6 @@ private fun Chevron(open: Boolean, size: Dp) {
 @Composable
 private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { when (i) {
     0 -> {
-        toggle("イコライザー", "eqEnabled")
-        val gains = s.list<Float>("eqGains")
-        chips("プリセット", 2 * chipHeight + 8) { for ((l, g) in EQ) chip(l, false) { s.put("eqGains" to g, "eqEnabled" to true) } }
-        listOf("60 Hz", "230 Hz", "910 Hz", "3.4 kHz", "10 kHz").forEachIndexed { n, l -> slider(l, "", -12f, 12f, 1f, value = gains[n], put = { v -> s.put("eqGains" to gains.mapIndexed { k, g -> if (k == n) v else g }) }) { "${plain(it)} dB" } }
-        slider("プリエンプ", "preampDb", -12f, 12f, 1f) { "${plain(it)} dB" }
-        toggle("リミッター", "limiter"); toggle("音量を均一化（ラウドネス正規化）", "loudnessNormalize"); toggle("無音をスキップ", "skipSilence")
-        slider("フェードイン", "fadeInSec", 0f, 3f, .5f) { "${plain(it)}秒" }
-        slider("クロスフェード", "crossfadeSec", 0f, 12f, 1f) { if (it > 0) "${plain(it)}秒" else "オフ" }
-    }
-    1 -> {
-        toggle("ビジュアライザー", "visualizer")
-        chips("プリセット") { for ((k, l, p) in VIZ) chip(l, s.text("vizPreset") == k) { s.put("vizPreset" to k, "vizSensitivity" to p[0], "vizResponse" to p[1], "vizContrast" to p[2], "vizCeiling" to p[3]) } }
-        chips("カラー", 34f) {
-            for ((k, l) in listOf("accent" to "アクセント", "gaming" to "ゲーミング", "custom" to "カスタム")) chip(l, s.text("vizColorMode") == k) { s.put("vizColorMode" to k) }
-            ColorBox("viz-color", "ビジュアライザーの色", s.text("vizCustomColor"), touch) { color("vizCustomColor") }
-        }
-        pick("表示方式", "vizStyle", listOf("bars" to "バー", "wave" to "波"))
-        slider("描画回数", "vizFps", 10f, 30f, 5f) { "${plain(it)}fps" }
-        @Composable fun own(l: String, k: String, a: Float, b: Float, st: Float, f: (Float) -> String = ::pct) = slider(l, k, a, b, st, put = { s.put(k to it, "vizPreset" to "custom") }, fmt = f)
-        own("強さ", "vizIntensity", .2f, 1.4f, .05f); own("感度", "vizSensitivity", .5f, 2.5f, .05f); own("応答スピード", "vizResponse", 0f, 100f, 1f) { "${plain(it)}%" }
-        own("コントラスト", "vizContrast", .8f, 1.8f, .05f); own("上限", "vizCeiling", .5f, 3f, .05f); own("バーの高さ", "vizBarHeight", .1f, .45f, .01f); own("バーの太さ", "vizBarWidth", .3f, 1f, .02f)
-        own("バンド数", "vizBarCount", 8f, 32f, 1f) { "${plain(it)}本" }
-    }
-    2 -> {
-        toggle("曲切り替え通知", "toastEnabled"); toggle("次の曲を通知", "notifyNextUp")
-        toggle("キューの最後で似た曲を続けて再生", "autoContinue", idle = m.account == null)
-        pick("起動時の画面", "startView", listOf("home" to "ホーム", "player" to "プレイヤー"))
-        toggle("スプラッシュアニメーションを表示", "showSplash")
-        pick("テーマ", "theme", listOf("dark" to "ダーク", "light" to "ライト", "system" to "自動（OS連動）"))
-        toggle("視差を減らす", "reduceMotion")
-        slider("ぼかしの強さ", "blurStrength", 0f, 200f, 10f) { if (it == 0f) "なし" else "${plain(it)}%" }
-        slider("ぼかしの不透明度", "blurOpacity", 0f, 100f, 10f) { if (it == 0f) "透明" else "${plain(it)}%" }
-        toggle("高リフレッシュレート", "highRefreshRate"); note("画面の書き換えを端末の最大回数にするよう求めます。電池の減りは早くなります。", 2)
-        toggle("軽量モード（省電力向け）", "lowPowerMode"); note("ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷やバッテリー消費を抑えます。", 2)
-        chips("再生速度（既定）", 30f) { for (v in floatArrayOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)) chip("${plain(v)}x", m.speed == v) { m.chooseSpeed(v) } }
-        select("優先コーデック", "preferredCodec", listOf("auto" to "自動（Opus 優先・AAC フォールバック）", "opus" to "Opus 優先", "aac" to "AAC 優先"))
-        toggle("モバイル通信時は音質を下げる", "mobileDataSaver", idle = m.account == null); note("モバイル通信のあいだに読み込む曲を約60kbpsにして、通信量をおよそ半分に抑えます。保存済みの曲はそのままの音質で再生します。", 3)
-        toggle("「Unofficial client」表記", "showUnofficialNote"); toggle("時計表示（拡大プレイヤー）", "showAmbientClock"); toggle("歌詞を自動で追従スクロール", "lyricsAutoScroll")
-        slider("歌詞のフォントサイズ", "lyricsFontSize", 12f, 22f, 1f) { "${plain(it)}px" }
-        chips("アクセントカラー（手動）", 34f) { ColorBox("accent-color", "アクセントカラー", s.text("accentColor").ifEmpty { "#a78bfa" }, touch) { color("accentColor") }; chip("自動に戻す", false) { s.put("accentColor" to "") } }
-    }
-    3 -> {
-        var cleared by remember { mutableStateOf(0) }
-        row("キャッシュ使用量", lineOf(16f)) { val (used, songs) = remember(cleared) { m.kept() }; CssText("${(used / 1048576.0).roundToInt()} MB / ${s.text("audioCacheMaxMb")} MB（$songs 曲）", 16f, LocalPalette.current.text) }
-        select("キャッシュ上限", "audioCacheMaxMb", listOf("64", "128", "256", "512", "1024", "2048", "4096").map { it to if (it.length < 4) "$it MB" else "${it.toInt() / 1024} GB" })
-        row("音声キャッシュ", 32f) { small("キャッシュをクリア") { if (m.account == null) m.notYet("音声キャッシュ") else { m.dropKept(); cleared++; m.showToast(ToastInfo("音声キャッシュを削除しました", "", null, false)) } } }
-        m.saves?.let { SavedRows(m, it, { t, h, c -> row(t, h, c) }, { t, k -> toggle(t, k) }) { t, f -> small(t, f) } }
-    }
-    4 -> { toggle("再生をYouTube Music履歴に記録", "recordYtmHistory", idle = m.account == null); toggle("前回の再生状況を復元", "resumePlayback"); toggle("検索履歴を保存", "recordSearchHistory"); toggle("検索候補に最近再生した曲を表示", "showRecentPlays") }
-    5 -> {
-        CssText("各機能を有効にした場合のみ外部サーバーと通信します（初期値はすべてオフ）。", 16f, LocalPalette.current.text, Modifier.tall(24 + 2 * lineOf(16f)).fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), maxLines = 4, lineHeight = ratioOf(16f))
-        toggle("SponsorBlock（非音楽・スポンサー区間を自動スキップ）", "sponsorBlock", idle = m.account == null)
-        chips("スキップ対象カテゴリ", 2 * chipHeight, 0.dp) {
-            val on = s.list<String>("sponsorBlockCategories")
-            for ((k, l) in listOf("music_offtopic" to "非音楽パート", "sponsor" to "スポンサー", "intro" to "イントロ", "outro" to "アウトロ", "selfpromo" to "自己宣伝", "interaction" to "登録依頼")) chip(l, k in on) { s.put("sponsorBlockCategories" to if (k in on) on - k else on + k); if (m.account == null) m.notYet("SponsorBlock") }
-        }
-        toggle("Last.fm Scrobbler（再生履歴をLast.fmへ送信）", "lastfmEnabled", idle = m.account == null)
-        val a = m.account; val fm = a?.lastfm
-        if (a != null) LaunchedEffect(a) { a.lastfm() }
-        var key by remember(fm == null) { mutableStateOf(fm?.optString("key").orEmpty()) }; var secret by remember(fm == null) { mutableStateOf(fm?.optString("secret").orEmpty()) }
-        fun keep() { if (fm != null && (key.trim() != fm.optString("key") || secret.trim() != fm.optString("secret"))) a.lastfm("keys", "key" to key, "secret" to secret) }
-        for ((n, l) in listOf("Last.fm API Key", "Last.fm Shared Secret").withIndex()) row(l, 34f) {
-            val hint = l.removePrefix(if (n == 1) "Last.fm " else ""); val box = Modifier.fillMaxWidth().height(34.dp)
-            if (a == null) input(hint, box, 10.dp, 13f)
-            else Field(if (n == 0) key else secret, { if (n == 0) key = it else secret = it }, hint, m.accent, box.onFocusChanged { if (!it.isFocused) keep() }, font = 13f, hidden = n == 1) { keep() }
-        }
-        val on = fm?.optBoolean("connected") == true; val asked = fm?.optBoolean("pendingAuth") == true; val name = fm?.let { if (it.isNull("username")) "" else it.optString("username") }.orEmpty()
-        val said = when { a?.lastfmNote?.isNotEmpty() == true -> a.lastfmNote; on -> if (name.isEmpty()) "接続済み" else "接続済み: $name"; asked -> "ブラウザで承認後「認証を完了」を押してください"; else -> "未接続" }
-        if (said.length > 6) row("Last.fm アカウント連携", 2 * lineOf(12.5f)) { CssText(said, 12.5f, LocalPalette.current.sub, maxLines = 2, lineHeight = ratioOf(12.5f)) }
-        chips(if (said.length > 6) "操作" else "Last.fm アカウント連携") {
-            if (said.length <= 6) label(said, Modifier.width(66.dp))
-            if (on) chip("切断", false) { a!!.lastfm("disconnect") }
-            else {
-                chip("認証を開始", false) { if (a == null) m.notYet("Last.fm アカウント連携") else { keep(); a.lastfm("start") { m.onOpen(it.optString("url")) } } }
-                if (asked) chip("認証を完了", true) { a!!.lastfm("complete") }
-            }
-        }
-    }
-    6 -> {
-        row("現在のバージョン", lineOf(12.5f, "v")) { label("v${BuildConfig.VERSION_NAME}") }
-        toggle("更新を自動確認", "autoCheckUpdates", idle = m.account == null); toggle("アップデート通知", "updateNotify", idle = m.account == null)
-        val a = m.account; val info = a?.updateInfo
-        val said = when (a?.update) { "checking" -> "確認中..."; "available" -> "v${info!!.optString("version")} が利用可能"; "not-available" -> "最新です"; "error" -> "エラー" + info!!.optString("message").let { if (it.isEmpty()) "" else ": $it" }; else -> "未確認" }
-        if (said.length > 6) row("アップデート確認", 2 * lineOf(12.5f)) { CssText(said, 12.5f, LocalPalette.current.sub, maxLines = 2, lineHeight = ratioOf(12.5f)) }
-        chips(if (said.length > 6) "操作" else "アップデート確認") {
-            if (said.length <= 6) label(said, Modifier.width(66.dp))
-            chip("今すぐ確認", false) { if (a == null) m.notYet("アップデート確認") else a.checkUpdate() }
-            if (a?.update == "available" || a?.update == "error") chip("GitHub Releases を開く", false) { m.onOpen(info!!.optString("url").ifEmpty { "https://github.com/AYULAR/Lunar-Light-Music-Android/releases/latest" }) }
-        }
-    }
-    7 -> {
         val a = m.account; val sub = LocalPalette.current.sub
         if (a == null || a.signedIn != true && a.note.isEmpty()) row("ログイン状態", 18.75f) { CssText(if (a != null && a.signedIn == null) "確認中..." else "未ログイン", 12.5f, sub, lineHeight = 1.5f) }
         else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -435,7 +349,123 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
             chips("アプリ内のログイン画面") { chip("ログイン画面を開く", false) { if (a == null) m.notYet("YouTube Music ログイン") else m.onLogin() }; chip("Cookie を同期", false) { if (a == null) m.notYet("YouTube Music ログイン") else if (!m.syncLogin()) m.showToast(ToastInfo("同期できませんでした", "先にログイン画面でログインしてください", null, false)) } }
         }
     }
+    1 -> {
+        head("続きと速さ")
+        toggle("キューの最後で似た曲を続けて再生", "autoContinue", idle = m.account == null)
+        toggle("前回の再生状況を復元", "resumePlayback")
+        chips("再生速度（既定）", 30f) { for (v in floatArrayOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)) chip("${plain(v)}x", m.speed == v) { m.chooseSpeed(v) } }
+        head("曲のつなぎ")
+        slider("クロスフェード", "crossfadeSec", 0f, 12f, 1f) { if (it > 0) "${plain(it)}秒" else "オフ" }
+        slider("フェードイン", "fadeInSec", 0f, 3f, .5f) { "${plain(it)}秒" }
+        toggle("無音をスキップ", "skipSilence")
+        head("通知")
+        toggle("曲切り替え通知", "toastEnabled"); toggle("次の曲を通知", "notifyNextUp")
+    }
+    2 -> {
+        head("音質と音量")
+        select("優先コーデック", "preferredCodec", listOf("auto" to "自動（Opus 優先・AAC フォールバック）", "opus" to "Opus 優先", "aac" to "AAC 優先"))
+        toggle("音量を均一化（ラウドネス正規化）", "loudnessNormalize")
+        toggle("リミッター", "limiter")
+        head("イコライザー")
+        toggle("イコライザー", "eqEnabled")
+        val gains = s.list<Float>("eqGains")
+        chips("プリセット", 2 * chipHeight + 8) { for ((l, g) in EQ) chip(l, false) { s.put("eqGains" to g, "eqEnabled" to true) } }
+        listOf("60 Hz", "230 Hz", "910 Hz", "3.4 kHz", "10 kHz").forEachIndexed { n, l -> slider(l, "", -12f, 12f, 1f, value = gains[n], put = { v -> s.put("eqGains" to gains.mapIndexed { k, g -> if (k == n) v else g }) }) { "${plain(it)} dB" } }
+        slider("プリエンプ", "preampDb", -12f, 12f, 1f) { "${plain(it)} dB" }
+    }
+    3 -> {
+        head("色")
+        pick("テーマ", "theme", listOf("dark" to "ダーク", "light" to "ライト", "system" to "自動（OS連動）"))
+        chips("アクセントカラー（手動）", 34f) { ColorBox("accent-color", "アクセントカラー", s.text("accentColor").ifEmpty { "#a78bfa" }, touch) { color("accentColor") }; chip("自動に戻す", false) { s.put("accentColor" to "") } }
+        head("ぼかしと動き")
+        slider("ぼかしの強さ", "blurStrength", 0f, 200f, 10f) { if (it == 0f) "なし" else "${plain(it)}%" }
+        slider("ぼかしの不透明度", "blurOpacity", 0f, 100f, 10f) { if (it == 0f) "透明" else "${plain(it)}%" }
+        toggle("視差を減らす", "reduceMotion")
+        head("起動")
+        pick("起動時の画面", "startView", listOf("home" to "ホーム", "player" to "プレイヤー"))
+        toggle("スプラッシュアニメーションを表示", "showSplash")
+    }
+    4 -> {
+        head("歌詞")
+        slider("歌詞のフォントサイズ", "lyricsFontSize", 12f, 22f, 1f) { "${plain(it)}px" }
+        toggle("歌詞を自動で追従スクロール", "lyricsAutoScroll")
+        head("再生画面")
+        toggle("時計表示（拡大プレイヤー）", "showAmbientClock")
+        toggle("「Unofficial client」表記", "showUnofficialNote")
+    }
+    5 -> {
+        toggle("ビジュアライザー", "visualizer")
+        chips("プリセット") { for ((k, l, p) in VIZ) chip(l, s.text("vizPreset") == k) { s.put("vizPreset" to k, "vizSensitivity" to p[0], "vizResponse" to p[1], "vizContrast" to p[2], "vizCeiling" to p[3]) } }
+        chips("カラー", 34f) {
+            for ((k, l) in listOf("accent" to "アクセント", "gaming" to "ゲーミング", "custom" to "カスタム")) chip(l, s.text("vizColorMode") == k) { s.put("vizColorMode" to k) }
+            ColorBox("viz-color", "ビジュアライザーの色", s.text("vizCustomColor"), touch) { color("vizCustomColor") }
+        }
+        pick("表示方式", "vizStyle", listOf("bars" to "バー", "wave" to "波"))
+        slider("描画回数", "vizFps", 10f, 30f, 5f) { "${plain(it)}fps" }
+        @Composable fun own(l: String, k: String, a: Float, b: Float, st: Float, f: (Float) -> String = ::pct) = slider(l, k, a, b, st, put = { s.put(k to it, "vizPreset" to "custom") }, fmt = f)
+        own("強さ", "vizIntensity", .2f, 1.4f, .05f); own("感度", "vizSensitivity", .5f, 2.5f, .05f); own("応答スピード", "vizResponse", 0f, 100f, 1f) { "${plain(it)}%" }
+        own("コントラスト", "vizContrast", .8f, 1.8f, .05f); own("上限", "vizCeiling", .5f, 3f, .05f); own("バーの高さ", "vizBarHeight", .1f, .45f, .01f); own("バーの太さ", "vizBarWidth", .3f, 1f, .02f)
+        own("バンド数", "vizBarCount", 8f, 32f, 1f) { "${plain(it)}本" }
+    }
+    6 -> {
+        toggle("軽量モード（省電力向け）", "lowPowerMode"); note("ぼかし効果・背景演出・ビジュアライザーをオフにして描画負荷やバッテリー消費を抑えます。", 2)
+        toggle("高リフレッシュレート", "highRefreshRate"); note("画面の書き換えを端末の最大回数にするよう求めます。電池の減りは早くなります。", 2)
+        toggle("モバイル通信時は音質を下げる", "mobileDataSaver", idle = m.account == null); note("モバイル通信のあいだに読み込む曲を約60kbpsにして、通信量をおよそ半分に抑えます。保存済みの曲はそのままの音質で再生します。", 3)
+    }
+    7 -> {
+        if (m.saves != null) head("オフライン保存")
+        m.saves?.let { SavedRows(m, it, { t, h, c -> row(t, h, c) }, { t, k -> toggle(t, k) }) { t, f -> small(t, f) } }
+        head("音声キャッシュ")
+        var cleared by remember { mutableStateOf(0) }
+        row("キャッシュ使用量", lineOf(16f)) { val (used, songs) = remember(cleared) { m.kept() }; CssText("${(used / 1048576.0).roundToInt()} MB / ${s.text("audioCacheMaxMb")} MB（$songs 曲）", 16f, LocalPalette.current.text) }
+        select("キャッシュ上限", "audioCacheMaxMb", listOf("64", "128", "256", "512", "1024", "2048", "4096").map { it to if (it.length < 4) "$it MB" else "${it.toInt() / 1024} GB" })
+        row("音声キャッシュ", 32f) { small("キャッシュをクリア") { if (m.account == null) m.notYet("音声キャッシュ") else { m.dropKept(); cleared++; m.showToast(ToastInfo("音声キャッシュを削除しました", "", null, false)) } } }
+    }
+    8 -> {
+        toggle("再生をYouTube Music履歴に記録", "recordYtmHistory", idle = m.account == null)
+        toggle("検索履歴を保存", "recordSearchHistory")
+        toggle("検索候補に最近再生した曲を表示", "showRecentPlays")
+    }
+    9 -> {
+        CssText("各機能を有効にした場合のみ外部サーバーと通信します（初期値はすべてオフ）。", 16f, LocalPalette.current.text, Modifier.tall(24 + 2 * lineOf(16f)).fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), maxLines = 4, lineHeight = ratioOf(16f))
+        toggle("SponsorBlock（非音楽・スポンサー区間を自動スキップ）", "sponsorBlock", idle = m.account == null)
+        chips("スキップ対象カテゴリ", 2 * chipHeight, 0.dp) {
+            val on = s.list<String>("sponsorBlockCategories")
+            for ((k, l) in listOf("music_offtopic" to "非音楽パート", "sponsor" to "スポンサー", "intro" to "イントロ", "outro" to "アウトロ", "selfpromo" to "自己宣伝", "interaction" to "登録依頼")) chip(l, k in on) { s.put("sponsorBlockCategories" to if (k in on) on - k else on + k); if (m.account == null) m.notYet("SponsorBlock") }
+        }
+        toggle("Last.fm Scrobbler（再生履歴をLast.fmへ送信）", "lastfmEnabled", idle = m.account == null)
+        val a = m.account; val fm = a?.lastfm
+        if (a != null) LaunchedEffect(a) { a.lastfm() }
+        var key by remember(fm == null) { mutableStateOf(fm?.optString("key").orEmpty()) }; var secret by remember(fm == null) { mutableStateOf(fm?.optString("secret").orEmpty()) }
+        fun keep() { if (fm != null && (key.trim() != fm.optString("key") || secret.trim() != fm.optString("secret"))) a.lastfm("keys", "key" to key, "secret" to secret) }
+        for ((n, l) in listOf("Last.fm API Key", "Last.fm Shared Secret").withIndex()) row(l, 34f) {
+            val hint = l.removePrefix(if (n == 1) "Last.fm " else ""); val box = Modifier.fillMaxWidth().height(34.dp)
+            if (a == null) input(hint, box, 10.dp, 13f)
+            else Field(if (n == 0) key else secret, { if (n == 0) key = it else secret = it }, hint, m.accent, box.onFocusChanged { if (!it.isFocused) keep() }, font = 13f, hidden = n == 1) { keep() }
+        }
+        val on = fm?.optBoolean("connected") == true; val asked = fm?.optBoolean("pendingAuth") == true; val name = fm?.let { if (it.isNull("username")) "" else it.optString("username") }.orEmpty()
+        val said = when { a?.lastfmNote?.isNotEmpty() == true -> a.lastfmNote; on -> if (name.isEmpty()) "接続済み" else "接続済み: $name"; asked -> "ブラウザで承認後「認証を完了」を押してください"; else -> "未接続" }
+        if (said.length > 6) row("Last.fm アカウント連携", 2 * lineOf(12.5f)) { CssText(said, 12.5f, LocalPalette.current.sub, maxLines = 2, lineHeight = ratioOf(12.5f)) }
+        chips(if (said.length > 6) "操作" else "Last.fm アカウント連携") {
+            if (said.length <= 6) label(said, Modifier.width(66.dp))
+            if (on) chip("切断", false) { a!!.lastfm("disconnect") }
+            else {
+                chip("認証を開始", false) { if (a == null) m.notYet("Last.fm アカウント連携") else { keep(); a.lastfm("start") { m.onOpen(it.optString("url")) } } }
+                if (asked) chip("認証を完了", true) { a!!.lastfm("complete") }
+            }
+        }
+    }
     else -> {
+        row("現在のバージョン", lineOf(12.5f, "v")) { label("v${BuildConfig.VERSION_NAME}") }
+        toggle("更新を自動確認", "autoCheckUpdates", idle = m.account == null); toggle("アップデート通知", "updateNotify", idle = m.account == null)
+        val a = m.account; val info = a?.updateInfo
+        val said = when (a?.update) { "checking" -> "確認中..."; "available" -> "v${info!!.optString("version")} が利用可能"; "not-available" -> "最新です"; "error" -> "エラー" + info!!.optString("message").let { if (it.isEmpty()) "" else ": $it" }; else -> "未確認" }
+        if (said.length > 6) row("アップデート確認", 2 * lineOf(12.5f)) { CssText(said, 12.5f, LocalPalette.current.sub, maxLines = 2, lineHeight = ratioOf(12.5f)) }
+        chips(if (said.length > 6) "操作" else "アップデート確認") {
+            if (said.length <= 6) label(said, Modifier.width(66.dp))
+            chip("今すぐ確認", false) { if (a == null) m.notYet("アップデート確認") else a.checkUpdate() }
+            if (a?.update == "available" || a?.update == "error") chip("GitHub Releases を開く", false) { m.onOpen(info!!.optString("url").ifEmpty { "https://github.com/AYULAR/Lunar-Light-Music-Android/releases/latest" }) }
+        }
         note("YouTube Musicの非公式クライアントです。GoogleおよびYouTubeとは関係ありません。アプリ（APK）はGPL-3.0、AYULARが書いたソースコードはMITライセンスで公開しています。", 4)
         chips("ソースコードとライセンス") { chip("GitHubを開く", false) { m.onOpen("https://github.com/AYULAR/Lunar-Light-Music-Android") }; chip("ライセンスを表示", false, onLicenses) }
     }

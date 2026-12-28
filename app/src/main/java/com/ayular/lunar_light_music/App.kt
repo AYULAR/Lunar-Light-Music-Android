@@ -394,7 +394,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 }
                 val covered = if (motion.expanded) Modifier.clearAndSetSemantics { } else Modifier // Not read out behind the player.
                 Toolbar(m, nav, met, touch, searchFocus, searching, { searching = it }, covered.graphicsLayer { alpha = motion.pageA })
-                TabBar(m, nav, touch, met, { focus.clearFocus(); if (it == "search") { nav.openSearch(); searchFocus.requestFocus() } else nav.open(Place(it)) }, Modifier.align(Alignment.BottomCenter).then(covered).graphicsLayer { alpha = motion.tabA; translationY = motion.tabY * size.height })
+                TabBar(m, nav, touch, met, { focus.clearFocus(); if (it == "search") { nav.openSearch(); searchFocus.requestFocus() } else if (nav.place.kind == it) scope.launch { nav.list(nav.place.key).let { l -> if (quick) l.scrollToItem(0) else l.animateScrollToItem(0) } } else nav.open(Place(it)) }, Modifier.align(Alignment.BottomCenter).then(covered).graphicsLayer { alpha = motion.tabA; translationY = motion.tabY * size.height })
                 if (m.track != null) MiniPlayer(m, met, motion, touch, pageLayer, bars, Modifier.align(Alignment.TopStart).absoluteOffset(10.dp, miniTopDp))
                 // Kept ready while closed (below the screen, out of reach of touches), so that opening does not have to build it first.
                 Box(Modifier.fillMaxSize().then(if (motion.expanded) Modifier.dismissSwipe(motion, scroll) else Modifier)) {

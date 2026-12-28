@@ -100,10 +100,10 @@ class MoreShotTest : Shots() {
         tap("Stats"); s.settle(1500); look("stats"); by("stats:", 560f); look("stats2"); by("stats:", 5000f); look("stats3")
         tap("統計をリセット"); s.settle(); look("statsreset"); tap("削除する"); s.settle(); tap("完全に削除する"); s.settle(6000); by("stats:", -5000f); look("statsempty")
         tap("Settings"); s.settle(1500); look("settings")
-        for (i in 0..7) {
+        for (i in SETTING_GROUPS.indices) {
             rule.runOnIdle { s.nav.list("settings:").requestScrollToItem(maxOf(0, i - 1)) }; s.settle(400); if (i > 0) tap(SETTING_GROUPS[i - 1]); s.settle(400); tap(SETTING_GROUPS[i]); s.settle(400)
-            rule.runOnIdle { s.nav.list("settings:").requestScrollToItem(i) }; s.settle(400); if (i > 5) { val at = rule.runOnIdle { s.nav.list("settings:").layoutInfo.visibleItemsInfo.first { it.index == i }.offset } / 2.625f; by("settings:", at - if (i == 6) 195.4f else 198.3f) }
-            look("set$i"); if (i == 2) { by("settings:", 640f); look("set2b") } }
+            rule.runOnIdle { s.nav.list("settings:").requestScrollToItem(i) }; s.settle(400);
+            look("set$i") }
         rule.runOnIdle { s.m.createPlaylist("夜に聴く", "眠る前に小さな音で流すための曲を集めました。", "PRIVATE", s.m.tracks[0]); s.m.dismissToast(); val p = s.m.playlists.last(); s.nav.open(Item("playlist", p.id, p.title, "")) }; s.settle(1500)
         tap("管理"); s.settle(); look("manage"); tap("このプレイリストを削除"); s.settle(); look("manage2") }
     @Test fun dark() = go(false)

@@ -152,7 +152,7 @@ class SavesShotTest {
         tap("オフラインに保存済み"); st.settle(); assertTrue(has("オフライン保存を削除")); st.shot("save-3-$c"); rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; st.settle()
         s.keep(trackOf(songInfo("demo-neon", null, "Neon Tide", "夜更かし楽団", faces.getValue("neon")))); s.later {}.get()
         tap("Library"); st.settle(1500); rule.onNodeWithText("保存済み").performScrollTo().performTouchInput { click() }; st.settle(1500); Thread.sleep(300); st.settle(); st.shot("save-4-$c")
-        tap("Settings"); st.settle(1500); rule.runOnIdle { st.nav.list("settings:").requestScrollToItem(4) }; st.settle(); tap(SETTING_GROUPS[4]); st.settle(1500); assertTrue(has("Wi-Fiのときだけ保存する 有効")); st.shot("save-5-$c")
+        tap("Settings"); st.settle(1500); rule.runOnIdle { st.nav.list("settings:").requestScrollToItem(7) }; st.settle(); tap(SETTING_GROUPS[7]); st.settle(1500); assertTrue(has("Wi-Fiのときだけ保存する 有効")); st.shot("save-5-$c")
         tap("すべて削除"); st.settle(); assertEquals(2, s.all.size); tap("本当に削除しますか？（もう一度タップ）"); s.later {}.get(); st.settle(); assertTrue(s.all.isEmpty()) }
     @Test fun dark() = all(false)
     @Test fun light() = all(true)

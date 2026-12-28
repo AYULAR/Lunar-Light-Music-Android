@@ -177,8 +177,8 @@ private val HintNext = icon("M4 6l9 6-9 6V6Zm11 0h3v12h-3V6Z")
 private val HintQueue = icon("M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-1v-3h2v3h3v2h-3v3h-2v-3h-3v-2h3Z")
 
 @Composable
-private fun Swipe(i: Item, a: Actions, modifier: Modifier, content: @Composable () -> Unit) {
-    if (!i.playable || a.choice?.on == true) { Box(modifier) { content() }; return }
+private fun Swipe(i: Item, a: Actions, modifier: Modifier, swipes: Boolean = true, content: @Composable () -> Unit) {
+    if (!swipes || !i.playable || a.choice?.on == true) { Box(modifier) { content() }; return }
     val m = i; val accent = LocalAccent.current; val pal = LocalPalette.current
     var dx by remember { mutableFloatStateOf(0f) }; var shown by remember { mutableStateOf(0) } // -1 queue, 1 next
     var ready by remember { mutableStateOf(false) }
@@ -245,11 +245,11 @@ private val KIND = mapOf("artist" to "アーティスト", "album" to "アルバ
 private val videoHeight: Dp @Composable get() = max(55.52f, 17.53f + lineOf(15f) + lineOf(12.5f)).dp
 
 @Composable
-private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
+private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier, swipes: Boolean = true) {
     val pal = LocalPalette.current; val accent = m.accent
     val video = i.kind == "video"; val choice = a.choice; val choosing = choice?.on == true; val chosen = choosing && choice!!.has(i); val current = if (choosing) chosen else m.track?.id == i.id
     val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
-    Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp)) {
+    Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp), swipes) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }
             .cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else if (current) accent.copy(alpha = .16f) else Color.Transparent, if (current && !active) accent.copy(alpha = .45f) else Color.Transparent)
             .semantics { contentDescription = "曲 ${i.title}" }.cssPress(key, touch, rememberTap { if (choice == null) a.menu(i) else if (!choosing) choice.toggle(i) }, rememberTap { if (choosing) choice!!.toggle(i) else a.open(i) }, if (choice == null) 0 else 650).padding(horizontal = 4.dp + hair), verticalAlignment = Alignment.CenterVertically) {
@@ -261,30 +261,25 @@ private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actio
             if (!i.playable) Box(Modifier.height((9.52f + lineOf(10f)).dp).cssBox(99.dp, accent.copy(alpha = .14f), accent.copy(alpha = .5f)).padding(horizontal = 8.dp + hair), Alignment.Center) { CssText(KIND[i.kind] ?: i.kind, 10f, pal.readable(accent), spacing = .12f) }
             else SavedMark(m, i, Modifier.padding(start = 2.dp, end = 4.dp))
             if (i.playable && i.duration.isNotEmpty()) CssText(i.duration, 11.5f, pal.sub.copy(alpha = pal.sub.alpha * .78f), Modifier.padding(start = 2.dp))
-            Box(Modifier.padding(start = 16.dp).size(14.dp)) { if (current && !choosing) NowBars(m.playing, accent, 0.dp, 14.dp) }
-            if (choosing) Box(Modifier.padding(start = 12.dp).size(32.dp, 34.dp), Alignment.Center) { Tick(chosen, accent) } else Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 12.dp))
+            if (current && !choosing) Box(Modifier.padding(start = 10.dp).size(14.dp)) { NowBars(m.playing, accent, 0.dp, 14.dp) }
+            if (choosing) Box(Modifier.padding(start = 12.dp).size(32.dp, 34.dp), Alignment.Center) { Tick(chosen, accent) } else Dots(i, key, touch, 32.dp, 34.dp, a, Modifier.padding(start = 6.dp))
         }
     }
 }
 
+/** A quick pick, half as wide as the screen. Its menu opens with a long press. */
 @Composable
-private fun Tile(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
+private fun Tile(i: Item, key: String, touch: Touch, a: Actions, modifier: Modifier) {
     val pal = LocalPalette.current
     val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
-    Swipe(i, a, modifier.height(59.52.dp)) {
-        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }.cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else pal.glass, pal.line, white(.08f))
-            .semantics { contentDescription = "クイックピック ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(start = 6.dp + hair, end = 10.dp + hair), verticalAlignment = Alignment.CenterVertically) {
-            val px = with(LocalDensity.current) { 46.dp.toPx().roundToInt() }
-            var img by remember(i.id) { mutableStateOf(Thumbs.cached(i.id, px)) }
-            LaunchedEffect(i.id) { if (img == null && i.art != null) img = Thumbs.load(i.id, px, i.art) }
-            // As wide as its picture, up to 96.
-            val wide = img?.let { (46f * it.width / it.height).coerceAtMost(96f) } ?: 46f
-            Box(Modifier.size(wide.dp, 46.dp).clip(RoundedCornerShape(8.dp)).drawBehind { drawRect(if (pal.light) ink(.06f) else white(.06f)) }) { img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low) } }
-            Column(Modifier.padding(start = 10.dp, end = 14.dp).weight(1f)) {
-                CssText(i.title, 14f, pal.text, weight = 600, lineHeight = 1.35f)
-                CssText(i.subtitle, 12f, pal.sub, Modifier.padding(top = 2.dp), lineHeight = 1.35f)
+    Swipe(i, a, modifier.height(54.dp)) {
+        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }.cssBox(12.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else pal.glass, pal.line, white(.08f))
+            .semantics { contentDescription = "クイックピック ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) }).padding(horizontal = 5.dp + hair), verticalAlignment = Alignment.CenterVertically) {
+            Art(i.id, i.art, 44.dp, 44.dp, 8.dp, bg = if (pal.light) ink(.06f) else white(.06f))
+            Column(Modifier.padding(start = 9.dp, end = 4.dp).weight(1f)) {
+                CssText(i.title, 13f, pal.text, weight = 600, lineHeight = 1.35f)
+                CssText(i.subtitle, 11f, pal.sub, Modifier.padding(top = 1.dp), lineHeight = 1.35f)
             }
-            Dots(i, key, touch, 32.dp, 34.dp, a)
         }
     }
 }
@@ -311,11 +306,16 @@ fun SectionTitle(text: String, accent: Color, modifier: Modifier = Modifier) = R
     CssText(text, 16f, LocalPalette.current.text, weight = 700, spacing = .04f)
 }
 
-private fun LazyListScope.section(m: PlayerModel, s: Section, id: String, grid: Boolean, cards: Boolean, width: Dp, gapAfter: Dp, touch: Touch, a: Actions, e: Entrance) {
+private fun LazyListScope.section(m: PlayerModel, s: Section, id: String, grid: Boolean, cards: Boolean, width: Dp, gapAfter: Dp, touch: Touch, a: Actions, e: Entrance, sideways: Boolean = false) {
     if (s.items.isEmpty()) return
     val cardItems = if (cards) s.items.filter { !it.playable } else emptyList()
     val rows = if (cards) s.items.filter { it.playable } else s.items
     if (s.title.isNotEmpty()) item("$id-title", "title") { SectionTitle(s.title, m.accent) }
+    if (sideways) {
+        if (cardItems.isNotEmpty()) item("$id-row", "carousel") { Carousel(m, cardItems, id, touch, a, e, Modifier.padding(bottom = 16.dp)) }
+        if (rows.isNotEmpty()) item("$id-paged", "paged") { Paged(rows, width, Modifier.padding(bottom = 16.dp)) { i, item, mod, alone -> SongRow(m, item, "$id-song-$i", touch, a, mod.enter(e, min(i * 35, 400)), alone) } }
+        return
+    }
     if (cardItems.isNotEmpty() && grid) {
         val cols = max(1, ((width.value + 12) / (140 + 12)).toInt().coerceAtMost(if (width < 500.dp) 2 else 99))
         val w = (width - 12.dp * (cols - 1)) / cols
@@ -336,6 +336,15 @@ private fun Carousel(m: PlayerModel, items: List<Item>, id: String, touch: Touch
     val st = rememberLazyListState()
     LazyRow(modifier.fillMaxWidth(), st, horizontalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = rememberSnapFlingBehavior(st, SnapPosition.Start), overscrollEffect = null) {
         itemsIndexed(items, { i, _ -> i }, { _, _ -> "card" }) { i, item -> Card(m, item, "$id-car-$i", 144.dp, touch, a, Modifier.enter(e, min(i * 40, 480))) }
+    }
+}
+
+/** Four rows at a time, the next four beside them. Only rows without any beside them (`alone`) can be swiped themselves. */
+@Composable
+private fun Paged(items: List<Item>, width: Dp, modifier: Modifier, row: @Composable (Int, Item, Modifier, Boolean) -> Unit) {
+    val st = rememberLazyListState(); val pages = items.chunked(4)
+    LazyRow(modifier.fillMaxWidth(), st, horizontalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = rememberSnapFlingBehavior(st, SnapPosition.Start), overscrollEffect = null) {
+        itemsIndexed(pages) { p, l -> Column(Modifier.width(if (pages.size > 1) width - 38.dp else width), Arrangement.spacedBy(5.dp)) { l.forEachIndexed { k, i -> row(p * 4 + k, i, Modifier.fillMaxWidth(), pages.size == 1) } } }
     }
 }
 
@@ -385,13 +394,22 @@ private fun EmptyCard(title: String, sub: String, accent: Color, touch: Touch, l
 private fun Hero(m: PlayerModel, kind: String, title: String, page: Page?, preview: Item?, width: Dp, touch: Touch, onManage: () -> Unit, id: String, save: @Composable () -> Unit = {}) {
     val pal = LocalPalette.current; val accent = m.accent
     val art = page?.art ?: preview
+    val beside = kind != "artist" // The picture beside the words leaves more room for songs.
     Column(Modifier.fillMaxWidth().padding(bottom = 15.7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val glow = listOf(Shadow(18.dp, 44.dp, accent.copy(alpha = .32f)), Shadow(14.dp, 36.dp, Color.Black.copy(alpha = .5f)))
-        if (art?.art != null) Art("hero-${art.id}", art.art, if (kind == "artist") width else 164.dp, if (kind == "artist") 190.dp else 164.dp, if (kind == "artist") 20.dp else 16.dp, Modifier.padding(bottom = 0.dp), true, glow, white(.06f))
-        CssText(title, 22f, pal.text, Modifier.padding(top = 12.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
+        if (beside) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            if (art?.art != null) Art("hero-${art.id}", art.art, 124.dp, 124.dp, 14.dp, Modifier, true, glow, white(.06f))
+            Column(Modifier.weight(1f)) {
+                CssText(title, 21f, pal.text, weight = 700, lineHeight = 1.25f, maxLines = 2, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
+                page?.subtitle?.ifEmpty { null }?.let { CssText(it, 13f, pal.sub, Modifier.padding(top = 5.dp)) }
+                page?.description?.ifEmpty { null }?.let { CssText(it, 12.5f, pal.sub, Modifier.padding(top = 7.dp), lineHeight = 1.45f, maxLines = 2) }
+            }
+        }
+        else if (art?.art != null) Art("hero-${art.id}", art.art, width, 190.dp, 20.dp, Modifier, true, glow, white(.06f))
+        if (!beside) CssText(title, 22f, pal.text, Modifier.padding(top = 12.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f)
         val sub = page?.subtitle.orEmpty(); val about = page?.description.orEmpty()
-        if (sub.isNotEmpty()) CssText(sub, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp))
-        if (about.isNotEmpty()) CssText(about, 13.5f, pal.sub, Modifier.padding(top = 12.dp), lineHeight = 1.55f, maxLines = 2, align = TextAlign.Center)
+        if (sub.isNotEmpty() && !beside) CssText(sub, 13.5f, pal.sub, Modifier.padding(top = 5.2.dp))
+        if (about.isNotEmpty() && !beside) CssText(about, 13.5f, pal.sub, Modifier.padding(top = 12.dp), lineHeight = 1.55f, maxLines = 2, align = TextAlign.Center)
         val songs = page?.sections.orEmpty().flatMap { it.items }.mapNotNull { it.track }
         val list = if (kind == "playlist" && m.account != null) bare(id) else ""; val saves = kind == "playlist" && page != null && !page.owned && m.account != null
         val saved = saves && m.account?.owns(id) == true
@@ -493,11 +511,15 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     place.kind == "home" && page != null -> { val l = b.list(place.key)
                     // The next shelves are fetched some 800 before the end.
                     LaunchedEffect(l) { snapshotFlow { l.layoutInfo.let { i -> b.page.takeIf { i.totalItemsCount - (i.visibleItemsInfo.lastOrNull()?.index ?: 0) < 8 } } }.collect { while (it?.more != null && b.page === it) { b.more(); delay(1000) } } }
-                    LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 53.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
+                    LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 14.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                         item("hero", "hero") { CssText(page.title, 22f, pal.text, Modifier.padding(bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f) }
                         if (page.picks.isNotEmpty()) item("picks", "title") { SectionTitle("クイックピック", accent) }
-                        itemsIndexed(page.picks, { i, _ -> "pick-$i" }, { _, _ -> "tile" }) { i, item -> Box(Modifier.height(if (i < page.picks.lastIndex) slot(i, 66.52.dp) else 73.52.dp)) { Tile(m, item, "pick-$i", touch, a, Modifier.fillMaxWidth().enter(e, min(i * 45, 400))) } }
-                        page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e) }
+                        val pairs = page.picks.chunked(2)
+                        itemsIndexed(pairs, { i, _ -> "pick-$i" }, { _, _ -> "tiles" }) { i, two -> Row(Modifier.padding(bottom = if (i < pairs.lastIndex) 7.dp else 16.dp), Arrangement.spacedBy(8.dp)) {
+                            two.forEachIndexed { k, item -> Tile(item, "pick-${i * 2 + k}", touch, a, Modifier.weight(1f).enter(e, min((i * 2 + k) * 45, 400))) }
+                            if (two.size == 1) Spacer(Modifier.weight(1f))
+                        } }
+                        page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e, true) }
                     } }
                     inline -> { val sift = b.sift(place.key); val list = place.kind == "playlist"
                     // Found songs start at the top, where the keyboard leaves them in sight.
@@ -506,7 +528,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     val a = if (!list) a else { val buzz = LocalHapticFeedback.current; remember(a, sift) { Actions(a.open, a.menu, a.next, a.queue, a.sheet, Choice(sift, { b.spot(place.id, it) }) { buzz.performHapticFeedback(HapticFeedbackType.LongPress) }) } }
                     if (list) DisposableEffect(sift) { onDispose { sift.settle() } }
                     if (list && sift.arranging && page != null) ArrangeList(m, b, sift, seen!!, touch)
-                    else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (open) 14.dp else 53.dp, 16.dp, 84.dp + keys + if (sift.chosen.isEmpty()) 0.dp else CHOOSE_BAR), flingBehavior = rememberGlide(), overscrollEffect = null) {
+                    else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (place.kind == "artist") 53.dp else 14.dp, 16.dp, 84.dp + keys + if (sift.chosen.isEmpty()) 0.dp else CHOOSE_BAR), flingBehavior = rememberGlide(), overscrollEffect = null) {
                         if (!open) item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", seen, place.item, width, touch, onManage, place.id) { SaveButton(m, place.kind, place.id, page, touch, a.sheet, b) } }
                         if (list && page != null && page.sections.sumOf { it.items.size } > 1) item("sift", "sift") { SiftBar(m, sift, page.title, seen!!, if (m.account != null) bare(place.id) else "", select, touch) { b.list(place.key).requestScrollToItem(0) } }
                         if (page == null) item("bones") { Bones(6) }
@@ -561,8 +583,7 @@ fun Toolbar(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, focus: FocusR
         else { drawPlainBackdrop(m, pal, met); drawRect(if (pal.light) rgba(246, 244, 251, .72f) else rgba(13, 12, 20, .64f)) }
         drawRect(white(.04f), Offset(0f, size.height - line.toPx() - 1.dp.toPx()), Size(size.width, 1.dp.toPx())); drawRect(pal.line, Offset(0f, size.height - line.toPx()), Size(size.width, line.toPx()))
     }.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(start = 12.dp, end = 12.dp, top = met.safeTop, bottom = line), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.graphicsLayer { alpha = if (b.canBack) 1f else .32f }) { GhostButton("nav-back", "戻る", Icons.back, 34.dp, 19.dp, touch) { b.back() } }
-        Box(Modifier.padding(start = 2.dp, end = 8.dp).graphicsLayer { alpha = if (b.canForward) 1f else .32f }) { GhostButton("nav-forward", "進む", Icons.forward, 34.dp, 19.dp, touch) { b.forward() } }
+        if (b.canBack) Box(Modifier.padding(end = 6.dp)) { GhostButton("nav-back", "戻る", Icons.back, 34.dp, 19.dp, touch) { b.back() } }
         var v by remember { mutableStateOf(TextFieldValue(b.typed)) }
         if (v.text != b.typed) v = TextFieldValue(b.typed, TextRange(b.typed.length))
         Row(Modifier.weight(1f).height(36.dp).cssBox(99.dp, if (focused) (if (pal.light) ink(.07f) else white(.11f)) else pal.glass, if (focused) accent.copy(alpha = .65f) else pal.line, white(.10f)).padding(horizontal = 12.dp + hair), verticalAlignment = Alignment.CenterVertically) {
@@ -584,7 +605,7 @@ fun Suggestions(m: PlayerModel, b: Browse, met: Metrics, behind: GraphicsLayer, 
     if (if (blank) b.recents.isEmpty() && b.lately.isEmpty() else s == null || s.first.isEmpty() && s.second.isEmpty()) return
     val p = remember { Animatable(0f) }
     LaunchedEffect(Unit) { p.animateTo(1f, tween(250, easing = EaseOut)) }
-    Column(Modifier.padding(start = 90.dp + hair, end = 12.dp + hair, top = met.safeTop + 52.9.dp).fillMaxWidth().heightIn(max = met.height * .5f).graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 8 * density }
+    Column(Modifier.padding(start = 12.dp + hair, end = 12.dp + hair, top = met.safeTop + 52.9.dp).fillMaxWidth().heightIn(max = met.height * .5f).graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 8 * density }
         .glass(behind, 12.dp, 18.dp, if (pal.light) Color.White else Color(0xFF181726), if (pal.light) rgba(252, 251, 255, .96f) else rgba(18, 16, 28, .94f), pal.line, if (pal.light) white(.7f) else white(.10f), listOf(Shadow(26.dp, 60.dp, if (pal.light) ink(.18f) else Color.Black.copy(alpha = .55f))))
         .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.verticalScroll(rememberScrollState()).padding(8.dp + hair)) {
         fun Modifier.row(k: String, f: () -> Unit) = fillMaxWidth().cssTapScroll(k, touch, f).drawBehind { if (touch.active == k) drawRoundRect(if (pal.light) ink(.07f) else white(.11f), cornerRadius = CornerRadius(11.dp.toPx())) }

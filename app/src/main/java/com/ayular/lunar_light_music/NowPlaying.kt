@@ -42,7 +42,7 @@ class NowPlaying(private val app: Context, private val core: Core) {
         core.sound.onJump = { state() }
         core.scope.launch { snapshotFlow { Shown(m.track, m.reallyPlaying, m.playing && !m.reallyPlaying, m.duration, m.speed, m.cover) }.collect { now = it; if (it.track != null) show(it) } }
     }
-    private fun play(on: Boolean) { if (m.playing != on || core.sound.held) { if (on || !core.sound.held) m.toggle() else m.pause() } }
+    private fun play(on: Boolean) { if (on) { if (!m.playing || core.sound.held) m.toggle() } else if (m.playing && !core.sound.held) m.toggle() else m.pause() }
     fun act(what: String) { when (what) { PREV -> m.prev(); NEXT -> m.next(); TOGGLE -> play(!m.playing) } }
 
     private fun state() {
@@ -96,8 +96,8 @@ class PlayService : Service() {
     fun back() { if (inFront) { stopForeground(STOP_FOREGROUND_DETACH); inFront = false } }
     override fun onCreate() { super.onCreate(); on = this }
     override fun onDestroy() { on = null; super.onDestroy() }
-    /** From the home screen: the app may have to start first, and Android wants a notification whatever comes of it. */
-    private fun fromWidget(what: String) {
+    /** From the home screen, or from a notification that has outlived the app: the app may have to start first, and Android wants a notification whatever comes of it. */
+    private fun fromOutside(what: String) {
         val m = Core.of(this, Intent()).model; val now = NowPlaying.one!!
         front(now.current() ?: Notification.Builder(this, NowPlaying.CHANNEL).setSmallIcon(R.drawable.ic_stat_lunar).setContentTitle(m.track?.title ?: getString(R.string.app_name)).setContentText(m.track?.artist).build())
         MainScope().launch {
@@ -109,10 +109,10 @@ class PlayService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.getBooleanExtra(WIDGET, false) == true) { fromWidget(intent.action!!); return START_NOT_STICKY }
-        val now = NowPlaying.one
-        if (now == null) stopSelf()
-        else if (intent?.action != null) now.act(intent.action!!)
+        val now = NowPlaying.one; val what = intent?.action
+        if (what != null && (now == null || intent.getBooleanExtra(WIDGET, false))) fromOutside(what)
+        else if (now == null) stopSelf()
+        else if (what != null) now.act(what)
         else now.current()?.let { front(it); if (!now.going) back() }
         return START_NOT_STICKY
     }

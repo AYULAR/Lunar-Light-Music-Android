@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,10 +52,11 @@ fun listened(sec: Int): String { val min = sec / 60; return if (sec < 60) "${sec
 /** Made-up numbers, more of them the longer the time. Resetting empties them until the app starts again. */
 open class StatsBook(private val context: Context, private val m: PlayerModel) {
     var range by mutableStateOf("30d")
-    var cleared by mutableStateOf(false)
+    /** How often it was emptied. */
+    var cleared by mutableIntStateOf(0)
     open suspend fun clear() {}
     open suspend fun read(range: String): Stats? {
-        if (cleared) return null
+        if (cleared > 0) return null
         val o = JSONObject(context.assets.open("demo/stats.json").bufferedReader().use { it.readText() }); val k = when (range) { "7d" -> .27; "365d" -> 5.4; "all" -> 7.9; else -> 1.0 }
         fun JSONObject.many(n: String) = (getInt(n) * k).roundToInt()
         fun ints(n: String) = o.getJSONArray(n).let { a -> List(a.length()) { (a.getInt(it) * k).roundToInt() } }
@@ -196,6 +198,6 @@ fun StatsReset(m: PlayerModel, book: StatsBook, behind: GraphicsLayer, touch: To
     val pal = LocalPalette.current; var sure by remember { mutableStateOf(false) }; val scope = m.background
     Window("統計をリセット", behind, touch, onClose) {
         CssText(if (sure) "本当に削除しますか？この操作は取り消せません。" else "端末内に保存されている再生統計をすべて削除しますか？", 12.5f, if (!sure) pal.sub else if (pal.light) Color(0xFFB91C1C) else Color(0xFFFF9A9A), Modifier.padding(vertical = 12.5.dp).defaultMinSize(minHeight = 18.dp))
-        Buttons { ModalButton("キャンセル", 0, m.accent, touch, onClose); ModalButton(if (sure) "完全に削除する" else "削除する", 2, m.accent, touch) { if (!sure) sure = true else { scope.launch { try { book.clear() } catch (_: java.io.IOException) { }; book.cleared = true }; onClose(); m.showToast(ToastInfo("再生統計をリセットしました", "新しい再生から再び記録されます", null, false)) } } }
+        Buttons { ModalButton("キャンセル", 0, m.accent, touch, onClose); ModalButton(if (sure) "完全に削除する" else "削除する", 2, m.accent, touch) { if (!sure) sure = true else { onClose(); scope.launch { m.showToast(try { book.clear(); book.cleared++; ToastInfo("再生統計をリセットしました", "新しい再生から再び記録されます", null, false) } catch (e: java.io.IOException) { ToastInfo("リセットできませんでした", e.message.orEmpty(), null, false) }) } } } }
     }
 }

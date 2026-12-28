@@ -2,10 +2,12 @@ package com.ayular.lunar_light_music
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What goes on without a screen: the player, the screens' contents and the connection. One for the whole app. */
 class Core private constructor(app: Context, intent: Intent) {
@@ -19,6 +21,8 @@ class Core private constructor(app: Context, intent: Intent) {
     var rate: () -> Unit = {}
 
     init {
+        // Compose tells of changed state only once a screen was there. The widget and the notification can come without one.
+        val told = AtomicBoolean(); Snapshot.registerGlobalWriteObserver { if (told.compareAndSet(false, true)) scope.launch { told.set(false); Snapshot.sendApplyNotifications() } }
         val tap = PcmTap()
         // Made-up songs, for measuring from a computer without the network. Debug builds only: the files are not in others.
         demo = BuildConfig.DEBUG && (intent.hasExtra("track") || intent.hasExtra("demo"))
@@ -80,7 +84,11 @@ class Core private constructor(app: Context, intent: Intent) {
         else if (l.kind == "song") model.openLink(l.id, l.list) else { browse.open(Place(l.kind, l.id)); model.showAs(false) }
     }
 
-    fun remember() { model.account?.keep(model, sound.positionSec); model.track?.let { prefs.edit().putString("last", it.id).putString("lastInfo", it.info?.toString()).putFloat("lastAt", model.step / 1000 * model.duration.toFloat()).apply() } }
+    fun remember() {
+        // Asked of the player: without a screen nobody counts along. A song at its end starts over the next time.
+        val at = sound.positionSec.let { if (model.duration > 0 && it >= model.duration - 1) 0.0 else it }
+        model.account?.keep(model, at); model.track?.let { prefs.edit().putString("last", it.id).putString("lastInfo", it.info?.toString()).putFloat("lastAt", at.toFloat()).apply() }
+    }
 
     companion object {
         private var one: Core? = null

@@ -71,6 +71,30 @@ class QueueTest {
         val m = PlayerModel(scope, refusing); m.cycleRepeat(); assertEquals(Repeat.All, m.repeat)
         m.playAll(listOf("a", "b").map { trackOf(song(it)) }, false); Thread.sleep(9000); assertEquals(6, loads); assertFalse(m.playing)
     }
+    /** After the last song: the place chosen on the slider counts, not the beginning. */
+    @Test fun placeChosenAfterTheEndStays() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a").map { trackOf(song(it)) }, false); sound.pos = 95.0; sound.onEnded(); assertFalse(m.playing)
+        m.seekBy(-60.0); sound.log.clear(); m.toggle(); assertTrue(m.playing); assertEquals(listOf("playing true"), sound.log)
+        // Untouched, it starts over.
+        sound.pos = 95.0; sound.onEnded(); sound.log.clear(); m.toggle(); assertEquals(listOf("seek 0.0", "playing true"), sound.log)
+    }
+    @Test fun pauseInARepeatedSongKeepsThePlace() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a").map { trackOf(song(it)) }, false); m.cycleRepeat(); m.cycleRepeat(); assertEquals(Repeat.One, m.repeat)
+        sound.pos = 95.0; sound.onEnded(); assertTrue(m.playing); sound.pos = 40.0; sound.log.clear(); m.toggle(); m.toggle(); assertEquals(listOf("playing false", "playing true"), sound.log)
+    }
+    /** Waiting for the network ends with a pause: nothing starts by itself afterwards. */
+    @Test fun pauseEndsTheWaiting() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a").map { trackOf(song(it)) }, false)
+        fun fails() { sound.on = false; sound.onChange(false, false, "error sending request") }
+        fails(); m.pause(); Thread.sleep(2500); assertFalse(m.playing)
+        m.toggle(); fails(); m.toggle(); m.toggle(); assertFalse(m.playing); Thread.sleep(2500); assertFalse(m.playing)
+    }
+    @Test fun nextIsNextInAMixToo() {
+        val m = PlayerModel(scope, sound); m.playAll((1..30).map { trackOf(song("s$it")) }, true); m.playNext(trackOf(song("x"))); m.next(); assertEquals("x", m.track!!.id)
+        m.line(listOf("y", "z").map { trackOf(song(it)) }, true); m.next(); assertEquals("y", m.track!!.id); m.next(); assertEquals("z", m.track!!.id)
+        val far = m.queue.last { it !== m.track }; m.moveFront(far); m.next(); assertSame(far, m.track)
+    }
+
     @Test fun lyricsOffsetStays() {
         var kept = ""; val set = Settings().apply { onSave = { kept = it } }
         val m = PlayerModel(scope, sound, set = set); m.playAll(listOf("a").map { trackOf(song(it)) }, false); m.nudgeLyrics(.5); m.nudgeLyrics(.5)

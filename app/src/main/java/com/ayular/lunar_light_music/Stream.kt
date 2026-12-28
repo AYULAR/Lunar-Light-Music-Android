@@ -139,7 +139,7 @@ private class Oldest(@Volatile private var max: Long) : CacheEvictor {
     private val spans = TreeSet<CacheSpan> { a, b -> a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp).takeIf { it != 0 } ?: a.compareTo(b) }
     private var size = 0L
     @Synchronized private fun trim(c: androidx.media3.datasource.cache.Cache, more: Long) { while (size + more > max && spans.isNotEmpty()) c.removeSpan(spans.first()) }
-    fun limit(c: androidx.media3.datasource.cache.Cache, bytes: Long) { max = bytes; trim(c, 0) }
+    fun limit(c: androidx.media3.datasource.cache.Cache, bytes: Long) { max = bytes; synchronized(c) { trim(c, 0) } } // The cache locks itself first, then this: the other way round both could wait for each other.
     override fun requiresCacheSpanTouches() = true
     override fun onCacheInitialized() {}
     override fun onStartFile(cache: androidx.media3.datasource.cache.Cache, key: String, position: Long, length: Long) { if (length != C.LENGTH_UNSET.toLong()) trim(cache, length) }

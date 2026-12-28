@@ -176,8 +176,9 @@ class ExoPlayback(private val context: Context, val tap: PcmTap, private val str
                     if (cur !== this@Deck) return // The song that fades away has nothing more to say.
                     if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
                         if (exo.playbackState == Player.STATE_READY) fresh = false
-                        if (exo.playbackState == Player.STATE_ENDED) { onEnded(); return }
                     }
+                    // Paused and moved to its end, a song only ends once it is to play.
+                    if (exo.playbackState == Player.STATE_ENDED && exo.playWhenReady && events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) { onEnded(); return }
                     report()
                     if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) onJump()
                 }
@@ -201,7 +202,7 @@ class ExoPlayback(private val context: Context, val tap: PcmTap, private val str
     override val positionSec get() = exo.currentPosition / 1000.0
     override val durationSec get() = if (exo.duration == C.TIME_UNSET) 0.0 else exo.duration / 1000.0
     override fun load(uri: Uri, play: Boolean) { cut(); cur!!.let { it.fresh = true; it.tone.fresh = true }; exo.setMediaItem(MediaItem.fromUri(uri)); exo.playWhenReady = play; exo.prepare() }
-    override fun setPlaying(on: Boolean) { if (on && exo.playerError != null) exo.prepare(); exo.playWhenReady = on; report() }
+    override fun setPlaying(on: Boolean) { if (on && exo.playerError != null) { cur!!.fresh = true; exo.prepare() }; exo.playWhenReady = on; report() }
     override fun seek(sec: Double) { cut(); exo.seekTo((sec * 1000).toLong()) }
     override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) { cur!!.voice.pitch = if (keepVoice) pitchOf(semitones) else 1f; exo.playbackParameters = PlaybackParameters(speed, pitchOf(semitones)) }
     private var tone = Tone()
@@ -382,7 +383,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         set.put("lyricsOffsets" to org.json.JSONObject(lyricOffsets.toMap()).toString())
         followLyrics(); lyricJump++
     }
-    fun seekToLyric(l: LyricLine) { val to = (l.at + (track?.let { lyricOffsets[it.id] } ?: 0.0)).coerceIn(0.0, if (duration > 0) duration else Double.MAX_VALUE); show(to); leaveAb(to); playback.seek(to); followLyrics(to); lyricJump++ }
+    fun seekToLyric(l: LyricLine) { val to = (l.at + (track?.let { lyricOffsets[it.id] } ?: 0.0)).coerceIn(0.0, if (duration > 0) duration else Double.MAX_VALUE); show(to); jump(to); followLyrics(to); lyricJump++ }
     fun move(from: Int, to: Int) { queue.add(to, queue.removeAt(from)) }
     fun clearUpcoming() {
         val before = queue.toList(); val i = queue.indexOf(track); fillJob?.cancel(); aheadJob?.cancel()
@@ -392,9 +393,9 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         showToast(ToastInfo("キューの曲を削除しました", "${gone.size}曲", null, false) { dismissToast(); queue.addAll(gone.filter { it !in queue }); prepareNext() })
     }
     private fun told(title: String, text: String, t: Track?) = showToast(ToastInfo(title, text, t?.let { covers.cached(it)?.thumb }, false, t))
-    fun playNext(t: Track) { val n = t.again(); queue.add(queue.indexOf(track) + 1, n); flash = n; told("次に再生に追加しました", t.title, t) }
+    fun playNext(t: Track) { val n = t.again(); putNext(listOf(n)); flash = n; told("次に再生に追加しました", t.title, t) }
     fun enqueue(t: Track) { val n = t.again(); queue.add(n); flash = n; told("キューに追加しました", t.title, t) }
-    fun moveFront(t: Track) { val i = queue.indexOf(t); if (i < 0) return; val to = (queue.indexOf(track) + 1).coerceAtMost(queue.size - 1); if (i != to) move(i, to); flash = t }
+    fun moveFront(t: Track) { val i = queue.indexOf(t); if (i < 0) return; val to = (queue.indexOf(track) + 1).coerceAtMost(queue.size - 1); if (i != to) move(i, to); promise(listOf(t)); flash = t }
     fun removeFromQueue(t: Track) { if (t !== track) queue.remove(t) }
 
     /** Something in the account; `then` once it is done. */
@@ -437,7 +438,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** Several songs behind the one that plays, or at the end. */
     fun line(l: List<Track>, next: Boolean) {
         val n = l.map { it.again() }; if (n.isEmpty()) return
-        queue.addAll(if (next) queue.indexOf(track) + 1 else queue.size, n); flash = n[0]
+        if (next) putNext(n) else queue.addAll(n); flash = n[0]
         told(if (next) "次に再生に追加しました" else "キューに追加しました", if (n.size > 1) "${l[0].title} ほか${n.size - 1}曲" else l[0].title, l[0])
     }
     fun editPlaylist(p: Playlist, title: String, description: String) {
@@ -490,7 +491,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         playback.onChange = { p, loading, error ->
             val wanted = playing
             reallyPlaying = p
-            if (p) { passed = 0; tries = 0 }
+            if (p) { passed = 0; tries = 0; ended = false }
             playing = p || loading
             viz.setPlaying(p)
             status = when { error != null -> "エラー: $error"; track == null -> "曲を選んでください"; p -> "再生中"; loading -> "読み込み中"; else -> "一時停止中" }
@@ -526,10 +527,10 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if ("unplayable" in error) {
             if (repeat == Repeat.One || passed >= 5) return
             passed++; showToast(ToastInfo("再生できない曲をとばします", t.title, null, false))
-            scope.launch { delay(1200); if (still()) neighbour(1)?.let { if (it !== t) select(it, true, asked = false) } }
+            retryJob?.cancel(); retryJob = scope.launch { delay(1200); if (still()) neighbour(1)?.let { if (it !== t) select(it, true, asked = false) } }
         } else if (offline() && !here(t) && repeat != Repeat.One && onward()?.let { it !== t && here(it) } == true) {
             showToast(ToastInfo("通信がないため、聴ける曲へ進みます", t.title, null, false))
-            scope.launch { delay(1200); if (still()) onward()?.let { if (it !== t) select(it, true, asked = false) } }
+            retryJob?.cancel(); retryJob = scope.launch { delay(1200); if (still()) onward()?.let { if (it !== t) select(it, true, asked = false) } }
         } else if (tries < 12) {
             if (tries++ == 0) showToast(ToastInfo("通信が戻るのを待っています", t.title, null, false))
             val wait = minOf(20_000L, 2000L * tries)
@@ -564,13 +565,18 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
 
     // Shuffle plays every song once, in random order, and finds its way back.
     private val heard = HashSet<Int>(); private val back = ArrayList<Track>(); private var picked: Track? = null
+    /** What was put next by hand: in a mix, too, it comes before the others. */
+    private val promised = ArrayList<Track>()
+    private fun promise(l: List<Track>) { if (!shuffle) return; promised.removeAll(l); promised.addAll(0, l); for (t in l) heard -= t.uid }
+    private fun putNext(l: List<Track>) { queue.addAll(queue.indexOf(track) + 1, l); promise(l) }
     private fun mixedNext(): Track? {
+        promised.firstOrNull { it !== track && it in queue }?.let { return it }
         picked?.let { if (it !== track && it in queue) return it }
         var open = queue.filter { it !== track && it.uid !in heard }
         if (open.isEmpty() && repeat == Repeat.All) { heard.clear(); track?.let { heard += it.uid }; open = queue.filter { it !== track } }
         return open.randomOrNull().also { picked = it }
     }
-    private fun remixed() { heard.clear(); back.clear(); picked = null; track?.let { heard += it.uid } }
+    private fun remixed() { heard.clear(); back.clear(); promised.clear(); picked = null; track?.let { heard += it.uid } }
     fun toggleShuffle() { shuffle = !shuffle; remixed(); prepareNext() }
 
     private var aheadOf: Track? = null; private var aheadJob: Job? = null
@@ -629,7 +635,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** A whole list takes the queue's place. */
     fun playAll(l: List<Track>, mixed: Boolean, list: String = "", from: Listed? = if (list.isEmpty()) null else listed(list)) {
         if (l.isEmpty()) return
-        shuffle = mixed; line(l, list, from); heard.clear(); back.clear(); picked = null
+        shuffle = mixed; line(l, list, from); heard.clear(); back.clear(); promised.clear(); picked = null
         select(if (mixed) queue.random() else queue[0])
     }
     /** A song of the list on screen, with all the others around it. */
@@ -658,7 +664,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             if (l.songs.isEmpty()) return@launch told("曲がありません", i.title, null)
             if (what == "play" || what == "mix") return@launch playAll(l.songs, what == "mix", if (account == null) "" else bare(i.id), l)
             val n = (l.all?.invoke() ?: l.songs).map { it.again() }
-            queue.addAll(if (what == "next") queue.indexOf(track) + 1 else queue.size, n)
+            if (what == "next") putNext(n) else queue.addAll(n)
             told(if (what == "next") "次に再生に追加しました" else "キューに追加しました", "${i.title}・${n.size}曲", null)
         } catch (e: java.io.IOException) { told("読み込めませんでした", e.message.orEmpty(), null) }
     } }
@@ -698,6 +704,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         heardNow(false)
         if (back.lastOrNull() === t) { back.removeAt(back.lastIndex); track?.let { heard -= it.uid; picked = it } } else track?.let { if (it in queue) { back += it; if (back.size > 500) back.removeAt(0) } }
         if (picked === t) picked = null
+        promised.remove(t)
         heard += t.uid
         track = t; ended = false; tries = 0; retryJob?.cancel()
         clearAb(null)
@@ -753,7 +760,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
 
     // ---- transport ----
     private var ended = false
-    fun toggle() { if (ended && !playing) { ended = false; playback.seek(0.0) }; if (track == null) tracks.firstOrNull()?.let { select(it) } else { val on = !playing; playing = on; playback.setPlaying(on) } }
+    fun toggle() { retryJob?.cancel(); tries = 0; if (ended && !playing) { ended = false; playback.seek(0.0) }; if (track == null) tracks.firstOrNull()?.let { select(it) } else { val on = !playing; playing = on; playback.setPlaying(on) } }
     private fun again() { playback.seek(0.0); playback.setPlaying(true); showProgress(true) }
     fun next() { if (repeat == Repeat.One && track != null) again() else { val n = onward(); if (n != null) select(n) else { val t = track; aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t) onward()?.let { select(it) } } } } }
     fun prev() { if (playback.positionSec > 3) { playback.seek(0.0); showProgress(true) } else neighbour(-1)?.let { if (it === track || repeat == Repeat.One) again() else select(it) } }
@@ -770,9 +777,11 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (lyricsTimed && lyricsFor === track) followLyrics(sec)
     }
 
+    /** To a place the person chose; a song that was over goes on from there. */
+    private fun jump(to: Double) { leaveAb(to); ended = false; playback.seek(to) }
     fun seekBy(delta: Double) {
         val to = (playback.positionSec + delta).coerceIn(0.0, max(0.0, duration))
-        show(to); leaveAb(to); playback.seek(to)
+        show(to); jump(to)
     }
 
     fun seekTo(sec: Double) = seekBy(sec - playback.positionSec)
@@ -782,7 +791,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     fun seekUp(changed: Boolean) {
         if (!seeking) return
         seeking = false
-        if (changed) { val to = seekStep / 1000.0 * duration; leaveAb(to); playback.seek(to) }
+        if (changed) jump(seekStep / 1000.0 * duration)
         if (seekWasPlaying) playback.setPlaying(true)
     }
 
@@ -795,7 +804,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         val left = duration - pos
         val t = track ?: return
         if (left > 5 || left <= 0) { nextUpSig = ""; if (left > 5 && nextUpShown) hideNextUp() }
-        else if (reallyPlaying && !shuffle && repeat != Repeat.One && nextUpSig != t.id) neighbour(1)?.takeIf { it !== t }?.let { n ->
+        else if (reallyPlaying && !shuffle && repeat != Repeat.One && nextUpSig != t.id) onward()?.takeIf { it !== t }?.let { n ->
             nextUpSig = t.id
             if (!set.on("notifyNextUp")) return
             nextUpGone?.cancel(); nextUp = NextUp(n.title, n.artist, covers.cached(n)?.thumb, t.id); nextUpShown = true
@@ -877,13 +886,14 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
                 sleepLabel = "${left / 60}:${(left % 60).toString().padStart(2, '0')}"
                 delay(500)
             }
-            sleepLabel = null; playback.setPlaying(false)
+            sleepLabel = null; pause()
         }
     }
     fun sleepAtTrackEnd() { clearSleep(); sleepAtEnd = true; sleepLabel = "曲の終わりまで" }
     fun clearSleep() { sleepJob?.cancel(); sleepAtEnd = false; sleepLabel = null }
 
-    fun pause() = playback.setPlaying(false)
+    /** Also ends the waiting for the network, which would start the song again. */
+    fun pause() { retryJob?.cancel(); playback.setPlaying(false) }
     fun release() = playback.release()
 }
 

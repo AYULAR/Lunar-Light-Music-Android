@@ -174,6 +174,12 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             lyricsWaiting = false
         }
     }
+    private var earlyLyrics: Job? = null
+    /** A little into a song its lyrics are fetched, so that they are there when the panel opens. */
+    private fun prepareLyrics() {
+        if (account == null) return
+        earlyLyrics?.cancel(); earlyLyrics = scope.launch { delay(5000); if (visible && !offline() && track?.remote == true && track !== lyricsFor) openLyrics() }
+    }
     /** Which recording's lyrics fit is told by its length. A song that has only just begun does not know it yet. */
     private suspend fun lengthOf(t: Track): Double {
         if (track === t && duration > 0) return duration
@@ -308,7 +314,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             if (!loading) track?.let { t -> if (toasted.isEmpty()) toasted = t.id else if (toasted != t.id) { toasted = t.id; if (set.on("toastEnabled")) showToast(ToastInfo(t.title, t.artist, cover?.thumb, true)) } }
             showProgress(true)
             tick(); listen(); watchEnd()
-            if (p) prepareNext()
+            if (p) { prepareNext(); prepareLyrics() }
             if (error != null && wanted) trouble(error)
         }
         playback.onEnded = {

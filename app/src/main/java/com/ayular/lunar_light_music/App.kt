@@ -383,7 +383,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                     addAll(saveActions(m, nav, i))
                                     add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
                             },
-                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }, { sheet = it }) }
+                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }, { sheet = it }, seen = nav::seen) }
                         CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = emptyList(); modal = "create" }, {
                             managing = if (m.account != null) nav.page?.let { Playlist(nav.place.id, it.title, it.description, "", emptyList()) } else m.playlists.firstOrNull { it.id == nav.place.id }; if (managing != null) modal = "manage" else m.notYet("見本のプレイリストの管理")
                         }, { groups.clear(); groups.add(0); nav.list("settings:").requestScrollToItem(0); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }, { adding = it; modal = "add" }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }

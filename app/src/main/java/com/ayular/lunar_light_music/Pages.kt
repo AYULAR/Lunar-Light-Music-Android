@@ -102,7 +102,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /** What a row or card can do. */
-class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit, val sheet: (List<Pair<String, () -> Unit>>) -> Unit = {}, /** Where several songs can be chosen. */ val choice: Choice? = null)
+class Actions(val open: (Item) -> Unit, val menu: (Item) -> Unit, val next: (Item) -> Unit, val queue: (Item) -> Unit, val sheet: (List<Pair<String, () -> Unit>>) -> Unit = {}, /** Where several songs can be chosen. */ val choice: Choice? = null, /** This has been on screen for a moment. */ val seen: suspend (Item) -> Unit = {})
+
+@Composable
+private fun Actions.Watch(i: Item) { if (!i.playable) LaunchedEffect(i.kind, i.id) { delay(500); seen(i) } }
 
 /** The way a screen's parts come in one after another (rowIn). Read while drawing only. */
 private class Entrance(val clock: State<Float>, val fade: Boolean)
@@ -245,6 +248,7 @@ private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actio
     val pal = LocalPalette.current; val accent = m.accent
     val video = i.kind == "video"; val choice = a.choice; val choosing = choice?.on == true; val chosen = choosing && choice!!.has(i); val current = if (choosing) chosen else m.track?.id == i.id
     val active = touch.isActive(key); val s = animateFloatAsState(if (active) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    a.Watch(i)
     Swipe(i, a, modifier.height(if (video) videoHeight else 59.52.dp), swipes) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = s.value; scaleY = s.value }
             .cssBox(13.dp, if (active) (if (pal.light) ink(.08f) else white(.09f)) else if (current) accent.copy(alpha = .16f) else Color.Transparent, if (current && !active) accent.copy(alpha = .45f) else Color.Transparent)
@@ -284,6 +288,7 @@ private fun Tile(i: Item, key: String, touch: Touch, a: Actions, modifier: Modif
 private fun Card(m: PlayerModel, i: Item, key: String, width: Dp, touch: Touch, a: Actions, modifier: Modifier = Modifier) {
     val pal = LocalPalette.current; val accent = m.accent
     val s = animateFloatAsState(if (touch.isActive(key)) .985f else 1f, tween(100, easing = EaseCss), label = "press")
+    a.Watch(i)
     Box(modifier.width(width).graphicsLayer { scaleX = s.value; scaleY = s.value }.semantics { contentDescription = "カード ${i.title}" }.cssPress(key, touch, rememberTap { a.menu(i) }, rememberTap { a.open(i) })) {
         Column {
             if (i.art != null) Art(i.id + "|" + i.title, i.art, width, width, if (i.kind == "artist") width / 2 else 16.dp, border = true, shadows = listOf(Shadow(4.dp, 10.dp, Color.Black.copy(alpha = .28f))), bg = white(.06f))
@@ -521,7 +526,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     // Found songs start at the top, where the keyboard leaves them in sight.
                     val open = list && sift.open; val keys = if (open) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
                     val seen = if (!list || page == null) page else remember(page, b.gone, sift.sign) { page.with(b.shown(page, place), page.more) }
-                    val a = if (!list) a else { val buzz = LocalHapticFeedback.current; remember(a, sift) { Actions(a.open, a.menu, a.next, a.queue, a.sheet, Choice(sift, { b.spot(place.id, it) }) { buzz.performHapticFeedback(HapticFeedbackType.LongPress) }) } }
+                    val a = if (!list) a else { val buzz = LocalHapticFeedback.current; remember(a, sift) { Actions(a.open, a.menu, a.next, a.queue, a.sheet, Choice(sift, { b.spot(place.id, it) }) { buzz.performHapticFeedback(HapticFeedbackType.LongPress) }, a.seen) } }
                     if (list) DisposableEffect(sift) { onDispose { sift.settle() } }
                     if (list && sift.arranging && page != null) ArrangeList(m, b, sift, seen!!, touch)
                     else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (place.kind == "artist") 53.dp else 14.dp, 16.dp, 84.dp + keys + if (sift.chosen.isEmpty()) 0.dp else CHOOSE_BAR), flingBehavior = rememberGlide(), overscrollEffect = null) {

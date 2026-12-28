@@ -39,9 +39,11 @@ class Core private constructor(app: Context, intent: Intent) {
             val a = Account(scope, net); model.account = a; model.sameSongs = remoteSameSongs(net); a.start()
             model.lyrics = RemoteLyrics(net, model.lyrics!!, saves!!::lyrics).also { l -> l.picks = { t, x -> scope.launch { runCatching { l.keep(t, x) } } } }
             model.saves = saves; model.offline = { offline(app) }; model.here = { streams!!.here(it.id) }; model.savesLater = { offline(app) || set.on("saveWifiOnly") && metered(app) }
-            model.ahead = { streams!!.prepare(it.audio) }; model.kept = { streams!!.bytes to streams.songs }; model.dropKept = { streams!!.clear() }
+            model.ahead = { if (!metered(app)) streams!!.prepare(it.audio) }; model.kept = { streams!!.bytes to streams.songs }; model.dropKept = { streams!!.clear() }
             LoginActivity.onCookies = a::login; model.onLogin = { app.startActivity(Intent(app, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; model.onLogout = LoginActivity::forget
             model.onOpen = { u -> if (u.startsWith("https://")) runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            // The first song then need not wait for the connection to be made ready.
+            scope.launch { if (!offline(app)) runCatching { net.call("warm_up", org.json.JSONObject()) } }
             if (set.on("autoCheckUpdates")) scope.launch { kotlinx.coroutines.delay(3000); a.checkUpdate { v -> if (set.on("updateNotify")) model.showToast(ToastInfo("新しいバージョン v$v が利用可能です", "設定 → アップデートから開けます", null, false)) } }
             model.syncLogin = { LoginActivity.cookies().let { c -> LoginActivity.signedIn(c).also { if (it) a.login(c) } } }
         }
@@ -63,6 +65,7 @@ class Core private constructor(app: Context, intent: Intent) {
             ?: model.account?.let { a -> scope.launch { a.lastTime()?.let { l -> if (model.track == null) model.resume(l.track, l.at) { l } } } }
         model.listed = browse::listed; model.songsOf = browse::songsOf; model.veil = browse::veil; model.removed = browse::removed; model.refiled = { browse.renew("playlist") }
         model.onListChanged = { id -> saves?.find("playlist", id)?.let { s -> scope.launch { kotlinx.coroutines.delay(4000); browse.whole(s.item) {} } } }
+        if (!demo) browse.early = { !offline(app) && !metered(app) }
         browse.keepSearches = { set.on("recordSearchHistory") }; browse.showLately = { set.on("showRecentPlays") }
         val saved = model.onPlaylists; model.onPlaylists = { saved(); if (demo) browse.forget("library") else { browse.renew("library"); browse.renew("playlist")
             // YouTube Music needs a moment before a new list is among the others.

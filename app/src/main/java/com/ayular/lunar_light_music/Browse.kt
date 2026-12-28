@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -135,6 +136,8 @@ object Thumbs {
     } }?.also { cache.put("$id@$px", it) }
 }
 
+private val EARLY = setOf("playlist", "album", "artist")
+
 class Place(val kind: String, val id: String = "", val item: Item? = null, val query: String = "", val filter: String = "all") { val key get() = if (kind == "search") "search" else "$kind:$id" }
 
 /** Which screen is open, the way back, and where each screen was scrolled to. */
@@ -158,6 +161,10 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     /** A page from the phone is asked for again as soon as it is opened again. */
     private fun keepPage(p: Place, got: Page) { pages[p.key] = Kept(got, if (got.local) now() - (catalog.keeps(p.kind) ?: 0) else now()) }
     private fun now() = android.os.SystemClock.elapsedRealtime()
+    /** Pages that are asked for before they are tapped. */
+    private class Ahead(val job: Deferred<Kept?>) { var got: Kept? = null }
+    private val ahead = object : LinkedHashMap<String, Ahead>() { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Ahead>) = size > 30 }
+    private val slots = Semaphore(2)
     fun list(key: String) = lists.getOrPut(key) { LazyListState() }
     private var job: Job? = null
 
@@ -168,6 +175,25 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     private var suggestJob: Job? = null
 
     init { load(Place("home")) }
+
+    // ---- pages that are asked for before they are tapped ----
+    /** Whether the connection is one for that. */
+    var early: () -> Boolean = { false }
+    /** A card has been on screen for a moment; cancelled when it leaves before its turn has come. */
+    suspend fun seen(i: Item) {
+        val key = Place(i.kind, i.id).key
+        fun wanted() = i.id.isNotEmpty() && i.kind in EARLY && early() && key !in pages && key !in ahead
+        if (!wanted()) return
+        slots.acquire()
+        if (!wanted()) { slots.release(); return }
+        val a = Ahead(scope.async { try { Kept(catalog.page(i.kind, i.id, i), now()).takeIf { !it.page.local } } catch (_: IOException) { null } })
+        ahead[key] = a
+        a.job.invokeOnCompletion { slots.release() }
+        scope.launch { a.got = a.job.await(); if (a.got == null && ahead[key] === a) ahead.remove(key) }
+    }
+    /** Hands out what came ahead, once. */
+    private fun ahead(p: Place) = ahead.remove(p.key)?.takeIf { a -> a.got.let { it == null || now() - it.at < (catalog.keeps(p.kind) ?: 0) } }
+    private fun drop(kind: String) { for (m in listOf(pages, ahead)) m.keys.removeAll { it.startsWith("$kind:") } }
 
     private fun load(p: Place, again: Boolean = false) {
         job?.cancel(); place = p; error = null; needsLogin = false; moreJob?.cancel()
@@ -180,13 +206,14 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
             return
         }
         val kept = if (again) null else pages[p.key]; val keep = catalog.keeps(p.kind)
-        page = kept?.page; if (kept == null) entrance++
+        val before = if (kept == null && !again) ahead(p) else null
+        page = kept?.page ?: before?.got?.page; if (kept == null) entrance++
         // Left before all of a long list was there: the rest is still wanted.
         if (kept != null && keep != null && now() - kept.at < keep && (p.kind == "home" || kept.page.more == null)) return
         job = scope.launch {
             try {
-                if (kept == null && !again) page = catalog.kept(p.kind, p.id)
-                var got = catalog.page(p.kind, p.id, p.item)
+                if (kept == null && !again && page == null) page = catalog.kept(p.kind, p.id)
+                var got = before?.job?.await()?.page ?: catalog.page(p.kind, p.id, p.item)
                 if (keep != null) keepPage(p, got)
                 if (p.kind == "library" && got.local && chip == "playlist") chip = "all" // Without a connection, everything that is on the phone.
                 // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
@@ -212,7 +239,7 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     /** The songs of a playlist that is not open. */
     suspend fun songsOf(i: Item): Listed {
         val at = Place(i.kind, i.id, i)
-        val p = pages[at.key]?.page ?: catalog.page(i.kind, i.id, i).also { pages[at.key] = Kept(it, now()) }
+        val p = pages[at.key]?.page ?: (ahead(at)?.job?.await()?.page ?: catalog.page(i.kind, i.id, i)).also { pages[at.key] = Kept(it, now()) }
         fun Page.songs() = shown(this, at, "", Order.Own).flatMap { it.items }.mapNotNull { it.track }
         return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } })
     }
@@ -225,7 +252,7 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     /** Takes songs off the screen, or puts them back. */
     fun veil(list: String, l: List<Track>, on: Boolean) { val s = l.map { spot(list, it) }.toSet(); gone = if (on) gone + s else gone - s }
     /** They are out of the playlist for good. A place that YouTube Music has named never comes back; a song may. */
-    fun removed(list: String, l: List<Track>) { if (l.any { it.known("setVideoId").isEmpty() }) { pages.keys.removeAll { it.startsWith("playlist:") }; scope.launch { if (place.kind == "playlist") refresh(); veil(list, l, false) } } }
+    fun removed(list: String, l: List<Track>) { if (l.any { it.known("setVideoId").isEmpty() }) { drop("playlist"); scope.launch { if (place.kind == "playlist") refresh(); veil(list, l, false) } } }
     /** Puts a song of the open playlist before another, or at its end. */
     fun moved(i: Item, before: Item?) {
         val p = page ?: return; val s = p.sections.firstOrNull { i in it.items } ?: return
@@ -281,9 +308,9 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
         val keep = catalog.keeps("history") ?: 0
         return pages["history:"]?.takeIf { now() - it.at < keep }?.page ?: catalog.page("history", "").also { pages["history:"] = Kept(it, now()) }
     }
-    fun forget(kind: String) { pages.keys.removeAll { it.startsWith("$kind:") }; if (place.kind == kind) load(place) }
+    fun forget(kind: String) { drop(kind); if (place.kind == kind) load(place) }
     /** Loads what is on screen again and swaps it in place. */
-    fun renew(kind: String) { pages.keys.removeAll { it.startsWith("$kind:") }; if (place.kind == kind) scope.launch { refresh() } }
+    fun renew(kind: String) { drop(kind); if (place.kind == kind) scope.launch { refresh() } }
     /** Someone else is signed in: nothing of before may stay. */
-    fun forgetAll() { pages.clear(); lately = emptyList(); load(place) }
+    fun forgetAll() { pages.clear(); ahead.clear(); lately = emptyList(); load(place) }
 }

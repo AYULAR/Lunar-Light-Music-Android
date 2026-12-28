@@ -102,6 +102,19 @@ class QueueTest {
         m.nudgeLyrics(null); assertTrue(PlayerModel(scope, sound, set = Settings(kept)).lyricOffsets.isEmpty())
     }
 
+    /** They are there before the panel opens, but only while somebody looks. */
+    @Test fun lyricsComeAhead() {
+        val found = ArrayList<String>(); val source = object : LyricsSource {
+            override suspend fun find(t: Track, duration: Double): Lyrics { found += t.id; return Lyrics(listOf(LyricLine(0.0, "x")), true) }
+            override suspend fun search(text: String, t: Track, duration: Double) = text to emptyList<RankedHit>()
+            override fun pick(t: Track, l: Lyrics) {}
+        }
+        val m = PlayerModel(scope, sound); m.account = Account(scope, net); m.lyrics = source; sound.dur = 200.0
+        m.playAll(listOf("a", "b").map { trackOf(song(it)) }, false); Thread.sleep(5600); assertEquals("nobody looks", emptyList<String>(), found)
+        m.visible = true; m.next(); Thread.sleep(5600); assertEquals(listOf("b"), found); assertTrue(m.lyricsTimed)
+        m.openLyrics(); assertEquals("not again", listOf("b"), found)
+    }
+
     /** The lyrics are asked for as the song begins, before the player knows how long it is. */
     @Test fun lyricsKnowTheLength() {
         val asked = ArrayList<Double>()

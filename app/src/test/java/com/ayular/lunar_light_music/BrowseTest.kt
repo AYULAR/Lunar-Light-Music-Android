@@ -44,6 +44,22 @@ class BrowseTest {
         assertTrue(has("戻る")); s.back(); assertFalse("nowhere to go back to", has("戻る")); assertEquals("home", s.nav.place.kind); assertFalse(s.nav.canBack)
         tap("Stats"); s.settle(1500); tap("Settings"); s.settle(1500); assertEquals("settings", s.nav.place.kind) }
 
+    /** Cards that have been on screen for a moment are asked for, and then open without asking again. */
+    @Test fun cardsComeAhead() { val s = stage()
+        tap("Library"); s.settle(1500); assertTrue("not on every connection", s.catalog.asked.none { it.startsWith("playlist:") }); tap("Home"); s.settle(1500)
+        rule.runOnIdle { s.catalog.keeping = true; s.nav.early = { true } }; tap("Library"); s.settle(1500); val came = s.catalog.asked.filter { it.startsWith("playlist:") }
+        assertTrue(came.toString(), came.isNotEmpty()); assertEquals("once each", came.distinct(), came); val id = came.first().substringAfter(':')
+        rule.runOnIdle { s.nav.open(Item("playlist", id, "x", "")); assertNotNull("there at once", s.nav.page) }; s.settle(1500)
+        assertEquals(1, s.catalog.asked.count { it == "playlist:$id" }); assertEquals("playlist", s.nav.page!!.kind)
+        rule.runOnIdle { s.nav.retry() }; s.settle(1500); assertEquals("asked for anew by hand", 2, s.catalog.asked.count { it == "playlist:$id" }) }
+
+    /** Tapped while its page is still on its way: that one is waited for. */
+    @Test fun cardOnItsWay() { val s = stage(); rule.runOnIdle { s.catalog.keeping = true; s.nav.early = { true }; s.catalog.hold = "playlist:" }
+        tap("Library"); s.settle(1500); val id = s.catalog.asked.first { it.startsWith("playlist:") }.substringAfter(':'); assertTrue("two at a time", s.catalog.asked.count { it.startsWith("playlist:") } <= 2)
+        rule.mainClock.autoAdvance = false // What stands in for the page never rests.
+        rule.runOnUiThread { s.nav.open(Item("playlist", id, "x", "")) }; rule.mainClock.advanceTimeBy(500); assertNull(s.nav.page)
+        s.catalog.gate.complete(Unit); s.settle(1500); rule.mainClock.autoAdvance = true; assertNotNull(s.nav.page); assertEquals(1, s.catalog.asked.count { it == "playlist:$id" }) }
+
     @Test fun songPlaysAndMenu() { val s = stage()
         tap("クイックピック Neon Tide"); s.settle(1500); assertEquals("demo-neon", s.m.track!!.id); assertTrue(s.sound.on); assertFalse(s.m.expanded); assertEquals("home", s.nav.place.kind)
         val n = s.m.queue.size; rule.onNodeWithContentDescription("クイックピック Neon Tide").performTouchInput { down(center); advanceEventTime(700); up() }; s.settle(); tap("キューに追加"); s.settle(); assertEquals(n + 1, s.m.queue.size)

@@ -234,7 +234,7 @@ private fun SongRow(m: PlayerModel, i: Item, key: String, touch: Touch, a: Actio
             .semantics { contentDescription = "曲 ${i.title}" }.cssPress(key, touch, rememberTap { if (choice == null) a.menu(i) else if (!choosing) choice.toggle(i) }, rememberTap { if (choosing) choice!!.toggle(i) else a.open(i) }, if (choice == null) 0 else 650).padding(horizontal = 4.dp + hair), verticalAlignment = Alignment.CenterVertically) {
             if (i.art != null) Art(i.id, i.art, if (video) 64.dp else 44.dp, if (video) 40.dp else 44.dp, if (i.kind == "artist") 22.dp else 8.dp)
             Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
-                CssText(i.title, 15f, if (current) pal.readable(accent) else pal.text, weight = 600)
+                CssText(i.title, 15f, if (current && !choosing) pal.readable(accent) else pal.text, weight = 600)
                 CssText(i.subtitle.ifEmpty { i.kind }, 12.5f, pal.sub, Modifier.padding(top = 2.dp))
             }
             if (!i.playable) Box(Modifier.height((9.52f + lineOf(10f)).dp).cssBox(99.dp, accent.copy(alpha = .14f), accent.copy(alpha = .5f)).padding(horizontal = 8.dp + hair), Alignment.Center) { CssText(KIND[i.kind] ?: i.kind, 10f, pal.readable(accent), spacing = .12f) }
@@ -483,7 +483,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     val a = if (!list) a else { val buzz = LocalHapticFeedback.current; remember(a, sift) { Actions(a.open, a.menu, a.next, a.queue, Choice(sift, { b.spot(place.id, it) }) { buzz.performHapticFeedback(HapticFeedbackType.LongPress) }) } }
                     if (list) DisposableEffect(sift) { onDispose { sift.settle() } }
                     if (list && sift.arranging && page != null) ArrangeList(m, b, sift, seen!!, touch)
-                    else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (open) 14.dp else 53.dp, 16.dp, 84.dp + keys), overscrollEffect = null) {
+                    else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list(place.key), PaddingValues(12.dp, if (open) 14.dp else 53.dp, 16.dp, 84.dp + keys + if (sift.chosen.isEmpty()) 0.dp else CHOOSE_BAR), overscrollEffect = null) {
                         if (!open) item("hero", "hero") { Hero(m, place.kind, page?.title ?: place.item?.title ?: "", seen, place.item, width, touch, onManage, place.id) }
                         if (list && page != null && page.sections.sumOf { it.items.size } > 1) item("sift", "sift") { SiftBar(m, sift, page.title, seen!!, if (m.account != null) bare(place.id) else "", select, touch) { b.list(place.key).requestScrollToItem(0) } }
                         if (page == null) item("bones") { Bones(6) }

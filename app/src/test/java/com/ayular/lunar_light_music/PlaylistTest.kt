@@ -60,7 +60,7 @@ class PlaylistTest {
     @Test fun aRefusedRemovalComesBack() { open(); refuse = "playlist_remove"; m.removeFromPlaylist(own, shown()[1]); m.finishRemoval(); assertEquals(250, seen().size); assertEquals("削除できませんでした", m.toast!!.title) }
 
     @Test fun sortedAndSifted() { open(); val s = b.sift()
-        s.query = "曲 24"; assertEquals(listOf("s24") + (240..249).map { "s$it" }, seen().map { it.id }); m.play(seen()[2].track!!); assertEquals("what is seen is what plays", 11, m.queue.size); assertEquals("s241", m.track!!.id)
+        s.query = "曲 24"; assertEquals(listOf("s24", "s124", "s224") + (240..249).map { "s$it" }, seen().map { it.id }); m.play(seen()[2].track!!); assertEquals("what is seen is what plays", 13, m.queue.size); assertEquals("s224", m.track!!.id)
         s.close(); m.play(shown()[24]); assertEquals("the whole list again", 250, m.queue.size)
         s.order = Order.Title; assertEquals(b.shown(b.page!!)[0].items.map { it.title }.toSet().size, 250); m.play(seen()[0].track!!); assertEquals(seen().map { it.id }, m.queue.map { it.id }) }
     @Test fun sortedBeforeTheRestIsThere() { b.open(Place("playlist", "VLPL1")); b.sift().order = Order.Title; m.play(shown()[5]); val t = m.track; gate.complete(Unit); assertEquals(seen().map { it.id }, m.queue.map { it.id }); assertSame(t, m.track); assertTrue(t in m.queue) }

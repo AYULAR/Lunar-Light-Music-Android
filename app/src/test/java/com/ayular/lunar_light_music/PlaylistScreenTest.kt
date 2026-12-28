@@ -45,15 +45,15 @@ class PlaylistScreenTest {
         hold("曲 紙の月", 900); s.settle(); assertEquals("letting go keeps it", 1, sift.chosen.size); tap("曲 紙の月"); s.settle(); assertTrue("without any left it is over", sift.chosen.isEmpty())
         hold("曲 紙の月", 900); s.settle(); tap("曲 月明かりのメモ"); s.settle(); assertEquals(2, sift.chosen.size); assertSame("nothing plays", was, s.m.track); s.look("pl-choose-$c")
         s.back(); assertTrue(sift.chosen.isEmpty()); assertEquals("playlist", s.nav.place.kind)
-        hold("曲 紙の月", 900); s.settle(); tap("曲 月明かりのメモ"); s.settle(); val n = s.m.queue.size; tap("選んだ曲を次に再生"); s.settle(); assertEquals(n + 2, s.m.queue.size); assertEquals("in the list's order", listOf("demo-moonlit", "demo-paper"), s.m.queue.drop(s.m.queue.indexOf(s.m.track) + 1).take(2).map { it.id })
-        hold("曲 紙の月", 900); s.settle(); tap("曲 月明かりのメモ"); s.settle(); tap("選んだ曲を外す"); s.settle(600); assertEquals(3, s.titles().size); s.look("pl-undo-$c"); tap("元に戻す"); s.settle(8000); assertEquals(5, s.titles().size); assertEquals(5, s.m.playlists[0].songs.size)
+        hold("曲 紙の月", 900); s.settle(); tap("曲 月明かりのメモ"); s.settle(); val n = s.m.queue.size; tap("選んだ曲を次に再生"); s.settle(); assertEquals(n + 2, s.m.queue.size); assertEquals("in the list's order", listOf("demo-moonlit", "demo-paper"), s.m.queue.drop(s.m.queue.indexOf(s.m.track) + 1).take(2).map { it.id }); assertNotNull("its notice is still there and must not cover the buttons", s.m.toast)
+        hold("曲 紙の月", 900); s.settle(); tap("曲 月明かりのメモ"); s.settle(); s.look("pl-toast-$c"); tap("選んだ曲を外す"); s.settle(600); assertEquals(3, s.titles().size); s.look("pl-undo-$c"); tap("元に戻す"); s.settle(8000); assertEquals(5, s.titles().size); assertEquals(5, s.m.playlists[0].songs.size)
         hold("曲 紙の月", 900); s.settle(); tap("選んだ曲を外す"); s.settle(8000); assertEquals(4, s.m.playlists[0].songs.size); assertEquals(4, s.titles().size)
         rule.runOnIdle { s.m.addToPlaylist(s.m.playlists[0], s.m.tracks[2]); s.nav.renew("playlist") }; s.settle(1500); assertEquals("it may come back", 5, s.titles().size) }
     @Test fun chooseDark() = choose(false)
     @Test fun chooseLight() = choose(true)
 
     private fun file(light: Boolean) { val c = if (light) "light" else "dark"; val s = stage(light)
-        tap("メニュー ${s.m.tracks[1].title}"); s.settle(); tap("プレイリストに追加"); s.settle(1500); s.look("pl-file-$c")
+        tap("メニュー ${s.m.tracks[1].title}"); s.settle(); rule.onAllNodesWithContentDescription("プレイリストに追加").onLast().performTouchInput { click() } /* the first one is in the hidden player */; s.settle(1500); s.look("pl-file-$c")
         tap("おきにいり"); s.settle(); tap("夜に聴く"); s.settle(); tap("保存"); s.settle(1500); assertEquals(0, s.m.playlists[1].songs.size); assertEquals(4, s.m.playlists[0].songs.size)
         hold("曲 紙の月", 900); s.settle(); tap("すべて選ぶ"); s.settle(); tap("選んだ曲をリストへ"); s.settle(1500); tap("おきにいり"); s.settle(); tap("保存"); s.settle(1500); assertEquals(4, s.m.playlists[1].songs.size) }
     @Test fun fileDark() = file(false)

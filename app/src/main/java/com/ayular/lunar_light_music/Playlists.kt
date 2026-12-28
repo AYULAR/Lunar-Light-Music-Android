@@ -113,6 +113,9 @@ fun SiftBar(m: PlayerModel, s: Sift, title: String, seen: Page, list: String, se
 
 // ---- several songs at once ----
 
+/** The room that the buttons for the chosen songs take. */
+val CHOOSE_BAR = 66.dp
+
 /** Over the list while songs are chosen: how many, and what can be done with them. */
 @Composable
 fun BoxScope.ChooseBars(m: PlayerModel, b: Browse, s: Sift, page: Page, touch: Touch, onFile: (List<Track>) -> Unit) {
@@ -161,10 +164,11 @@ fun ArrangeList(m: PlayerModel, b: Browse, s: Sift, seen: Page, touch: Touch) {
         if (from == st.firstVisibleItemIndex || to == st.firstVisibleItemIndex) st.requestScrollToItem(st.firstVisibleItemIndex, st.firstVisibleItemScrollOffset)
         list.add(to, list.removeAt(from))
     }
-    LaunchedEffect(held) { if (held != null) while (true) { withFrameNanos { }
-        val edge = 90 * d; val end = st.layoutInfo.viewportEndOffset - 70 * d
-        val by = if (y < edge) -(edge - y) / edge * 14 * d else if (y > end - edge) ((y - end + edge) / edge).coerceAtMost(1.5f) * 14 * d else 0f
-        if (by != 0f && st.scrollBy(by) != 0f) settle() } }
+    /** How far to go on with each frame, near the upper and the lower end. */
+    fun drift(): Float { val edge = 90 * d; val end = st.layoutInfo.viewportEndOffset - 70 * d
+        return if (held == null) 0f else if (y < edge && st.canScrollBackward) -(edge - y) / edge * 14 * d else if (y > end - edge && st.canScrollForward) ((y - end + edge) / edge).coerceAtMost(1.5f) * 14 * d else 0f }
+    val drifts by remember { derivedStateOf { drift() != 0f } }
+    LaunchedEffect(drifts) { while (drifts) { withFrameNanos { }; if (st.scrollBy(drift()) != 0f) settle() } }
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { CssText("曲順を変更", 17f, pal.text, weight = 700); CssText("右のつまみを動かします", 12f, pal.sub, Modifier.padding(top = 2.dp)) }
@@ -257,5 +261,5 @@ fun PlaylistPicker(m: PlayerModel, songs: List<Track>, behind: GraphicsLayer, to
 }
 
 @Composable
-fun Tick(on: Boolean, accent: Color) { val pal = LocalPalette.current
-    Box(Modifier.size(22.dp).cssBox(99.dp, if (on) accent else Color.Transparent, if (on) accent else pal.sub), Alignment.Center) { if (on) CssText("✓", 13f, Color(0xFF14101D), weight = 700) } }
+fun Tick(on: Boolean, accent: Color) { val pal = LocalPalette.current; val fill = pal.readable(accent)
+    Box(Modifier.size(22.dp).cssBox(99.dp, if (on) fill else Color.Transparent, if (on) fill else pal.sub), Alignment.Center) { if (on) CssText("✓", 13f, if (pal.light) Color.White else Color(0xFF14101D), weight = 700) } }

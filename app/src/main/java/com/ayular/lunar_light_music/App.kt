@@ -416,7 +416,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
             }
             sheet?.let { ActionSheet(it, met, everything, touch) { sheet = null } }
-            m.toast?.let { Toast(it, met, behind, motion.expanded, touch) { val track = it.isTrack; m.dismissToast(); if (track && !motion.expanded) motion.open() } }
+            m.toast?.let { Toast(it, met, behind, motion.expanded, touch, if (nav.place.kind == "playlist" && nav.sift().chosen.isNotEmpty()) CHOOSE_BAR else 0.dp) { val track = it.isTrack; m.dismissToast(); if (track && !motion.expanded) motion.open() } }
             if (misty) Splash(light, m.accent) { misty = false; onSplash() }
             NextUpView(m, met, behind, motion.expanded)
             when (modal) {
@@ -650,11 +650,11 @@ private fun MenuButton(key: String, label: String, icon: List<IconPart>?, text: 
 }
 
 @Composable
-private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: Boolean, touch: Touch, onTap: () -> Unit) {
+private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: Boolean, touch: Touch, lift: Dp, onTap: () -> Unit) {
     val pal = LocalPalette.current
     val p = remember(t) { Animatable(0f) }
     LaunchedEffect(t) { p.animateTo(1f, tween(if (expanded) 300 else 350, easing = EaseOut)) }
-    Box(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = met.safeTop + 56.dp, bottom = 140.dp + met.safeBottom), if (expanded) Alignment.TopStart else Alignment.BottomStart) {
+    Box(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = met.safeTop + 56.dp, bottom = 140.dp + met.safeBottom + lift), if (expanded) Alignment.TopStart else Alignment.BottomStart) {
         Row(Modifier.graphicsLayer { alpha = p.value; translationY = (1 - p.value) * (if (expanded) -12 else 14) * density }.fillMaxWidth()
             .glass(behind, 12.dp, 16.dp, pal.flat, pal.floating, pal.line, white(.12f), listOf(Shadow(22.dp, 54.dp, Color.Black.copy(alpha = .5f))))
             .cssTap("toast", touch, null, rememberTap(onTap)).padding(start = 8.dp + hair, top = 8.dp + hair, bottom = 8.dp + hair, end = 14.dp + hair), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

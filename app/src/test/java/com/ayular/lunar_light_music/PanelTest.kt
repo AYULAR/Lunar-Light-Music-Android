@@ -87,12 +87,13 @@ class PanelTest {
         rule.runOnIdle { s.m.removeFromQueue(s.m.track!!) }; assertEquals("the current song stays", 5, s.m.queue.size) }
 
     @Test fun playlists() { val s = Stage(rule, track = 1); var saved = 0; s.m.onPlaylists = { saved++ }
-        press("プレイリストに追加"); s.settle(600); press("新しいプレイリストを作成"); s.settle(600)
+        press("プレイリストに追加"); s.settle(600); press("＋ 新規"); s.settle(600)
         press("作成"); s.settle(300); assertTrue("needs a name", s.m.playlists.isEmpty()); assertTrue(shown("公開設定"))
         rule.onNode(hasContentDescription("プレイリスト名")).performTextInput(" 夜 "); press("公開設定"); s.settle(300); press("限定公開"); s.settle(300); press("作成"); s.settle(600)
         s.m.playlists.single().let { assertEquals("夜", it.title); assertEquals("UNLISTED", it.privacy); assertEquals(listOf("demo-harbor"), it.songs.map { t -> t.id }) }
         assertEquals("プレイリストを作成しました", s.m.toast!!.title); assertFalse(shown("公開設定"))
-        press("プレイリストに追加"); s.settle(600); press("夜"); s.settle(600); assertEquals(2, s.m.playlists.single().songs.size); assertEquals("プレイリストに追加しました", s.m.toast!!.title); assertEquals(2, saved); assertTrue(s.sound.log.isEmpty()) }
+        press("プレイリストに追加"); s.settle(600); press("夜"); s.settle(300); press("保存"); s.settle(600); assertEquals("it was in there already", 0, s.m.playlists.single().songs.size)
+        rule.runOnIdle { s.m.select(s.m.tracks[2], false); s.sound.log.clear() }; s.settle(600); press("プレイリストに追加"); s.settle(600); press("夜"); s.settle(300); press("保存"); s.settle(600); assertEquals(1, s.m.playlists.single().songs.size); assertEquals("プレイリストに追加しました", s.m.toast!!.title); assertEquals(3, saved); assertTrue(s.sound.log.isEmpty()) }
 
     @Test fun lyricsSearch() { val s = Stage(rule, track = 1); val f = s.m.lyrics as FakeLyrics; f.plain = true; tap(275f, 813f); s.settle(1500)
         assertFalse(s.m.lyricsTimed); assertEquals(-1, s.m.lyricIndex)

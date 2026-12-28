@@ -1,5 +1,6 @@
 package com.ayular.lunar_light_music
 
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -209,6 +210,11 @@ private fun PlayerModel.ordered(l: List<Pick>): List<Pick> { val late = set.text
 suspend fun PlayerModel.picksFor(songs: List<Track>): List<Pick> = ordered(account?.let { a -> a.playlistsFor(songs.map { it.id }).map { i -> Pick(i.id, i.title, i.subtitle, i.art, i.info?.let { if (it.has("has") && !it.isNull("has")) it.getBoolean("has") else null }) } }
     ?: playlists.map { p -> Pick(p.id, p.title, "${p.songs.size}曲", p.songs.firstOrNull()?.art, songs.all { t -> p.songs.any { it.id == t.id } }) })
 
+/** YouTube Music may keep quiet about which lists have the songs: then the lists themselves are read, a few at a time. */
+suspend fun PlayerModel.lookInside(songs: List<Track>, picks: List<Pick>, found: (Pick) -> Unit) { val a = account ?: return
+    for (some in picks.filter { it.has == null }.take(40).chunked(4)) coroutineScope { for (p in some) launch { a.inside(p.id, p.sub)?.let { ids -> found(Pick(p.id, p.title, p.sub, p.face, songs.all { it.id in ids })) } } }
+}
+
 /** Puts the songs into `into` and takes them out of `out`. */
 fun PlayerModel.refile(songs: List<Track>, into: List<Pick>, out: List<Pick>) { background.launch {
     val t = songs.firstOrNull() ?: return@launch; val ids = songs.map { it.id }; val what = if (songs.size > 1) "${songs.size}曲" else t.title
@@ -237,7 +243,7 @@ fun PlayerModel.refile(songs: List<Track>, into: List<Pick>, out: List<Pick>) { 
 fun PlaylistPicker(m: PlayerModel, songs: List<Track>, behind: GraphicsLayer, touch: Touch, onCreate: () -> Unit, onClose: () -> Unit) {
     val pal = LocalPalette.current; val accent = m.accent
     var all by remember { mutableStateOf<List<Pick>?>(null) }; val want = remember { mutableStateMapOf<String, Boolean>() }; var q by remember { mutableStateOf("") }
-    LaunchedEffect(songs) { all = m.picksFor(songs) }
+    LaunchedEffect(songs) { val l = m.picksFor(songs); all = l; m.lookInside(songs, l) { p -> all = all?.map { if (it.id == p.id) p else it } } }
     fun on(p: Pick) = want[p.id] ?: (p.has == true)
     fun save() { val l = all.orEmpty().filter { on(it) != (it.has == true) }; if (l.isNotEmpty()) m.refile(songs, l.filter(::on), l.filter { !on(it) }) }
     Window(if (songs.size > 1) "${songs.size}曲をプレイリストに追加" else "プレイリストに追加", behind, touch, onClose, scrolls = false) {

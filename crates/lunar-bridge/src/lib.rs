@@ -787,7 +787,7 @@ impl Lunar {
             return v;
         }
         let Some(c) = self.client() else {
-            let mut v = fail("設定画面の「YouTube Music 認証」からログインしてください");
+            let mut v = fail("設定画面の「YouTube Music ログイン」からログインしてください");
             v["needsLogin"] = json!(true);
             return v;
         };

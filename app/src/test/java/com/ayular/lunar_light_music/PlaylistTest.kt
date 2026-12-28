@@ -74,6 +74,7 @@ class PlaylistTest {
 
     @Test fun filing() = kotlinx.coroutines.runBlocking { open()
         val p = m.picksFor(shown().take(2)); assertEquals(listOf(true, false, null), p.map { it.has }); assertEquals("s1", edits("playlists_for").single().getJSONArray("videoIds").getString(1))
+        val told = ArrayList<Pick>(); m.lookInside(shown().take(2), p) { told += it }; assertEquals("only the one that is not known is read", listOf("PLC" to true), told.map { it.id to it.has })
         m.refile(shown().take(2), listOf(p[1], p[2]), listOf(p[0])); assertEquals(listOf("PLB", "PLC"), edits("playlist_add").map { it.getString("id") }); assertEquals("PLA", edits("playlist_remove").single().getString("id"))
         assertEquals("used last, shown first", listOf("PLB", "PLC", "PLA"), m.picksFor(shown().take(1)).map { it.id }) }
 }

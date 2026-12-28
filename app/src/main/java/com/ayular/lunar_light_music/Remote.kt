@@ -240,12 +240,25 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
         if (l.isEmpty()) { loadPlaylists(); return playlists.orEmpty() }
         return l.map { i -> if (i.art != null) i else Item(i.kind, i.id, i.title, i.subtitle, art = playlists.orEmpty().firstOrNull { bare(it.id) == bare(i.id) }?.art, info = i.info) }
     }
+    private val insides = HashMap<String, Pair<String, Set<String>>>()
+    /** The songs in one of the user's playlists; null when that cannot be told. `about` changes along with the list. */
+    suspend fun inside(id: String, about: String): Set<String>? {
+        insides[bare(id)]?.takeIf { it.first == about }?.let { return it.second }
+        return try {
+            val p = pageOf(net.ask("playlist", "id" to id).getJSONObject("page")); val ids = p.sections.flatMap { it.items }.mapTo(HashSet()) { it.id }
+            val rest = p.more?.let { net.ask("playlist_rest", "id" to id, "shown" to ids.size, "more" to it) }
+            rest?.optJSONArray("items").all().forEach { ids += itemOf(it).id }
+            // Only a list read to its end can say that a song is missing.
+            if (p.more == null || rest!!.optBoolean("complete")) insides[bare(id)] = about to ids
+            ids
+        } catch (_: IOException) { null }
+    }
     /** One change; what went wrong, or null. */
-    suspend fun edit(cmd: String, vararg args: Pair<String, Any?>): String? = try { net.ask(cmd, *args); null } catch (e: IOException) { e.message ?: "不明なエラー" }
+    suspend fun edit(cmd: String, vararg args: Pair<String, Any?>): String? = try { insides.clear(); net.ask(cmd, *args); null } catch (e: IOException) { e.message ?: "不明なエラー" }
     fun owns(id: String) = bare(id).let { b -> lately[b] ?: playlists.orEmpty().any { bare(it.id) == b } }
     /** Runs a change; `done` hears what went wrong, or null. */
     fun change(cmd: String, vararg args: Pair<String, Any?>, done: (String?) -> Unit) { scope.launch {
-        try { net.ask(cmd, *args); if (cmd.startsWith("playlist_")) { args.firstOrNull { it.first == "keep" }?.let { k -> lately[bare(args.first { it.first == "id" }.second as String)] = k.second as Boolean }; done(null); loadPlaylists() } else done(null) }
+        try { if (cmd.startsWith("playlist_")) insides.clear(); net.ask(cmd, *args); if (cmd.startsWith("playlist_")) { args.firstOrNull { it.first == "keep" }?.let { k -> lately[bare(args.first { it.first == "id" }.second as String)] = k.second as Boolean }; done(null); loadPlaylists() } else done(null) }
         catch (e: IOException) { done(e.message ?: "不明なエラー") }
     } }
     suspend fun likes(): List<String> = net.ask("liked_ids").getJSONArray("ids").let { a -> List(a.length()) { a.getString(it) } }

@@ -488,7 +488,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                 val bottom = PaddingValues(bottom = 84.dp)
                 when {
                     place.kind == "search" -> SearchPage(m, b, width, touch, a, e)
-                    b.error != null -> Column(Modifier.padding(start = 12.dp, end = 16.dp, top = 51.dp)) { CssText(place.item?.title ?: nameOf(place.kind), 22f, pal.text, weight = 700); if (b.needsLogin) EmptyCard("YouTube Music にログインしていません", "ライブラリや個人用プレイリストを表示するには、設定画面から Cookie 認証またはアプリ内ログインを行ってください。", accent, touch, "設定でログイン", onLogin)
+                    b.error != null -> Column(Modifier.padding(start = 12.dp, end = 16.dp, top = 51.dp)) { CssText(place.item?.title ?: nameOf(place.kind), 22f, pal.text, weight = 700); if (b.needsLogin) EmptyCard("YouTube Music にログインしていません", "ライブラリや個人用プレイリストを表示するには、設定の一番上からログインしてください。", accent, touch, "設定でログイン", onLogin)
                         else EmptyCard("読み込みに失敗しました", b.error!!, accent, touch) { b.retry() } }
                     place.kind == "home" && page != null -> { val l = b.list(place.key)
                     // The next shelves are fetched some 800 before the end.

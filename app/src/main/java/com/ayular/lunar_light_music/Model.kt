@@ -356,6 +356,12 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         }
     }
     private var retryJob: Job? = null
+    /** The connection is back: the song that waits for it goes on now. */
+    fun online() {
+        val t = track ?: return
+        if (tries > 0 && retryJob?.isActive == true) { retryJob?.cancel(); if (!reallyPlaying && !playing) playback.setPlaying(true) }
+        if (covers.cached(t) == null) loadCover(t, true)
+    }
 
     // ---- settings ----
     private fun applySettings() {

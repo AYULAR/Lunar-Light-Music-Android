@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -118,6 +119,9 @@ class DemoCatalog(private val context: Context, private val m: PlayerModel) : Ca
 }
 
 fun greeting(hour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) = if (hour in 4..10) "おはようございます" else if (hour in 11..16) "こんにちは" else "こんばんは"
+
+/** Counts how often the connection came back; pictures that are missing are then asked for again. */
+object Online { var back by mutableIntStateOf(0) }
 
 /** Small pictures for lists, no larger than they are shown. */
 object Thumbs {
@@ -276,6 +280,13 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     /** Everything a card stands for; null when it cannot be had. */
     fun whole(i: Item, then: (Page?) -> Unit) { scope.launch { then(try { var got = catalog.page(i.kind, i.id, i); if (got.more != null) got = catalog.more(got, i.id); got } catch (_: IOException) { null }) } }
     fun retry() = load(place, true)
+    /** The connection is back: what it did not bring is asked for again. */
+    fun online() {
+        val p = place
+        if (error != null) { if (!needsLogin) retry() }
+        // The home screen of the last time is still there.
+        else if (p.kind == "home" && page != null && pages[p.key] == null && job?.isActive != true) list(p.key).let { l -> if (l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) scope.launch { refresh() } }
+    }
     /** Loads the screen again without taking it away; the pull at the top. */
     suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); keepPage(p, got); page = got } } catch (_: IOException) { } }
 

@@ -46,7 +46,10 @@ class Streams private constructor(private val app: Context, set: Settings) {
     val songs get() = cache.keys.size
     fun clear() { for (k in cache.keys.toList()) runCatching { cache.removeResource(k) }; formats.edit().clear().apply() }
 
-    private fun look(id: String, fresh: Boolean): Found {
+    private val asking = ConcurrentHashMap<String, Any>()
+    /** One question for a song at a time: whoever comes later takes the same answer. */
+    private fun look(id: String, fresh: Boolean): Found = synchronized(asking.getOrPut(id) { Any() }) { ask(id, fresh) }
+    private fun ask(id: String, fresh: Boolean): Found {
         if (fresh) found.remove(id)
         found[id]?.let { if (System.currentTimeMillis() - it.at < 3 * 3600_000L) return it }
         if (offline(app)) throw IOException("通信がありません")
@@ -74,7 +77,7 @@ class Streams private constructor(private val app: Context, set: Settings) {
             begun = true; transferStarted(s)
             return end - at
         }
-        private fun connect(f: Found, range: String) = (URL(f.url).openConnection() as HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000; for ((k, v) in f.headers) setRequestProperty(k, v); setRequestProperty("Range", range); setRequestProperty("Accept-Encoding", "identity") }
+        private fun connect(f: Found, range: String) = (URL(f.url).openConnection() as HttpURLConnection).apply { connectTimeout = 8_000; readTimeout = 10_000; for ((k, v) in f.headers) setRequestProperty(k, v); setRequestProperty("Range", range); setRequestProperty("Accept-Encoding", "identity") }
         private fun sizeOf(f: Found): Long { val h = connect(f, "bytes=0-1"); return try { h.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: throw IOException("曲の長さがわかりません") } finally { h.disconnect() } }
         private fun piece() {
             var tries = 0

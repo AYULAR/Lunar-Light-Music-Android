@@ -89,6 +89,13 @@ class QueueTest {
         fails(); m.pause(); Thread.sleep(2500); assertFalse(m.playing)
         m.toggle(); fails(); m.toggle(); m.toggle(); assertFalse(m.playing); Thread.sleep(2500); assertFalse(m.playing)
     }
+    @Test fun goesOnAsSoonAsTheConnectionIsBack() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a").map { trackOf(song(it)) }, false)
+        fun fails() { sound.on = false; sound.onChange(false, false, "error sending request") }
+        fails(); assertFalse(m.playing); m.online(); assertTrue("without the wait", m.playing)
+        fails(); m.pause(); m.online(); assertFalse("paused by hand", m.playing)
+        m.toggle(); sound.log.clear(); m.online(); assertTrue(sound.log.isEmpty())
+    }
     /** Chosen without a connection, a song gets its picture as soon as it plays with one. */
     @Test fun missingCoverIsAskedForAgain() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>(); var there = false

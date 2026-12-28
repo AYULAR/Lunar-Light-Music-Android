@@ -499,7 +499,7 @@ private fun QueueRow(m: PlayerModel, t: Track, i: Int, touch: Touch, carried: Ca
     // The full cover would be far too much for a long queue.
     val px = with(LocalDensity.current) { 44.dp.toPx().roundToInt() }
     var pic by remember(t) { mutableStateOf(if (t.remote) Thumbs.cached(t.id, px) else m.covers.cached(t)?.thumb) }
-    LaunchedEffect(t) { if (pic == null) pic = if (t.remote) Thumbs.load(t.id, px, t.art) else m.covers.load(t)?.thumb }
+    LaunchedEffect(t, Online.back) { if (pic == null) pic = if (t.remote) Thumbs.load(t.id, px, t.art) else m.covers.load(t)?.thumb }
     val come = remember { Animatable(if (carried != null || flash) 1f else 0f) }
     LaunchedEffect(Unit) { come.animateTo(1f, tween(220, easing = EaseOut)) }
     val press by animateFloatAsState(if (touch.active == key) .985f else 1f, tween(100, easing = EaseCss), label = "press")

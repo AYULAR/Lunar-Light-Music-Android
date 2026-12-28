@@ -14,7 +14,11 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.IBinder
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The song on the lock screen, in the notifications and for headset buttons. */
 class NowPlaying(private val app: Context, private val core: Core) {
@@ -92,12 +96,25 @@ class PlayService : Service() {
     fun back() { if (inFront) { stopForeground(STOP_FOREGROUND_DETACH); inFront = false } }
     override fun onCreate() { super.onCreate(); on = this }
     override fun onDestroy() { on = null; super.onDestroy() }
+    /** From the home screen: the app may have to start first, and Android wants a notification whatever comes of it. */
+    private fun fromWidget(what: String) {
+        val m = Core.of(this, Intent()).model; val now = NowPlaying.one!!
+        front(now.current() ?: Notification.Builder(this, NowPlaying.CHANNEL).setSmallIcon(R.drawable.ic_stat_lunar).setContentTitle(m.track?.title ?: getString(R.string.app_name)).setContentText(m.track?.artist).build())
+        MainScope().launch {
+            // The song of last time is asked for while the app starts.
+            withTimeoutOrNull(8000) { snapshotFlow { m.track }.first { it != null } }
+            if (what != NowPlaying.TOGGLE) withTimeoutOrNull(5000) { snapshotFlow { m.queue.size }.first { it > 1 } }
+            if (m.track != null) now.act(what)
+            delay(1500); if (!now.going) { back(); if (now.current() == null) { getSystemService(NotificationManager::class.java).cancel(NowPlaying.ID); stopSelf() } }
+        }
+    }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(WIDGET, false) == true) { fromWidget(intent.action!!); return START_NOT_STICKY }
         val now = NowPlaying.one
         if (now == null) stopSelf()
         else if (intent?.action != null) now.act(intent.action!!)
         else now.current()?.let { front(it); if (!now.going) back() }
         return START_NOT_STICKY
     }
-    companion object { var on: PlayService? = null; private set }
+    companion object { const val WIDGET = "widget"; var on: PlayService? = null; private set }
 }

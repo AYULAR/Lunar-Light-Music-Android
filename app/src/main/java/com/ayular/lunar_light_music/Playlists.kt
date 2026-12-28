@@ -86,7 +86,7 @@ class Choice(private val s: Sift, private val spot: (Track) -> String, private v
     fun toggle(i: Item) { val k = spot(i.track ?: return); if (!on) buzz(); s.chosen = if (k in s.chosen) s.chosen - k else s.chosen + k }
 }
 
-private const val ARRANGE = "曲順を変更…"
+private const val ARRANGE = "曲順を変更"
 
 /** `seen`: the page with only the songs that are shown. */
 @Composable
@@ -100,7 +100,7 @@ fun SiftBar(m: PlayerModel, s: Sift, title: String, seen: Page, list: String, se
                 if (s.open) Box(Modifier.size(36.dp).cssTap("sift-clear", touch, "プレイリスト内の検索をやめる", rememberTap { focus.clearFocus(); s.close() }), Alignment.Center) { CssText("×", 16f, pal.sub) }
             }
             val on = s.order != Order.Own
-            Row(Modifier.width(104.dp).height(36.dp).onGloballyPositioned { box = it.boundsInRoot() }.cssTap("sift-order", touch, "並び順 ${s.order.label}", rememberTap { focus.clearFocus(); select.box = box; select.options = Order.entries.map { it.label } + if (seen.owned) listOf(ARRANGE) else emptyList(); select.on = s.order.ordinal; select.pick = { n -> if (n < Order.entries.size) { s.order = Order.entries[n]; toTop() } else if (seen.more != null) m.showToast(ToastInfo("残りの曲を読み込んでいます", "少し待ってから、もう一度お試しください", null, false)) else { s.close(); s.order = Order.Own; s.settle(); s.arranging = true } }; select.id = "sift" })
+            Row(Modifier.width(116.dp).height(36.dp).onGloballyPositioned { box = it.boundsInRoot() }.cssTap("sift-order", touch, "並び順 ${s.order.label}", rememberTap { focus.clearFocus(); select.box = box; select.options = Order.entries.map { it.label } + if (seen.owned && !seen.local && seen.sections.flatMap { it.items }.mapNotNull { it.track }.let { l -> l.distinctBy { it.known("setVideoId").ifEmpty { it.id } }.size == l.size }) listOf(ARRANGE) else emptyList(); select.on = s.order.ordinal; select.pick = { n -> if (n < Order.entries.size) { s.order = Order.entries[n]; toTop() } else if (seen.more != null) m.showToast(ToastInfo("残りの曲を読み込んでいます", "少し待ってから、もう一度お試しください", null, false)) else { s.close(); s.order = Order.Own; s.settle(); s.arranging = true } }; select.id = "sift" })
                 .cssBox(99.dp, if (on) m.accent.copy(alpha = .18f) else pal.glass, if (on) m.accent.copy(alpha = .5f) else pal.line, white(.10f)).padding(horizontal = 13.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { CssText(s.order.label, 12.5f, pal.text); CssText("▾", 12f, pal.sub) }
         }
         if (s.open) Row(Modifier.fillMaxWidth().padding(top = 10.dp, start = 4.dp).height(36.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -219,7 +219,7 @@ fun PlayerModel.refile(songs: List<Track>, into: List<Pick>, out: List<Pick>) { 
             val i = playlists.indexOfFirst { it.id == p.id }
             if (i >= 0) playlists[i] = playlists[i].let { Playlist(it.id, it.title, it.description, it.privacy, if (add) it.songs + songs.filter { t -> it.songs.none { s -> s.id == t.id } } else it.songs.filter { s -> s.id !in ids }) }
             null }
-        if (bad != null) why = "${p.title}: $bad" else (if (add) done else left).add(p)
+        if (bad != null) why = "${p.title}: $bad" else { (if (add) done else left).add(p); if (a != null) onListChanged(p.id) }
     }
     if (done.isNotEmpty()) set.put(LATELY to (done.map { bare(it.id) } + set.text(LATELY).split(" ")).filter { it.isNotEmpty() }.distinct().take(30).joinToString(" "))
     fun names(l: List<Pick>) = l.joinToString("、") { it.title }
@@ -229,7 +229,7 @@ fun PlayerModel.refile(songs: List<Track>, into: List<Pick>, out: List<Pick>) { 
         done.isEmpty() -> ToastInfo("プレイリストから削除しました", "$what ← ${names(left)}", covers.cached(t)?.thumb, false, t)
         else -> ToastInfo("プレイリストを変更しました", "追加: ${names(done)}　削除: ${names(left)}", covers.cached(t)?.thumb, false, t)
     })
-    if (done.isNotEmpty() || left.isNotEmpty()) onPlaylists()
+    if (done.isNotEmpty() || left.isNotEmpty()) { onPlaylists(); refiled() }
 } }
 
 /** Ticks where the songs are and where they shall be. */

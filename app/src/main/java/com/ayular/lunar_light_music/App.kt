@@ -377,17 +377,18 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                 val t = i.track
                                 val here = nav.place
                                 val list = if (here.kind != "playlist") null else if (m.account == null) m.playlists.firstOrNull { it.id == here.id } else if (nav.page?.owned == true) Playlist(here.id, "", "", "", emptyList()) else null
-                                sheet = if (t != null) songActions(m, t, false, { adding = listOf(t); modal = "add" }, { share(t) }, list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t) }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
+                                sheet = if (t != null) songActions(m, t, false, { adding = listOf(t); modal = "add" }, { share(t) }, saveActions(m, t) + list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t) }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
                                     + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList())
                                 else buildList { if (i.kind == "playlist") { add("再生" to { m.withPlaylist(i, "play") }); add("シャッフル再生" to { m.withPlaylist(i, "mix") }); add("次に再生" to { m.withPlaylist(i, "next") }); add("キューに追加" to { m.withPlaylist(i, "queue") }) }
                                     add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
                                     if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
+                                    addAll(saveActions(m, nav, i))
                                     add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
                             },
-                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }) }
+                            { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }, { sheet = it }) }
                         CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = emptyList(); modal = "create" }, {
                             managing = if (m.account != null) nav.page?.let { Playlist(nav.place.id, it.title, it.description, "", emptyList()) } else m.playlists.firstOrNull { it.id == nav.place.id }; if (managing != null) modal = "manage" else m.notYet("見本のプレイリストの管理")
-                        }, { groups.clear(); groups.add(7); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }, { adding = it; modal = "add" }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
+                        }, { groups.clear(); groups.add(0); nav.list("settings:").requestScrollToItem(0); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }, { adding = it; modal = "add" }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
                     }
                 }
                 val covered = if (motion.expanded) Modifier.clearAndSetSemantics { } else Modifier // Not read out behind the player.
@@ -410,9 +411,9 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 }
             }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
-                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let(::share) }
+                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let { t -> sheet = ShareCard.ways(m, t) { share(t) } } }
             }
-            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = listOf(t); modal = "add" }, { share(t) }, ways(t.known("artistId"), t.known("albumId"))) }
+            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = listOf(t); modal = "add" }, { share(t) }, saveActions(m, t) + ways(t.known("artistId"), t.known("albumId"))) }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
             }
             sheet?.let { ActionSheet(it, met, everything, touch) { sheet = null } }
@@ -437,8 +438,8 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
 private fun BackdropView(m: PlayerModel, pal: Palette) = Spacer(Modifier.fillMaxSize().drawBehind {
     if (m.look.low) { drawRect(if (pal.light) Color(0xFFF2F0F8) else Color(0xFF100F18)); return@drawBehind }
     val full = IntSize(size.width.roundToInt(), size.height.roundToInt())
-    drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
     val before = m.backdropBefore
+    if (before == null && m.backdrop == null) drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13)) // The picture leaves no gaps.
     if (before != null) drawImage(before, dstSize = full, filterQuality = FilterQuality.Low)
     m.backdrop?.let { drawImage(it, dstSize = full, alpha = if (before != null) m.backdropFade else 1f, filterQuality = FilterQuality.Low) }
     val dim = if (pal.light) .16f else 1f
@@ -573,8 +574,8 @@ fun Thumb(art: ImageBitmap?, size: Dp, radius: Dp, bg: Float = .06f) = Box(Modif
 fun DrawScope.drawPlainBackdrop(m: PlayerModel, pal: Palette, met: Metrics, dy: Float = 0f) {
     val full = IntSize(met.width.toPx().roundToInt(), met.height.toPx().roundToInt()); val at = IntOffset(0, dy.roundToInt())
     clipRect {
-        drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
         val before = m.backdropBefore
+        if (before == null && m.backdrop == null) drawRect(if (pal.light) Color(0xFFEFEDF6) else Color(0xFF0D0C13))
         if (before != null) drawImage(before, dstOffset = at, dstSize = full, filterQuality = FilterQuality.Low)
         m.backdrop?.let { drawImage(it, dstOffset = at, dstSize = full, alpha = if (before != null) m.backdropFade else 1f, filterQuality = FilterQuality.Low) }
     }
@@ -620,32 +621,35 @@ private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor
         val ab = m.ab
         val abText = ab?.let { if (it.b == null) "A ${fmtTime(it.a)}" else "${fmtTime(it.a)}–${fmtTime(it.b)}" }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MenuButton("menu-pitch", "音程（キー変更）", Icons.pitch, if (m.semitones != 0) fmtSemis(m.semitones) else null, true, m.accent, touch) { onModal("pitch") }
-            MenuButton("menu-ab", "A-Bリピート", Icons.abLoop, abText, true, m.accent, touch) { m.tapAb() }
-            MenuButton("menu-speed", "再生速度", null, fmtSpeed(m.speed), false, m.accent, touch) { m.cycleSpeed() }
+            MenuButton("menu-pitch", "音程（キー変更）", "音程", Icons.pitch, if (m.semitones != 0) fmtSemis(m.semitones) else null, true, m.accent, touch) { onModal("pitch") }
+            MenuButton("menu-ab", "A-Bリピート", "A-Bリピート", Icons.abLoop, abText, true, m.accent, touch) { m.tapAb() }
+            MenuButton("menu-speed", "再生速度", "再生速度", null, fmtSpeed(m.speed), false, m.accent, touch) { m.cycleSpeed() }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MenuButton("menu-sleep", "スリープタイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
-            MenuButton("menu-share", "リンクを共有", Icons.share, null, false, m.accent, touch) { onShare() }
-            MenuButton("menu-radio", "ラジオを開始", Icons.radio, null, false, m.accent, touch) { onRadio() }
+            MenuButton("menu-sleep", "スリープタイマー", "タイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
+            MenuButton("menu-share", "共有", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
+            MenuButton("menu-radio", "ラジオを開始", "ラジオ", Icons.radio, null, false, m.accent, touch) { onRadio() }
         }
     }
 }
 
 @Composable
-private fun MenuButton(key: String, label: String, icon: List<IconPart>?, text: String?, tinted: Boolean, accent: Color, touch: Touch, onTap: () -> Unit) {
+private fun MenuButton(key: String, label: String, name: String, icon: List<IconPart>?, text: String?, tinted: Boolean, accent: Color, touch: Touch, onTap: () -> Unit) {
     val pal = LocalPalette.current
     val on = tinted && text != null
     val hover = touch.hovered == key; val active = touch.active == key
     val bg by animateColorAsState(if (!hover) pal.glass else if (pal.light) ink(.07f) else white(.14f), tween(250, easing = EaseCss), label = "bg")
     val s by animateFloatAsState(if (active) .97f else 1f, tween(180, easing = EaseOut), label = "scale")
     val tint = if (pal.light) Color(0xFF6D3FD4) else accent
-    Box(Modifier.size(56.dp, 44.dp).cssTap(key, touch, label, rememberTap(onTap)).graphicsLayer { scaleX = s; scaleY = s }
-        .cssBox(12.dp, bg, if (on) (if (pal.light) rgba(109, 63, 212, .55f) else accent.copy(alpha = .6f)) else pal.line, white(.10f)), Alignment.Center) {
+    Box(Modifier.size(76.dp, 58.dp).cssTap(key, touch, label, rememberTap(onTap)).graphicsLayer { scaleX = s; scaleY = s }
+        .cssBox(12.dp, bg, if (on) (if (pal.light) rgba(109, 63, 212, .55f) else accent.copy(alpha = .6f)) else pal.line, white(.10f)), Alignment.TopCenter) {
+        Box(Modifier.padding(top = 7.dp).height(28.dp), Alignment.Center) {
         // Every tile keeps its width: a label squeezes the icon out (its gap stays) and may run over the edge.
         if (text != null) CssText(text, 13.5f, if (on) pal.readable(tint) else pal.text, Modifier.wrapContentWidth(unbounded = true).padding(start = if (on) 6.dp else 0.dp), tabular = !on)
         else if (icon != null) Icon(icon, 20.dp, pal.text)
+        }
+        CssText(name, 10.5f, pal.sub, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
     }
 }
 
@@ -660,7 +664,7 @@ private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: B
             .cssTap("toast", touch, null, rememberTap(onTap)).padding(start = 8.dp + hair, top = 8.dp + hair, bottom = 8.dp + hair, end = 14.dp + hair), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             if (t.art != null) Thumb(t.art, 38.dp, 10.dp, .07f) else if (t.track?.remote == true) Art(t.track.id, t.track.art, 38.dp, 38.dp, 10.dp, bg = white(.07f))
             Column(Modifier.weight(1f)) { CssText(t.title, 14f, pal.text, weight = 600); CssText(t.artist, 12f, pal.sub) }
-            if (t.undo != null) Box(Modifier.height(38.dp).cssTap("toast-undo", touch, "元に戻す", rememberTap { t.undo.invoke(); onTap() }).padding(horizontal = 8.dp), Alignment.Center) { CssText("元に戻す", 13.5f, pal.readable(LocalAccent.current), weight = 700) }
+            t.undo?.let { f -> Box(Modifier.cssTapNear(6.dp, 8.dp, "toast-undo", touch, "元に戻す", rememberTap(f)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 13.dp, vertical = 7.dp)) { CssText("元に戻す", 12.5f, pal.readable(LocalAccent.current), weight = 600) } }
         }
     }
 }

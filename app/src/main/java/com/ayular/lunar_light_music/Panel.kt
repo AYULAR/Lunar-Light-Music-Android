@@ -220,7 +220,7 @@ private object Between : Arrangement.Horizontal {
 private fun SmallButton(text: String, touch: Touch, accent: Color, modifier: Modifier = Modifier, big: Boolean = false, onTap: () -> Unit) {
     val pal = LocalPalette.current
     val bg by animateColorAsState(if (touch.hovered == "ly-$text") accent.copy(alpha = if (pal.light) .2f else .24f) else if (pal.light) ink(.07f) else white(.08f), tween(150, easing = EaseCss), label = "bg")
-    Box(modifier.cssTap("ly-$text", touch, text, rememberTap(onTap)).drawBehind { drawRoundRect(bg, cornerRadius = CornerRadius(size.height / 2)) }.padding(horizontal = if (big) 16.dp else 8.dp, vertical = if (big) 9.dp else 3.dp), Alignment.Center) { CssText(text, if (big) 13f else 11f, pal.text, tabular = modifier != Modifier) }
+    Box(modifier.cssTapNear(3.dp, if (big) 4.dp else 11.dp, "ly-$text", touch, text, rememberTap(onTap)).drawBehind { drawRoundRect(bg, cornerRadius = CornerRadius(size.height / 2)) }.padding(horizontal = if (big) 16.dp else 8.dp, vertical = if (big) 9.dp else 3.dp), Alignment.Center) { CssText(text, if (big) 13f else 11f, pal.text, tabular = modifier != Modifier) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -455,7 +455,7 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
         val c = carry
         // While one is carried, its place is held by a dashed gap at the landing spot.
         val rows: List<Track?> = if (c == null) m.queue else m.queue.toMutableList<Track?>().also { it.removeAt(c.from); it.add(c.to, null) }
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(12.dp, 6.dp, 12.dp, 16.dp), userScrollEnabled = c == null, overscrollEffect = null) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(12.dp, 6.dp, 12.dp, 16.dp), flingBehavior = rememberGlide(), userScrollEnabled = c == null, overscrollEffect = null) {
             item(key = "head") {
                 Row(Modifier.fillMaxWidth().padding(bottom = 9.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -465,7 +465,7 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (name in listOf("現在位置へ", "すべて削除")) {
                             val on = touch.hovered == "q-$name"
-                            Box(Modifier.cssTap("q-$name", touch, name, rememberTap { if (name == "現在位置へ") scope.launch { list.animateScrollToItem(m.queue.indexOf(m.track) + 1, with(context) { -(90 - 6).dp.roundToPx() }) } else m.clearUpcoming() })
+                            Box(Modifier.cssTapNear(3.dp, 9.dp, "q-$name", touch, name, rememberTap { if (name == "現在位置へ") scope.launch { list.animateScrollToItem(m.queue.indexOf(m.track) + 1, with(context) { -(90 - 6).dp.roundToPx() }) } else m.clearUpcoming() })
                                 .drawBehind { if (on) drawRoundRect(white(.10f), cornerRadius = CornerRadius(8.dp.toPx())) }.padding(horizontal = 8.dp, vertical = 4.dp)) { CssText(name, 11f, if (on) pal.text else pal.sub) }
                         }
                     }
@@ -524,7 +524,7 @@ private fun QueueRow(m: PlayerModel, t: Track, i: Int, touch: Touch, carried: Ca
         }) { pic?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High) } }
         Column(Modifier.weight(1f)) { CssText(t.title, 15f, if (cur) pal.readable(accent) else pal.text, weight = 600); CssText(t.artist, 12.5f, pal.sub, Modifier.padding(top = 2.dp)) }
         if (!cur) {
-            Box(Modifier.size(32.dp, 36.dp).cssTap("dots-${t.uid}", touch, "曲のメニュー", rememberTap { onMenu(t) }).graphicsLayer { alpha = .72f }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
+            Box(Modifier.size(32.dp, 36.dp).cssTapNear(4.dp, 8.dp, "dots-${t.uid}", touch, "曲のメニュー", rememberTap { onMenu(t) }).graphicsLayer { alpha = .72f }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
             Box(Modifier.size(32.dp, 36.dp).semantics { contentDescription = "ドラッグで並べ替え" }.graphicsLayer { alpha = .72f }, Alignment.Center) { Icon(Icons.handle, 18.dp, pal.sub) }
         }
     }

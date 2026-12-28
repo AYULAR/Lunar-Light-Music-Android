@@ -44,6 +44,19 @@ class QueueTest {
         sound.pos = 93.0; Thread.sleep(700); assertEquals("b", m.track!!.id)
     }
 
+    @Test fun similarSongsFollowTheLast() {
+        answers["up_next"] = JSONObject().put("ok", true).put("items", JSONArray(listOf(song("b"), song("a"), song("x"), song("y")))).toString()
+        val m = PlayerModel(scope, sound); m.account = Account(scope, net); m.playAll(listOf("a", "b").map { trackOf(song(it)) }, false); m.next(); assertEquals("b", m.track!!.id)
+        // None were there in time: the song is over before they are asked for.
+        sound.onEnded(); Thread.sleep(300)
+        assertEquals(listOf("a", "b", "x", "y"), m.queue.map { it.id }); assertEquals("x", m.track!!.id); assertTrue(m.playing); assertEquals("RDAMVMb", asked.last { it.first == "up_next" }.second.getString("list"))
+        m.next(); m.set.put("autoContinue" to false); sound.onEnded(); Thread.sleep(300); assertEquals("switched off", 4, m.queue.size); assertEquals("y", m.track!!.id)
+    }
+    @Test fun clearedQueueComesBack() {
+        val m = PlayerModel(scope, sound); m.playAll(listOf("a", "b", "c").map { trackOf(song(it)) }, false); m.clearUpcoming(); assertEquals(listOf("a"), m.queue.map { it.id })
+        m.toast!!.undo!!(); assertEquals(listOf("a", "b", "c"), m.queue.map { it.id }); m.next(); m.next(); m.dismissToast(); m.clearUpcoming(); assertNull("nothing to bring back", m.toast)
+    }
+
     @Test fun refusedSongIsPassed() {
         val m = PlayerModel(scope, sound); m.playAll(listOf("a", "b", "c").map { trackOf(song(it)) }, false)
         sound.on = false; sound.onChange(false, false, "ANDROID_VR unplayable (UNPLAYABLE: Video unavailable)"); Thread.sleep(1500)

@@ -44,7 +44,7 @@ class SettingsTest {
         assertEquals(listOf(1f, 2f, -3f, 0f, .5f), b.list<Float>("eqGains")); assertEquals(.85f, b.num("vizIntensity")); assertEquals("broken data falls back", "dark", Settings("{oops").text("theme"))
         assertTrue(Settings("""{"limiter":"no idea","theme":"light"}""").let { it.on("limiter") && it.text("theme") == "light" }) }
 
-    @Test fun sound() { val s = stage(); s.group(0)
+    @Test fun sound() { val s = stage(); s.group(1)
         tap("低音ブースト"); s.settle(); assertEquals(Tone(eq = true, gains = listOf(6f, 4f, 1f, -1f, -2f)), s.sound.heard); assertTrue(has("イコライザー 有効"))
         tap("イコライザー 有効"); s.settle(); assertFalse(s.sound.heard.eq)
         rule.onNodeWithContentDescription("60 Hz").performTouchInput { swipe(center, Offset(width - 1f, center.y + 6), 200) }; s.settle(); assertEquals(12f, s.sound.heard.gains[0])
@@ -52,14 +52,14 @@ class SettingsTest {
         val before = s.sound.heard; val at = s.nav.list("settings:").firstVisibleItemScrollOffset
         rule.onNodeWithContentDescription("910 Hz").performTouchInput { swipe(center, center - Offset(0f, 300f), 200) }; s.settle(); assertEquals("scrolling sets nothing", before, s.sound.heard); assertTrue(s.nav.list("settings:").firstVisibleItemScrollOffset > at) }
 
-    @Test fun visualizer() { val s = stage(); s.group(1)
+    @Test fun visualizer() { val s = stage(); s.group(2)
         tap("激しい"); s.settle(); assertEquals(2.2f, s.m.viz.settings.sensitivity); assertEquals("intense", s.settings.text("vizPreset")); tap("波"); tap("ゲーミング"); s.settle(); assertTrue(s.m.viz.settings.wave && s.m.viz.settings.gaming)
         rule.onNodeWithContentDescription("描画回数").performTouchInput { click(Offset(width - 1f, center.y)) }; s.settle(); assertEquals(30, s.m.viz.settings.fps)
         tap("ビジュアライザーの色"); s.settle(); rule.onNodeWithContentDescription("鮮やかさ").performTouchInput { click(Offset(1f, center.y)) }; s.settle(); tap("決定"); s.settle()
         assertEquals("custom", s.settings.text("vizColorMode")); val c = Color(s.m.viz.settings.color!!); assertEquals(c.red, c.green, .02f)
         tap("ビジュアライザー 有効"); s.settle(); assertFalse(s.m.viz.settings.on) }
 
-    @Test fun general() { val s = stage(); s.group(2); val own = s.m.accent
+    @Test fun general() { val s = stage(); s.group(3); val own = s.m.accent
         tap("ライト"); s.settle(); assertEquals("light", s.settings.text("theme"))
         rule.onNodeWithContentDescription("ぼかしの強さ").performTouchInput { click(Offset(1f, center.y)) }; s.settle(); assertEquals(0f, s.m.look.blur); assertFalse(s.m.look.clear); s.shot("extra-noblur")
         s.down(560f); tap("軽量モード（省電力向け） 無効"); s.settle(); assertTrue(s.m.look.low && quick && !s.m.viz.settings.on); s.shot("extra-low")
@@ -69,6 +69,8 @@ class SettingsTest {
         s.down(700f); tap("アクセントカラー"); s.settle(); s.shot("extra-color"); tap("決定"); s.settle(); assertNotEquals(own, s.m.accent); tap("自動に戻す"); s.settle(); assertEquals(own, s.m.accent) }
 
     @Test fun low() { val s = Stage(rule, settings = Settings().apply { put("lowPowerMode" to true) }); rule.runOnIdle { s.m.toggle() }; s.settle(2000); assertFalse(s.m.viz.isRunning); s.shot("extra-low-player"); tap("歌詞"); s.settle(1500); s.shot("extra-low-lyrics"); assertTrue(s.m.lyricLines.isNotEmpty()) }
+
+    @Test fun loginComesFirst() { val s = stage(); s.group(0); assertTrue(has("ログイン")); assertFalse("for developers only", has("適用")); s.shot("login"); tap("詳しい情報"); s.settle(); assertTrue(has("適用") && has("Cookie を同期")); s.shot("login-more") }
 
     @Test fun songNoticeStartsOff() {
         assertFalse(Settings().on("toastEnabled")); assertTrue(Settings().on("updateNotify"))

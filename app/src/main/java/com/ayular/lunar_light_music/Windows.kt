@@ -81,7 +81,7 @@ fun songActions(m: PlayerModel, t: Track, inQueue: Boolean, onAdd: () -> Unit, o
     add("プレイリストに追加" to onAdd)
     if (inQueue && m.queue.indexOf(t) > m.queue.indexOf(m.track)) { add("先頭に移動" to { m.moveFront(t) }); add("キューから削除" to { m.removeFromQueue(t) }) }
     addAll(more)
-    add("共有" to onShare)
+    add("共有" to onShare); add("カードを共有" to { m.onCard(t) })
 }
 
 /** The sheet of actions for one song or card. */

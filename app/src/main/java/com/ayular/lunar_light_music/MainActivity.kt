@@ -36,7 +36,8 @@ class MainActivity : ComponentActivity() {
         val barsHost = android.widget.FrameLayout(this)
         setContent {
             val light = when (set.text("theme")) { "light" -> true; "system" -> isSystemInDarkTheme().not(); else -> false }
-            LaunchedEffect(light) { bars(light); window.setBackgroundDrawable(ColorDrawable(if (light) 0xFFEFEDF6.toInt() else 0xFF0D0C13.toInt())) }
+            val covered = model.backdrop != null // Then the page paints every pixel, and a background below it would only be painted for nothing.
+            LaunchedEffect(light, covered) { bars(light); window.setBackgroundDrawable(if (covered) null else ColorDrawable(if (light) 0xFFEFEDF6.toInt() else 0xFF0D0C13.toInt())) }
             LaunchedEffect(set.text("theme")) { lastTheme(set.text("theme")) }
             LunarApp(model, light, i.getBooleanExtra("expanded", set.text("startView") == "player" && model.track != null), onShare = { title, text ->
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, title), null))

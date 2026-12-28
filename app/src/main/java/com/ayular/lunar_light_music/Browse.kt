@@ -33,8 +33,13 @@ class Item(val kind: String, val id: String, val title: String, val subtitle: St
 class Section(val title: String, val items: List<Item>)
 class Page(val kind: String, val title: String, val subtitle: String = "", val description: String = "", val art: Item? = null, val owned: Boolean = false, val picks: List<Item> = emptyList(), val sections: List<Section> = emptyList(),
     /** There is more to load after what is here; what a playlist needs for it. */
-    val more: JSONObject? = null) {
-    fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more)
+    val more: JSONObject? = null,
+    /** From the phone, because there was no connection. */
+    val local: Boolean = false) {
+    /** Without a login only the first hundred or so of a playlist come, and nothing says so. */
+    val whole get() = more == null && (kind != "playlist" || sections.sumOf { it.items.size } < 90)
+    fun here() = Page(kind, title, subtitle, description, art, owned, picks, sections, null, true)
+    fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more, local)
 }
 class Found(val songs: List<Item>, val videos: List<Item>, val albums: List<Item>, val artists: List<Item>, val playlists: List<Item>, val more: Boolean = false) {
     val total get() = songs.size + videos.size + albums.size + artists.size + playlists.size
@@ -150,6 +155,8 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     private class Kept(val page: Page, val at: Long)
     private val lists = HashMap<String, LazyListState>()
     private val pages = object : LinkedHashMap<String, Kept>(16, .75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Kept>) = size > 30 }
+    /** A page from the phone is asked for again as soon as it is opened again. */
+    private fun keepPage(p: Place, got: Page) { pages[p.key] = Kept(got, if (got.local) now() - (catalog.keeps(p.kind) ?: 0) else now()) }
     private fun now() = android.os.SystemClock.elapsedRealtime()
     fun list(key: String) = lists.getOrPut(key) { LazyListState() }
     private var job: Job? = null
@@ -180,7 +187,7 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
             try {
                 if (kept == null && !again) page = catalog.kept(p.kind, p.id)
                 var got = catalog.page(p.kind, p.id, p.item)
-                if (keep != null) pages[p.key] = Kept(got, now())
+                if (keep != null) keepPage(p, got)
                 // Never swapped under a finger, nor away from where the person has scrolled to: it is there the next time.
                 val l = list(p.key); if (page == null || !l.isScrollInProgress && l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) page = got
                 if (p.kind != "home" && got.more != null) { got = whole(got, p.id); if (keep != null) pages[p.key] = Kept(got, now()); page = got }
@@ -238,9 +245,11 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
             try { val got = catalog.more(p, at.id); if (page === p) { page = got; pages[at.key] = Kept(got, pages[at.key]?.at ?: now()) } } catch (_: IOException) { kotlinx.coroutines.delay(5000) }
         }
     }
+    /** Everything a card stands for; null when it cannot be had. */
+    fun whole(i: Item, then: (Page?) -> Unit) { scope.launch { then(try { var got = catalog.page(i.kind, i.id, i); if (got.more != null) got = catalog.more(got, i.id); got } catch (_: IOException) { null }) } }
     fun retry() = load(place, true)
     /** Loads the screen again without taking it away; the pull at the top. */
-    suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); pages[p.key] = Kept(got, now()); page = got } } catch (_: IOException) { } }
+    suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); keepPage(p, got); page = got } } catch (_: IOException) { } }
 
     fun open(p: Place) { behind.add(place); ahead.clear(); if (p.kind != place.kind) chip = "all"; load(p) }
     fun open(i: Item) = open(Place(i.kind, i.id, i))

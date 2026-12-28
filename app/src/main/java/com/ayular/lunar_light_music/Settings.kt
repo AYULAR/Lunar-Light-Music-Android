@@ -88,9 +88,9 @@ class Settings(saved: String? = null) {
             "eqEnabled" to false, "eqGains" to List(5) { 0f }, "preampDb" to 0f, "limiter" to true, "loudnessNormalize" to false, "skipSilence" to false, "fadeInSec" to 0f, "crossfadeSec" to 0f,
             "visualizer" to true, "vizPreset" to "standard", "vizColorMode" to "accent", "vizCustomColor" to "#c05f8e", "vizStyle" to "bars", "vizFps" to 20f, "vizIntensity" to .8f, "vizSensitivity" to 1.15f,
             "vizResponse" to 65f, "vizContrast" to 1.15f, "vizCeiling" to 1f, "vizBarHeight" to .26f, "vizBarWidth" to .66f, "vizBarCount" to 32f,
-            "toastEnabled" to false, "notifyNextUp" to true, "startView" to "home", "showSplash" to false, "theme" to "dark", "reduceMotion" to false, "blurStrength" to 100f, "blurOpacity" to 100f, "highRefreshRate" to false,
+            "toastEnabled" to false, "notifyNextUp" to true, "autoContinue" to true, "startView" to "home", "showSplash" to false, "theme" to "dark", "reduceMotion" to false, "blurStrength" to 100f, "blurOpacity" to 100f, "highRefreshRate" to false,
             "lowPowerMode" to false, "playbackRate" to 1f, "pitchSemitones" to 0f, "pitchPreserveFormant" to false, "preferredCodec" to "auto", "mobileDataSaver" to false, "showUnofficialNote" to true, "showAmbientClock" to true, "lyricsAutoScroll" to true, "lyricsOffsets" to "{}", "lyricsFontSize" to 15f, "accentColor" to "",
-            "audioCacheMaxMb" to "512", "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
+            "audioCacheMaxMb" to "512", "saveWifiOnly" to true, "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
             "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "playlistsLately" to "",
         )
     }
@@ -280,29 +280,34 @@ private val VIZ = listOf(Triple("subtle", "控えめ", floatArrayOf(.85f, 25f, 1
 private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
 private fun plain(v: Float) = if (v == v.roundToInt().toFloat()) "${v.roundToInt()}" else "$v"
 
-val SETTING_GROUPS = listOf("オーディオ", "ビジュアライザー", "一般", "音声キャッシュ・設定バックアップ", "履歴・プライバシー", "外部連携（オプトイン）", "アップデート", "YouTube Music 認証", "このアプリについて")
+val SETTING_GROUPS = listOf("YouTube Music ログイン", "オーディオ", "ビジュアライザー", "一般", "音声キャッシュ・設定バックアップ", "履歴・プライバシー", "外部連携（オプトイン）", "アップデート", "このアプリについて")
 
 @Composable
 fun SettingsPage(m: PlayerModel, list: LazyListState, open: SnapshotStateList<Int>, touch: Touch, bottom: Dp, onLicenses: () -> Unit, onColor: (String) -> Unit) {
     val pal = LocalPalette.current; val select = remember { SelectState() }; val ui = remember(m, touch) { SettingsUi(m, touch, select, onColor) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) select.id = "" }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), overscrollEffect = null) {
+        LazyColumn(Modifier.fillMaxSize().clipToBounds(), list, PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
             SETTING_GROUPS.forEachIndexed { i, title -> item(title) {
                 val on = i in open
                 val edge = hair; val gap = with(LocalDensity.current) { (((i + 1) * 93.52f).dp.toPx().roundToInt() - (i * 93.52f).dp.toPx().roundToInt() - 48.dp.roundToPx() - 2 * (14.dp + edge).roundToPx()).toDp() }
                 Rows(Modifier.padding(bottom = gap).fillMaxWidth().cssBox(14.dp, if (pal.light) white(.62f) else white(.04f), if (pal.light) ink(.08f) else white(.07f), white(.10f)).padding(14.dp + hair)) {
                     Row(Modifier.fillMaxWidth().cssTapScroll("group-$i", touch, rememberTap { if (on) open.remove(i) else open.add(i) }).semantics { contentDescription = title }.height(48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                         CssText(title, 16f, pal.text, weight = 700, spacing = .04f)
-                        val turn by animateFloatAsState(if (on) 45f else -45f, tween(180, easing = EaseCss), label = "chevron")
-                        Spacer(Modifier.size(10.dp).graphicsLayer { rotationZ = turn }.drawBehind { val w = 2.dp.toPx(); drawRect(pal.sub, Offset(size.width - w, 0f), Size(w, size.height)); drawRect(pal.sub, Offset(0f, size.height - w), Size(size.width - w, w)) })
+                        Chevron(on, 10.dp)
                     }
-                    if (on) { Spacer(Modifier.tall(8f).height(8.dp)); Group(ui, i, onLicenses) }
+                    if (on) { Spacer(Modifier.tall(8f).height(8.dp)); Group(ui, if (i == 0) 7 else if (i < 8) i - 1 else i, onLicenses) }
                 }
             } }
         }
         SelectMenu(select, touch, m.accent, bottom)
     }
+}
+
+@Composable
+private fun Chevron(open: Boolean, size: Dp) {
+    val pal = LocalPalette.current; val turn by animateFloatAsState(if (open) 45f else -45f, tween(180, easing = EaseCss), label = "chevron")
+    Spacer(Modifier.size(size).graphicsLayer { rotationZ = turn }.drawBehind { val w = 2.dp.toPx(); drawRect(pal.sub, Offset(this.size.width - w, 0f), Size(w, this.size.height)); drawRect(pal.sub, Offset(0f, this.size.height - w), Size(this.size.width - w, w)) })
 }
 
 @Composable
@@ -333,6 +338,7 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
     }
     2 -> {
         toggle("曲切り替え通知", "toastEnabled"); toggle("次の曲を通知", "notifyNextUp")
+        toggle("キューの最後で似た曲を続けて再生", "autoContinue", idle = m.account == null)
         pick("起動時の画面", "startView", listOf("home" to "ホーム", "player" to "プレイヤー"))
         toggle("スプラッシュアニメーションを表示", "showSplash")
         pick("テーマ", "theme", listOf("dark" to "ダーク", "light" to "ライト", "system" to "自動（OS連動）"))
@@ -353,6 +359,7 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
         row("キャッシュ使用量", lineOf(16f)) { val (used, songs) = remember(cleared) { m.kept() }; CssText("${(used / 1048576.0).roundToInt()} MB / ${s.text("audioCacheMaxMb")} MB（$songs 曲）", 16f, LocalPalette.current.text) }
         select("キャッシュ上限", "audioCacheMaxMb", listOf("64", "128", "256", "512", "1024", "2048", "4096").map { it to if (it.length < 4) "$it MB" else "${it.toInt() / 1024} GB" })
         row("音声キャッシュ", 32f) { small("キャッシュをクリア") { if (m.account == null) m.notYet("音声キャッシュ") else { m.dropKept(); cleared++; m.showToast(ToastInfo("音声キャッシュを削除しました", "", null, false)) } } }
+        m.saves?.let { SavedRows(m, it, { t, h, c -> row(t, h, c) }, { t, k -> toggle(t, k) }) { t, f -> small(t, f) } }
     }
     4 -> { toggle("再生をYouTube Music履歴に記録", "recordYtmHistory", idle = m.account == null); toggle("前回の再生状況を復元", "resumePlayback"); toggle("検索履歴を保存", "recordSearchHistory"); toggle("検索候補に最近再生した曲を表示", "showRecentPlays") }
     5 -> {
@@ -398,29 +405,34 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
     }
     7 -> {
         val a = m.account; val sub = LocalPalette.current.sub
-        if (a == null || a.signedIn != true && a.note.isEmpty()) row("認証状態", 18.75f) { CssText(if (a != null && a.signedIn == null) "確認中..." else "未ログイン (ゲストモード)", 12.5f, sub, lineHeight = 1.5f) }
+        if (a == null || a.signedIn != true && a.note.isEmpty()) row("ログイン状態", 18.75f) { CssText(if (a != null && a.signedIn == null) "確認中..." else "未ログイン", 12.5f, sub, lineHeight = 1.5f) }
         else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            label("認証状態", Modifier.padding(bottom = 8.dp))
+            label("ログイン状態", Modifier.padding(bottom = 8.dp))
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                CssText(a.note.ifEmpty { "認証済み" + (if (a.name.isEmpty()) "" else " (${a.name})") + " [webview / 0600 File]" }, 12.5f, sub, Modifier.weight(1f), lineHeight = 1.5f, maxLines = 4)
+                CssText(a.note.ifEmpty { "ログイン済み" + (if (a.name.isEmpty()) "" else " (${a.name})") }, 12.5f, sub, Modifier.weight(1f), lineHeight = 1.5f, maxLines = 4)
                 if (a.signedIn == true) small("ログアウト") { a.logout(m.onLogout) }
             }
         }
-        val d = a?.parts
-        if (d == null) row("Cookie 診断 (値は非表示)", 18.75f) { CssText("Cookie なし", 12.5f, sub, lineHeight = 1.5f) }
-        else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
-            fun names(k: String) = d.optJSONArray(k).let { l -> List(l?.length() ?: 0) { l!!.getString(it) } }
-            label("Cookie 診断 (値は非表示)", Modifier.padding(bottom = 2.dp))
-            CssText("合計: ${d.optInt("totalYoutubeCookies")} 件 (HttpOnly: ${d.optInt("httpOnlyCount")} 件)", 12.5f, sub, lineHeight = 1.5f)
-            CssText("検出キー: ${names("presentKeys").joinToString("  ").ifEmpty { "なし" }}", 12.5f, sub, lineHeight = 1.5f, maxLines = 8)
-            if (names("missingKeys").isNotEmpty()) CssText("不足キー: ${names("missingKeys").joinToString(", ")}", 12.5f, sub, lineHeight = 1.5f, maxLines = 8)
+        if (a?.signedIn != true) chips("YouTube Musicのライブラリや高評価を使えます", 34f) { chip("ログイン", true) { if (a == null) m.notYet("YouTube Music ログイン") else m.onLogin() } }
+        var more by remember { mutableStateOf(false) }
+        Row(Modifier.tall(44f).fillMaxWidth().height(44.dp).cssTapScroll("login-more", touch, rememberTap { more = !more }).semantics { contentDescription = "詳しい情報" }, Arrangement.SpaceBetween, Alignment.CenterVertically) { label("詳しい情報"); Chevron(more, 8.dp) }
+        if (more) {
+            val d = a?.parts
+            if (d == null) row("Cookie 診断 (値は非表示)", 18.75f) { CssText("Cookie なし", 12.5f, sub, lineHeight = 1.5f) }
+            else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+                fun names(k: String) = d.optJSONArray(k).let { l -> List(l?.length() ?: 0) { l!!.getString(it) } }
+                label("Cookie 診断 (値は非表示)", Modifier.padding(bottom = 2.dp))
+                CssText("合計: ${d.optInt("totalYoutubeCookies")} 件 (HttpOnly: ${d.optInt("httpOnlyCount")} 件)", 12.5f, sub, lineHeight = 1.5f)
+                CssText("検出キー: ${names("presentKeys").joinToString("  ").ifEmpty { "なし" }}", 12.5f, sub, lineHeight = 1.5f, maxLines = 8)
+                if (names("missingKeys").isNotEmpty()) CssText("不足キー: ${names("missingKeys").joinToString(", ")}", 12.5f, sub, lineHeight = 1.5f, maxLines = 8)
+            }
+            var pasted by remember { mutableStateOf("") }
+            chips("Cookie ヘッダー貼付（手動）") {
+                if (a == null) input("SAPISID=...; __Secure-1PSID=...", Modifier.size(200.dp, 30.dp), 99.dp, 12.5f) else Field(pasted, { pasted = it }, "SAPISID=...; __Secure-1PSID=...", m.accent, Modifier.size(200.dp, 30.dp), round = true, font = 12.5f)
+                chip("適用", false) { if (a == null) m.notYet("YouTube Music ログイン") else if (pasted.isNotBlank()) { a.login(pasted.trim()); pasted = "" } }
+            }
+            chips("アプリ内のログイン画面") { chip("ログイン画面を開く", false) { if (a == null) m.notYet("YouTube Music ログイン") else m.onLogin() }; chip("Cookie を同期", false) { if (a == null) m.notYet("YouTube Music ログイン") else if (!m.syncLogin()) m.showToast(ToastInfo("同期できませんでした", "先にログイン画面でログインしてください", null, false)) } }
         }
-        var pasted by remember { mutableStateOf("") }
-        chips("Cookie ヘッダー貼付（手動）") {
-            if (a == null) input("SAPISID=...; __Secure-1PSID=...", Modifier.size(200.dp, 30.dp), 99.dp, 12.5f) else Field(pasted, { pasted = it }, "SAPISID=...; __Secure-1PSID=...", m.accent, Modifier.size(200.dp, 30.dp), round = true, font = 12.5f)
-            chip("適用", false) { if (a == null) m.notYet("YouTube Music 認証") else if (pasted.isNotBlank()) { a.login(pasted.trim()); pasted = "" } }
-        }
-        chips("アプリ内ログイン (YouTube Music)") { chip("ログイン画面を開く", true) { if (a == null) m.notYet("YouTube Music 認証") else m.onLogin() }; chip("Cookie を同期", false) { if (a == null) m.notYet("YouTube Music 認証") else if (!m.syncLogin()) m.showToast(ToastInfo("同期できませんでした", "先にログイン画面でログインしてください", null, false)) } }
     }
     else -> {
         note("YouTube Musicの非公式クライアントです。GoogleおよびYouTubeとは関係ありません。アプリ（APK）はGPL-3.0、AYULARが書いたソースコードはMITライセンスで公開しています。", 4)

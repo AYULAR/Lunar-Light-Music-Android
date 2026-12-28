@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Density
 import android.graphics.BlurMaskFilter
 import android.graphics.Path as APath
+import android.graphics.RectF
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -15,12 +16,9 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -89,6 +87,8 @@ fun shadowPaint(blurPx: Float, color: Color) = android.graphics.Paint(android.gr
     if (blurPx > 0) maskFilter = BlurMaskFilter(maskRadius(blurPx / 2), BlurMaskFilter.Blur.NORMAL)
 }
 
+private fun edgePaint(c: Color) = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = c.toArgb() }
+
 /** background, border, inset 0 1px 0 highlight and outer shadows of one CSS box, in paint order. */
 fun Modifier.cssBox(
     radius: Dp, bg: Color, border: Color = Color.Transparent, highlight: Color = Color.Transparent,
@@ -103,12 +103,13 @@ fun CacheDrawScope.cssBoxPainter(
 ): DrawScope.() -> Unit {
     val r = radius.toPx().coerceAtMost(size.minDimension / 2)
     val bw = if (border.alpha > 0) floor(borderWidth.toPx()).coerceAtLeast(1f) else 0f
-    val outer = RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))
     val innerR = (r - bw).coerceAtLeast(0f)
-    fun inner(dy: Float) = Path().apply { addRoundRect(RoundRect(bw, bw + dy, size.width - bw, size.height - bw + dy, CornerRadius(innerR))) }
-    val outerPath = Path().apply { addRoundRect(outer) }
-    val ring = if (bw > 0) Path().apply { op(outerPath, inner(0f), PathOperation.Difference) } else null
-    val shine = if (highlight.alpha > 0) Path().apply { op(inner(0f), inner(1.dp.toPx()), PathOperation.Difference) } else null
+    // Between two rounded boxes: the graphics chip fills that by itself, a cut path is worked out by the processor in every picture.
+    val whole = RectF(0f, 0f, size.width, size.height); val inside = RectF(bw, bw, size.width - bw, size.height - bw)
+    val ring = if (bw > 0 && inside.width() > 0 && inside.height() > 0) edgePaint(border) else null
+    // The highlight is only seen along the top, so below the corners both boxes may end alike.
+    val under = RectF(bw, bw + 1.dp.toPx(), size.width - bw, size.height - bw); val tops = floatArrayOf(innerR, innerR, innerR, innerR, 0f, 0f, 0f, 0f)
+    val shine = if (highlight.alpha > 0 && under.height() > innerR && under.width() > 0) edgePaint(highlight) else null
     // Listed first is painted on top, so go backwards.
     val outs = shadows.reversed().map { it.dy.toPx() to shadowPaint(it.blur.toPx(), it.color) }
     val clip = APath().apply { addRoundRect(0f, 0f, size.width, size.height, r, r, APath.Direction.CW) }
@@ -121,8 +122,10 @@ fun CacheDrawScope.cssBoxPainter(
             n.restore()
         }
         if (bg.alpha > 0) drawRoundRect(bg, cornerRadius = CornerRadius(r))
-        if (shine != null) drawPath(shine, highlight)
-        if (ring != null) drawPath(ring, border)
+        if (shine != null || ring != null) drawIntoCanvas { c ->
+            if (shine != null) c.nativeCanvas.drawDoubleRoundRect(inside, tops, under, tops, shine)
+            if (ring != null) c.nativeCanvas.drawDoubleRoundRect(whole, r, r, inside, innerR, innerR, ring)
+        }
     }
 }
 

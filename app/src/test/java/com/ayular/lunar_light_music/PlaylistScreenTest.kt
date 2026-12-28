@@ -25,14 +25,14 @@ class PlaylistScreenTest {
     private fun hold(l: String, ms: Long, dy: Float = 0f) = node(l).performTouchInput { down(center); if (dy != 0f) { advanceEventTime(100); moveBy(Offset(0f, dy)) }; advanceEventTime(ms); up() }
     /** Five songs in a playlist of one's own. */
     private fun stage(light: Boolean = false): Stage { val s = Stage(rule, light = light, expanded = false); s.settle(1500)
-        rule.runOnIdle { s.m.veil = s.nav::veil; s.m.removed = s.nav::removed; s.m.songsOf = s.nav::songsOf; s.m.listed = s.nav::listed
+        rule.runOnIdle { s.m.veil = s.nav::veil; s.m.removed = s.nav::removed; s.m.refiled = { s.nav.renew("playlist") }; s.m.songsOf = s.nav::songsOf; s.m.listed = s.nav::listed
             s.m.playlists.add(Playlist("P1", "夜に聴く", "眠る前に小さな音で流すための曲を集めました。", "PRIVATE", s.m.tracks.toList())); s.m.playlists.add(Playlist("P2", "おきにいり", "", "PRIVATE", listOf(s.m.tracks[1])))
             s.nav.open(Item("playlist", "P1", "夜に聴く", "")) }
         s.settle(1500); return s }
     private fun Stage.titles() = nav.shown(nav.page!!)[0].items.map { it.id.removePrefix("demo-") }
 
     private fun find(light: Boolean) { val c = if (light) "light" else "dark"; val s = stage(light); s.look("pl-top-$c")
-        tap("並び順 元の順"); s.settle(); assertTrue(has("曲順を変更…")); s.look("pl-order-$c"); tap("曲名順"); s.settle(); assertNotEquals("moonlit", s.titles()[0]); assertEquals(5, s.titles().size)
+        tap("並び順 元の順"); s.settle(); assertTrue(has("曲順を変更")); s.look("pl-order-$c"); tap("曲名順"); s.settle(); assertNotEquals("moonlit", s.titles()[0]); assertEquals(5, s.titles().size)
         node("このプレイリストの中を探す").performTouchInput { click() }; s.settle(); node("このプレイリストの中を探す").performTextInput("lunar"); s.settle(1500); assertEquals(4, s.titles().size); s.look("pl-find-$c")
         s.back(); assertEquals("back ends the search first", "playlist", s.nav.place.kind); assertEquals(5, s.titles().size); s.back(); assertEquals("home", s.nav.place.kind) }
     @Test fun findDark() = find(false)
@@ -59,7 +59,7 @@ class PlaylistScreenTest {
     @Test fun fileDark() = file(false)
     @Test fun fileLight() = file(true)
 
-    private fun arrange(light: Boolean) { val c = if (light) "light" else "dark"; val s = stage(light); tap("並び順 元の順"); s.settle(); tap("曲順を変更…"); s.settle()
+    private fun arrange(light: Boolean) { val c = if (light) "light" else "dark"; val s = stage(light); tap("並び順 元の順"); s.settle(); tap("曲順を変更"); s.settle()
         val a = node("並べ替え 月明かりのメモ").fetchSemanticsNode().boundsInRoot; val step = node("並べ替え 紙の月").fetchSemanticsNode().boundsInRoot.top - node("並べ替え ${s.m.tracks[1].title}").fetchSemanticsNode().boundsInRoot.top
         val from = Offset(a.right - 60f, a.center.y)
         rule.onRoot().performTouchInput { down(from); for (i in 1..20) { advanceEventTime(16); moveTo(from + Offset(0f, step * 2.2f * i / 20)) } }; s.settle(200); s.look("pl-arrange-$c"); rule.onRoot().performTouchInput { up() }; s.settle(1500)

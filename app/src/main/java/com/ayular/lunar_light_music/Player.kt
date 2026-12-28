@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,6 +86,8 @@ import kotlin.math.roundToInt
 class Touch {
     var hovered by mutableStateOf<Any?>(null)
     var active by mutableStateOf<Any?>(null)
+    /** Only the one that changes is composed again, not every row that asks. */
+    @Composable fun isActive(key: Any): Boolean { val on = remember(this, key) { derivedStateOf { active == key } }; return on.value }
     /** Set while the more menu is open: a tap outside only closes it. Returns true when it did. */
     var intercept: (Any?) -> Boolean = { false }
 }
@@ -103,6 +108,12 @@ fun Modifier.cssTap(key: Any, touch: Touch, label: String?, onTap: () -> Unit) =
             touch.active = null
         }
     }
+
+/** A small button that also answers a finger `h` and `v` beside it. It looks and is placed as if it were not there. */
+fun Modifier.cssTapNear(h: Dp, v: Dp, key: Any, touch: Touch, label: String?, onTap: () -> Unit) = layout { m, c ->
+    val x = h.roundToPx(); val y = v.roundToPx(); val p = m.measure(c.offset(2 * x, 2 * y))
+    layout((p.width - 2 * x).coerceAtLeast(0), (p.height - 2 * y).coerceAtLeast(0)) { p.place(-x, -y) }
+}.cssTap(key, touch, label, onTap).padding(h, v)
 
 @Composable
 fun rememberTap(f: () -> Unit): () -> Unit { val now = rememberUpdatedState(f); return remember { { now.value() } } }

@@ -244,6 +244,7 @@ impl Lunar {
             "playlist_rest" => self.rt.block_on(self.playlist_rest(a)),
             "library" => self.rt.block_on(self.library(a["fresh"] == true)),
             "history" => self.rt.block_on(self.history(a["fresh"] == true)),
+            "same_song" => self.rt.block_on(self.same_song(a)),
             "lyrics" => self.rt.block_on(self.find_lyrics(a)),
             "lyrics_search" => {
                 let (query, found) = self.rt.block_on(self.ytm.search_lyrics(
@@ -595,6 +596,25 @@ impl Lunar {
             }
         }
         self.kept_search(&key).unwrap_or_else(|| json!({ "ok": false }))
+    }
+
+    /// The original of a song and others who cover it.
+    async fn same_song(&self, a: &Value) -> Value {
+        let this = Track {
+            id: text(a, "id").to_string(),
+            title: text(a, "title").to_string(),
+            artists: vec![text(a, "artist").to_string()],
+            artist_id: None,
+            album: None,
+            album_id: None,
+            duration_secs: a["duration"].as_f64().map(|d| d.round() as u64),
+            thumbnail_url: None,
+        };
+        match self.ytm.same_song(&this).await {
+            Ok(s) => json!({ "ok": true, "name": s.name, "covers": songs(&s.covers),
+                "original": s.original.as_ref().map(track_to_js_item) }),
+            Err(e) => fail(e),
+        }
     }
 
     // ---- pages ----

@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** What can be done with a song, in the order of context-menu.js. */
-fun songActions(m: PlayerModel, t: Track, inQueue: Boolean, onAdd: () -> Unit, onShare: () -> Unit, more: List<Pair<String, () -> Unit>> = emptyList()): List<Pair<String, () -> Unit>> = buildList {
+fun songActions(m: PlayerModel, t: Track, inQueue: Boolean, onAdd: () -> Unit, onShare: () -> Unit, more: List<Pair<String, () -> Unit>> = emptyList(), onCompare: () -> Unit): List<Pair<String, () -> Unit>> = buildList {
     add("再生" to { if (inQueue) m.select(t) else m.play(t) })
     add("ラジオを開始" to { m.radio(t) })
     add("次に再生" to { m.playNext(t) })
@@ -81,6 +81,7 @@ fun songActions(m: PlayerModel, t: Track, inQueue: Boolean, onAdd: () -> Unit, o
     add("プレイリストに追加" to onAdd)
     if (inQueue && m.queue.indexOf(t) > m.queue.indexOf(m.track)) { add("先頭に移動" to { m.moveFront(t) }); add("キューから削除" to { m.removeFromQueue(t) }) }
     addAll(more)
+    if (m.canCompare(t)) add(COMPARE to onCompare)
     add("共有" to onShare); add("カードを共有" to { m.onCard(t) })
 }
 

@@ -60,6 +60,7 @@ const OTHER_KINDS: &[&str] = &[
 const MAX_COVERS: usize = 30;
 
 /// One thing a search found.
+#[cfg_attr(test, derive(Clone))]
 struct Found {
     track: Track,
     views: u64,
@@ -93,6 +94,22 @@ fn other_kind(title: &str, this: &str) -> bool {
 
 fn is_remix(title: &str) -> bool {
     word_in(&title.to_lowercase(), "remix")
+}
+
+/// "Again" of "Night -Again-": what sets a version of a song apart.
+fn subtitle(title: &str) -> Option<String> {
+    let c: Vec<char> = title.chars().collect();
+    let dash = |i: usize| c[i] == '-';
+    let word = |i: usize| c.get(i).is_some_and(|c| c.is_alphanumeric());
+    let from = (0..c.len()).find(|&i| dash(i) && word(i + 1))?;
+    let to = (from + 1..c.len()).find(|&i| dash(i))?;
+    let inside: String = c[from + 1..to].iter().collect();
+    let ends = !c[to - 1].is_whitespace() && !word(to + 1);
+    (ends && !is_cover(&inside)).then(|| normalize(&inside))
+}
+
+fn same_version(a: &str, b: &str) -> bool {
+    is_remix(a) == is_remix(b) && subtitle(a) == subtitle(b)
 }
 
 /// Same singer, also when one name carries more ("まふまふ" and "まふまふちゃんねる").
@@ -235,14 +252,17 @@ fn pick_original<'a>(
         })
         .collect();
     let (best, name, named, votes) = fits.iter().max_by_key(|x| {
-        let same_kind = is_remix(&x.0.track.title) == is_remix(&this.title);
+        let same_kind = same_version(&x.0.track.title, &this.title);
         (x.2, x.3, same_kind, x.0.views)
     })?;
     let singer = best.track.artists_display();
     if !named && *votes < 2.max(others.len() / 7) {
+        let sub = subtitle(&this.title);
         let rival = fits
             .iter()
             .filter(|x| !same_singer(&x.0.track.artists_display(), &singer))
+            // Of "Night -Again-", songs that are just "Night" are no rivals.
+            .filter(|x| sub.is_none() || subtitle(&x.0.track.title) == sub)
             .map(|x| x.0.views)
             .max()
             .unwrap_or(0);
@@ -251,7 +271,17 @@ fn pick_original<'a>(
         let released = fits
             .iter()
             .any(|x| x.0.song && same_singer(&x.0.track.artists_display(), &singer));
-        if best.views / 2 <= rival || !close || !released {
+        // Clips are all about as long, and a title that names someone else means them.
+        let clip = secs(this) < 90;
+        let parts = song_names(before_singer(&this.title), &this.artists_display());
+        let other = parts.iter().any(|n| {
+            let key = normalize(n);
+            key != normalize(name)
+                && Some(&key) != sub.as_ref()
+                && !same_singer(n, &singer)
+                && !same_singer(n, &this.artists_display())
+        });
+        if best.views / 2 <= rival || !close || !released || clip || other {
             return None;
         }
     }
@@ -259,7 +289,7 @@ fn pick_original<'a>(
     let song = fits.iter().find(|x| {
         x.0.song
             && x.1 == *name
-            && is_remix(&x.0.track.title) == is_remix(&best.track.title)
+            && same_version(&x.0.track.title, &best.track.title)
             && same_singer(&x.0.track.artists_display(), &singer)
     });
     Some((&song.map_or(*best, |s| s.0).track, name.to_string()))
@@ -277,6 +307,7 @@ fn pick_covers(
     // With only a cover to go by, a namesake's covers could not be told apart.
     let known = original.is_some() || !is_cover(&this.title);
     let percent = if known { 12 } else { 4 };
+    let version = subtitle(&this.title).filter(|_| known);
     // Who else has a song of this name: covers that say so are of that one.
     let namesakes: Vec<String> = original.map_or(Vec::new(), |o| {
         found
@@ -298,6 +329,7 @@ fn pick_covers(
             && !other_kind(&t.title, &this.title)
             && name_in(&t.title, &names).is_some()
             && within(percent, t.duration_secs, secs)
+            && (version.is_none() || subtitle(&t.title) == version)
             && by.as_ref() != Some(&normalize(&singer))
             && !namesakes
                 .iter()
@@ -377,7 +409,11 @@ impl YtmClient {
         if let (true, Some(e)) = (found.is_empty(), error) {
             return Err(e);
         }
-        let names = songs_only(names, &found);
+        // In "Night -Again-", the first is the song whoever else is called that.
+        let names = match subtitle(&this.title) {
+            Some(sub) if names.get(1).is_some_and(|n| normalize(n) == sub) => names,
+            _ => songs_only(names, &found),
+        };
         let mut picked = pick_original(&found, &names, this).map(|(t, n)| (t.clone(), n));
         if picked.is_none() && is_cover(&this.title) {
             // Asked for by its maker, the original comes up more surely.
@@ -526,5 +562,50 @@ mod tests {
             got("夜のしおり / 作者A 歌ってみた").as_deref(),
             Some("夜のしおり")
         );
+    }
+
+    #[test]
+    fn a_version_of_a_song_is_kept_apart() {
+        assert_eq!(
+            subtitle("夜のしおり -Again- / 甲").as_deref(),
+            Some("again")
+        );
+        assert_eq!(subtitle("夜のしおり - Night"), None);
+        assert_eq!(subtitle("夜のしおり -甲 Cover-"), None);
+        let all = [
+            found("夜のしおり", "作者A", 200, 900, true),
+            found("夜のしおり -Again-", "作者A", 208, 5, true),
+            found("夜のしおり / 作者A 歌ってみた", "乙", 200, 1, false),
+            found("夜のしおり -Again- / 作者A 歌ってみた", "丙", 208, 1, false),
+        ];
+        let names = ["夜のしおり".to_string(), "Again".to_string()];
+        let this = found(
+            "夜のしおり -Again- / 作者A 歌ってみた",
+            "歌い手",
+            208,
+            0,
+            false,
+        )
+        .track;
+        let (original, name) = pick_original(&all, &names, &this).unwrap();
+        assert_eq!(original.title, "夜のしおり -Again-");
+        let covers = pick_covers(all.to_vec(), &name, &this, Some(original));
+        assert_eq!(covers.len(), 1);
+        assert_eq!(covers[0].artists, ["丙"]);
+    }
+
+    #[test]
+    fn someone_else_in_the_title_is_not_overruled_by_views() {
+        let all = [found("夜のしおり", "作者B", 200, 900, true)];
+        let got = |title: &str, secs: u64, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            let this = found(title, "歌い手", secs, 0, false).track;
+            pick_original(&all, &names, &this).is_some()
+        };
+        assert!(got("夜のしおり 歌ってみた", 200, &["夜のしおり"]));
+        assert!(!got("夜のしおり 歌ってみた", 60, &["夜のしおり"]));
+        let title = "夜のしおり / 作者A 歌ってみた";
+        assert!(!got(title, 200, &["夜のしおり", "作者A"]));
+        assert!(!got(title, 200, &["夜のしおり"]));
     }
 }

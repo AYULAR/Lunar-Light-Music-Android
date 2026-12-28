@@ -1,5 +1,9 @@
 package com.ayular.lunar_light_music
 
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -163,7 +167,7 @@ fun Art(id: String, art: Picture?, width: Dp, height: Dp, radius: Dp, modifier: 
 @Composable
 private fun Dots(i: Item, key: String, touch: Touch, size: Dp, height: Dp, a: Actions, modifier: Modifier = Modifier, card: Boolean = false) {
     val pal = LocalPalette.current
-    Box(modifier.size(size, height).cssTapNear(if (card) 6.dp else 5.dp, if (card) 6.dp else 11.dp, "dots-$key", touch, "メニュー ${i.title}", rememberTap { a.menu(i) }).graphicsLayer { alpha = if (card) .88f else .72f }
+    Box(modifier.size(size, height).cssTapNear(if (card) 6.dp else 2.dp, if (card) 6.dp else 11.dp, "dots-$key", touch, "メニュー ${i.title}", rememberTap { a.menu(i) }).graphicsLayer { alpha = if (card) .88f else .72f }
         .drawBehind { if (card) drawCircle(rgba(10, 9, 16, .55f)) }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
 }
 
@@ -181,16 +185,21 @@ private fun Swipe(i: Item, a: Actions, modifier: Modifier, content: @Composable 
     val back = remember { Animatable(0f) }; val fade = remember { Animatable(1f) }
     val scope = rememberCoroutineScope(); val now = rememberUpdatedState(a)
     fun offset(w: Float, need: Float): Float { val over = abs(dx) - need; return if (over <= 0) dx else sign(dx) * (need + over * .35f) }
-    Box(modifier.pointerInput(m.id) {
+    val view = LocalView.current; val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    Box(modifier.onPlaced { at[0] = it }.pointerInput(m.id) {
         awaitEachGesture {
             val d = awaitFirstDown(requireUnconsumed = false)
             val need = (size.width * .24f).coerceIn(56.dp.toPx(), 96.dp.toPx())
             var locked = false; var from = 0f
+            // At the sides of the screen the finger wants to go back.
+            @Suppress("DEPRECATION") val edges = view.rootWindowInsets?.systemGestureInsets
+            val x0 = d.position.x + (at[0]?.takeIf { it.isAttached }?.positionInWindow()?.x ?: 0f)
+            if (edges != null && (x0 < edges.left || x0 > view.width - edges.right)) return@awaitEachGesture
             while (true) {
                 val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == d.id }
                 if (c == null || e.changes.size > 1 || c.changedToUpIgnoreConsumed()) {
                     if (locked) {
-                        val act = if (c == null || e.changes.size > 1) 0 else if (dx >= need) 1 else if (dx <= -need) -1 else 0
+                        val act = if (c == null || c.taken || e.changes.size > 1) 0 else if (dx >= need) 1 else if (dx <= -need) -1 else 0
                         val x = offset(size.width.toFloat(), need); c?.consume()
                         scope.launch { back.snapTo(x); dx = 0f; launch { fade.animateTo(0f, tween(200, easing = EaseCss)) }; back.animateTo(0f, tween(220, easing = EaseOut)); shown = 0 }
                         if (act > 0) now.value.next(m) else if (act < 0) now.value.queue(m)
@@ -199,10 +208,14 @@ private fun Swipe(i: Item, a: Actions, modifier: Modifier, content: @Composable 
                 }
                 val p = c.position - d.position
                 if (!locked) {
-                    if (abs(p.x) < 10.dp.toPx() && abs(p.y) < 10.dp.toPx()) continue
-                    if (c.isConsumed || abs(p.x) < abs(p.y) * 1.5f) break
+                    // A thumb scrolls in an arc: only a finger that goes clearly sideways moves the row.
+                    if (c.isConsumed || abs(p.y) > 8.dp.toPx() && abs(p.x) < abs(p.y) * 2.5f) break
+                    if (abs(p.x) < 20.dp.toPx()) continue
+                    if (abs(p.x) < abs(p.y) * 2.5f) break
                     locked = true; from = c.position.x; dx = 0f; shown = if (p.x > 0) 1 else -1; scope.launch { back.snapTo(0f); fade.snapTo(1f) }
                 } else dx = c.position.x - from
+                // It turned into scrolling after all.
+                if (abs(p.y) > 24.dp.toPx() && abs(p.y) > abs(p.x) * .7f) { c.consume(); scope.launch { back.snapTo(offset(size.width.toFloat(), need)); dx = 0f; launch { fade.animateTo(0f, tween(200, easing = EaseCss)) }; back.animateTo(0f, tween(220, easing = EaseOut)); shown = 0 }; break }
                 if (dx != 0f) shown = if (dx > 0) 1 else -1
                 ready = abs(dx) >= need
                 c.consume()

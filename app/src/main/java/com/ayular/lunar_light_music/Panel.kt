@@ -180,7 +180,7 @@ fun SidePanel(m: PlayerModel, state: PanelState, met: Metrics, behind: GraphicsL
                         while (true) {
                             val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id }
                             if (c == null) { state.release(false, size.height.toFloat()); break }
-                            if (c.changedToUpIgnoreConsumed()) { if (y > 0f || speed != 0f) state.release(y > 72.dp.toPx() || (y > 30.dp.toPx() && speed > .42f), h.toPx()); break }
+                            if (c.changedToUpIgnoreConsumed()) { if (y > 0f || speed != 0f) state.release(!c.taken && (y > 72.dp.toPx() || (y > 30.dp.toPx() && speed > .42f)), h.toPx()); break }
                             val now = max(0f, onScreen(c.position) - start)
                             speed = (now - y) / density / max(1L, c.uptimeMillis - at); y = now; at = c.uptimeMillis
                             state.drag(y); c.consume()
@@ -444,6 +444,7 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
             var ok = false
             while (true) {
                 val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == d.id } ?: break
+                if (c.taken) break
                 c.consume()
                 if (c.changedToUpIgnoreConsumed()) { ok = true; break }
                 finger = c.position.y; place(); edgeRoll()

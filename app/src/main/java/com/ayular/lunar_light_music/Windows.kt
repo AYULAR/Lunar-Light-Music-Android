@@ -122,7 +122,7 @@ fun Window(title: String, behind: GraphicsLayer, touch: Touch, onClose: () -> Un
     val pal = LocalPalette.current
     val p = remember { Animatable(0f) }
     LaunchedEffect(Unit) { p.animateTo(1f, tween(220, easing = EaseOut)) }
-    Box(Modifier.fillMaxSize().glass(behind, 6.dp, 0.dp, Color.Unspecified, rgba(5, 4, 10, .55f)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); val u = awaitPointerEvent().changes.first(); if (u.changedToUpIgnoreConsumed()) onClose() } }.imePadding(), Alignment.Center) {
+    Box(Modifier.fillMaxSize().glass(behind, 6.dp, 0.dp, Color.Unspecified, rgba(5, 4, 10, .55f)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); val u = awaitPointerEvent().changes.first(); if (u.changedToUpIgnoreConsumed() && !u.isConsumed) onClose() } }.imePadding(), Alignment.Center) {
         Column(Modifier.graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 8 * density }.padding(horizontal = 12.dp).fillMaxWidth()
             .cssBox(22.dp, if (LocalLook.current.low) pal.flat else if (pal.light) white(.97f) else rgba(20, 18, 32, .96f), pal.line, if (pal.light) white(.8f) else white(.10f), listOf(Shadow(30.dp, 80.dp, if (pal.light) ink(.28f) else Color.Black.copy(alpha = .65f))))
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(18.dp + hair)) {

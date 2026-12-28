@@ -177,6 +177,7 @@ fun Slider(label: String, from: Float, to: Float, step: Float, value: Float, acc
                 while (true) {
                     val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
                     if (!dragging && c.isConsumed) break
+                    if (c.taken) break
                     if (c.changedToUpIgnoreConsumed()) { at(c.position.x); c.consume(); break }
                     val p = c.position - d.position
                     if (!dragging && p.getDistance() > viewConfiguration.touchSlop) { if (abs(p.y) > abs(p.x)) break; dragging = true }

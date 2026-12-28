@@ -467,7 +467,7 @@ private fun Modifier.dismissSwipe(motion: Motion, scroll: androidx.compose.found
         while (true) {
             val e = awaitPointerEvent()
             val c = e.changes.firstOrNull { it.id == d.id }
-            if (c == null) { if (on == true) motion.endDismiss(false); break }
+            if (c == null || c.taken) { if (on == true) motion.endDismiss(false); break }
             if (c.changedToUpIgnoreConsumed()) {
                 if (on == true) motion.endDismiss(y > max(88.dp.toPx(), size.height * .22f) || (y > 36.dp.toPx() && speed > .42f))
                 break
@@ -516,7 +516,7 @@ private fun MiniPlayer(m: PlayerModel, met: Metrics, motion: Motion, touch: Touc
             var startY = d.position.y; var dy = 0f; var dx = 0f; var lastDy = 0f; var lastAt = d.uptimeMillis; var speed = 0f
             while (true) {
                 val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id }
-                if (c == null) { if (mode == 1) motion.endOpen(false) else if (mode == 2) motion.endSkip(); break }
+                if (c == null || c.taken) { if (mode == 1) motion.endOpen(false) else if (mode == 2) motion.endSkip(); break }
                 if (c.changedToUpIgnoreConsumed()) {
                     when (mode) {
                         0 -> if (d.position.x < size.width - 140.dp.toPx()) motion.open()

@@ -52,6 +52,13 @@ class BrowseTest {
         drag(at(120f, 230f), at(180f, 230f)); s.settle(); assertEquals("too short", n + 2, s.m.queue.size); assertEquals("never plays", t, s.m.track!!.id)
         drag(at(200f, 500f), at(205f, 300f)); s.settle(); assertEquals("scrolling adds nothing", n + 2, s.m.queue.size); assertTrue(s.nav.list("home:").firstVisibleItemIndex > 0) }
 
+    /** A thumb's arc scrolls; Android taking the finger for its back gesture presses nothing. */
+    @Test fun slantedAndTaken() { val s = stage(); val n = s.m.queue.size
+        rule.onRoot().performTouchInput { down(at(300f, 500f)); for (i in 1..20) { advanceEventTime(16); moveTo(at(300f - 7f * i, 500f - 4f * i)) }; up() }; s.settle(); assertEquals("slanted", n, s.m.queue.size)
+        rule.runOnIdle { s.nav.list("home:").requestScrollToItem(0) }; s.settle()
+        rule.onAllNodes(hasContentDescription("メニュー Neon Tide"))[0].performTouchInput { down(center); advanceEventTime(40); moveBy(Offset(-10f, 0f)); advanceEventTime(16); cancel() }; s.settle(); assertFalse("dots", has("ラジオを開始"))
+        rule.onNodeWithContentDescription("クイックピック Neon Tide").performTouchInput { down(center); for (i in 1..20) { advanceEventTime(16); moveBy(Offset(-20f, 0f)) }; cancel() }; s.settle(); assertEquals("taken", n, s.m.queue.size) }
+
     @Test fun pullRefreshes() { val s = stage(); val n = s.catalog.asked.count { it == "home:" }
         drag(at(200f, 200f), at(200f, 260f), hold = 200); s.settle(2500); assertEquals("a short pull does nothing", n, s.catalog.asked.count { it == "home:" })
         drag(at(200f, 200f), at(200f, 480f), hold = 200); s.settle(2500); assertEquals(n + 1, s.catalog.asked.count { it == "home:" }); assertEquals("home", s.nav.place.kind) }

@@ -1,5 +1,6 @@
 package com.ayular.lunar_light_music
 
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -92,6 +93,9 @@ class Touch {
     var intercept: (Any?) -> Boolean = { false }
 }
 
+/** The finger is gone because Android took it, for going back from the edge or home. Compose reports that as a finger lifted and already used: it must not count as a tap. */
+val PointerInputChange.taken get() = changedToUpIgnoreConsumed() && isConsumed
+
 fun Modifier.cssTap(key: Any, touch: Touch, label: String?, onTap: () -> Unit) = this
     .semantics { if (label != null) contentDescription = label; role = Role.Button; onClick { onTap(); true } }
     .pointerInput(key) {
@@ -102,7 +106,7 @@ fun Modifier.cssTap(key: Any, touch: Touch, label: String?, onTap: () -> Unit) =
             var tap = true
             while (true) {
                 val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
-                if (c.changedToUpIgnoreConsumed()) { if (tap && !touch.intercept(key)) onTap(); break }
+                if (c.changedToUpIgnoreConsumed()) { if (tap && !c.taken && !touch.intercept(key)) onTap(); break }
                 if ((c.position - d.position).getDistance() > viewConfiguration.touchSlop) { tap = false; touch.active = null }
             }
             touch.active = null
@@ -292,8 +296,8 @@ private fun ArtStage(m: PlayerModel, met: Metrics) {
                     if (c.changedToUpIgnoreConsumed()) {
                         if (swipe == true) {
                             back = scope.launch { val from = shift; animate(200f) { t -> shift = from * (1 - EaseOut.transform(t)) } }
-                            if (dx <= -56.dp.toPx()) m.next() else if (dx >= 56.dp.toPx()) m.prev()
-                        } else if (!moved && c.uptimeMillis - d.uptimeMillis <= 280) {
+                            if (c.taken) Unit else if (dx <= -56.dp.toPx()) m.next() else if (dx >= 56.dp.toPx()) m.prev()
+                        } else if (!moved && !c.taken && c.uptimeMillis - d.uptimeMillis <= 280) {
                             val x = (c.position.x - (size.width - fw) / 2) / fw
                             val inside = x in 0f..1f && abs(c.position.y - size.height / 2f) <= fh / 2
                             val at = if (!inside) 0 else if (x < .42f) -1 else if (x > .58f) 1 else 0
@@ -389,7 +393,7 @@ private fun SeekRow(m: PlayerModel, touch: Touch) {
                 var dragging = false
                 while (true) {
                     val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id }
-                    if (c == null) { m.seekUp(false); break }
+                    if (c == null || c.taken) { m.seekUp(false); break }
                     if (c.changedToUpIgnoreConsumed()) {
                         if (!dragging) { m.seekDrag(at(c.position.x)); touch.intercept(null) }
                         m.seekUp(m.seekStep != before); break

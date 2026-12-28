@@ -775,28 +775,27 @@ impl AuthenticatedYtmClient {
         Ok(items.into_iter().map(|i| i.track).collect())
     }
 
-    /// Deletes a track from YouTube Music playback history via `/feedback`.
+    /// Deletes a track from YouTube Music playback history via `/feedback`: all the times it
+    /// was played, since the list shows them as one.
     pub async fn delete_history_item(&self, video_id: &str) -> Result<bool, String> {
         let items = self.fetch_history_items(6).await?;
         let Some(item) = items.into_iter().find(|i| i.track.id == video_id) else {
             return Err("履歴アイテムが見つかりませんでした".to_string());
         };
-        let Some(token) = item.delete_token.filter(|s| !s.is_empty()) else {
+        if item.delete_tokens.is_empty() {
             return Err("履歴アイテムの削除メニューが見つかりませんでした".to_string());
-        };
+        }
         let fb = self
             .post_innertube(
                 "feedback",
                 json!({
                     "context": Self::web_remix_context(),
-                    "feedbackTokens": [token]
+                    "feedbackTokens": item.delete_tokens
                 }),
             )
             .await?;
-        Ok(fb
-            .pointer("/feedbackResponses/0/isProcessed")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false))
+        let done = fb["feedbackResponses"].as_array();
+        Ok(done.is_some_and(|d| !d.is_empty() && d.iter().all(|r| r["isProcessed"] == true)))
     }
 
     /// Everything a library page lists: the first answer and those it continues with.
@@ -1402,7 +1401,8 @@ pub fn browse_playlist_id(id: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct YtmHistoryItem {
     pub track: Track,
-    pub delete_token: Option<String>,
+    /// One for each time it was played, as far as the list says.
+    pub delete_tokens: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -2742,12 +2742,19 @@ fn parse_ytm_history_items(val: &Value, seen: &mut HashSet<String>, out: &mut Ve
         Value::Object(map) => {
             if let Some(r) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(track) = parse_list_item_track(r) {
+                    let token = extract_history_delete_token(r);
                     if seen.insert(track.id.clone()) {
-                        let delete_token = extract_history_delete_token(r);
                         out.push(YtmHistoryItem {
                             track,
-                            delete_token,
+                            delete_tokens: token.into_iter().collect(),
                         });
+                    } else if let Some(token) = token {
+                        // Played on another day as well.
+                        if let Some(there) = out.iter_mut().find(|i| i.track.id == track.id) {
+                            if !there.delete_tokens.contains(&token) {
+                                there.delete_tokens.push(token);
+                            }
+                        }
                     }
                 }
             }
@@ -3364,7 +3371,14 @@ mod tests {
         assert_eq!(items[0].track.album.as_deref(), Some("Some Album"));
         assert_eq!(items[0].track.album_id.as_deref(), Some("MPREalbum456"));
         assert_eq!(items[0].track.duration_secs, Some(245));
-        assert_eq!(items[0].delete_token.as_deref(), Some("fb_del_tok_123"));
+        assert_eq!(items[0].delete_tokens, ["fb_del_tok_123"]);
+        // The same song on another day, with a token of its own: one row, and both go.
+        let other_day = history_json.to_string().replace("fb_del_tok_123", "fb_del_tok_456");
+        let other_day: Value = serde_json::from_str(&other_day).unwrap();
+        parse_ytm_history_items(&other_day, &mut seen, &mut items);
+        parse_ytm_history_items(&other_day, &mut seen, &mut items);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].delete_tokens, ["fb_del_tok_123", "fb_del_tok_456"]);
         assert_eq!(
             find_continuation_token(&history_json).as_deref(),
             Some("hist_cont_2")

@@ -120,7 +120,9 @@ fun songUri(id: String): Uri = Uri.fromParts(SONG, id, null)
 fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
 private fun JSONArray?.all(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
 
-fun trackOf(o: JSONObject) = Track(o.str("id"), o.str("title"), o.str("artistName").ifEmpty { o.str("subtitle").substringBefore(" • ") }, o.str("albumName"), songUri(o.str("id")), Pictures.of(o.str("thumbnail")) ?: { null }, o)
+/** The home page says "曲 • 歌手": what kind it is comes first there. */
+private fun singer(sub: String) = sub.split(" • ").let { l -> if (l.size > 1 && l[0] in setOf("曲", "動画", "ビデオ", "Song", "Video")) l[1] else l[0] }
+fun trackOf(o: JSONObject) = Track(o.str("id"), o.str("title"), o.str("artistName").ifEmpty { singer(o.str("subtitle")) }, o.str("albumName"), songUri(o.str("id")), Pictures.of(o.str("thumbnail")) ?: { null }, o)
 fun itemOf(o: JSONObject): Item {
     val kind = o.str("kind").ifEmpty { "song" }
     return Item(kind, o.str("id"), o.str("title"), o.str("subtitle"), o.str("duration"), if (kind == "song" || kind == "video") trackOf(o) else null, Pictures.of(o.str("thumbnail")), o)

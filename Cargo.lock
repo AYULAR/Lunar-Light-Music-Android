@@ -1499,7 +1499,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llm-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "llm-core",
  "md-5",
@@ -1510,14 +1510,14 @@ dependencies = [
 
 [[package]]
 name = "llm-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "llm-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "llm-ytm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -1570,7 +1570,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lunar-bridge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jni",
  "llm-api",

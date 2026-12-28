@@ -49,12 +49,13 @@ Get the APK from [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-A
 > To update, install the newer APK over the current one. The app tells you in Settings when a new version is out.
 > You can sign in to YouTube Music from the settings page; playback also works without signing in.
 > Share a song, playlist or artist from YouTube or YouTube Music with this app to open it here.
-> v0.3.0 does not take over the settings, statistics and login of v0.2.12 and earlier.
+> v0.3.0 and later do not take over the settings, statistics and login of v0.2.12 and earlier.
 
 ### Differences from the desktop version
 
 - Audio streams are resolved in pure Rust (`rustypipe`), so `yt-dlp` and `ffmpeg` are not bundled.
-- Track downloads, Discord Rich Presence, the local HTTP API, mini window and global shortcuts are desktop only.
+- Songs, albums and playlists can be saved inside the app and played without a connection.
+- Downloads as files, Discord Rich Presence, the local HTTP API, mini window and global shortcuts are desktop only.
 
 ### Build from source
 
@@ -101,12 +102,13 @@ APK は [GitHub Releases](https://github.com/AYULAR/Lunar-Light-Music-Android/re
 > 更新するときは、新しい APK をそのまま上書きインストールしてください。新しいバージョンが出ると、設定画面に表示されます。
 > 設定ページから YouTube Music にログインできます（未ログインのまま再生も可能です）。
 > YouTube や YouTube Music の「共有」からこのアプリを選ぶと、曲、プレイリスト、アーティストをここで開けます。
-> v0.3.0 は、v0.2.12 以前の設定、統計、ログインを引き継ぎません。
+> v0.3.0 以降は、v0.2.12 以前の設定、統計、ログインを引き継ぎません。
 
 ### デスクトップ版との違い
 
 - 音声ストリームの取得は Pure Rust（`rustypipe`）で行うため、`yt-dlp` と `ffmpeg` は同梱していません。
-- 曲のダウンロード、Discord Rich Presence、ローカル HTTP API、ミニウィンドウ、グローバルショートカットはデスクトップ版のみの機能です。
+- 曲、アルバム、プレイリストをアプリの中に保存し、通信なしで再生できます。
+- ファイルとしてのダウンロード、Discord Rich Presence、ローカル HTTP API、ミニウィンドウ、グローバルショートカットはデスクトップ版のみの機能です。
 
 ### ソースからビルド
 

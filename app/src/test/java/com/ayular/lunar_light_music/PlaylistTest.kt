@@ -64,6 +64,10 @@ class PlaylistTest {
         s.close(); m.play(shown()[24]); assertEquals("the whole list again", 250, m.queue.size)
         s.order = Order.Title; assertEquals(b.shown(b.page!!)[0].items.map { it.title }.toSet().size, 250); m.play(seen()[0].track!!); assertEquals(seen().map { it.id }, m.queue.map { it.id }) }
     @Test fun sortedBeforeTheRestIsThere() { b.open(Place("playlist", "VLPL1")); b.sift().order = Order.Title; m.play(shown()[5]); val t = m.track; gate.complete(Unit); assertEquals(seen().map { it.id }, m.queue.map { it.id }); assertSame(t, m.track); assertTrue(t in m.queue) }
+    @Test fun kindIsNoSinger() {
+        for ((sub, singer) in listOf("曲 • まかろり" to "まかろり", "sanoma • 2.6万回視聴" to "sanoma", "曲" to "曲"))
+            assertEquals(singer, trackOf(JSONObject().put("id", "a").put("title", "t").put("subtitle", sub)).artist)
+    }
     @Test fun lettersOfEveryKind() { assertEquals(plain("ヨルニカケル ＡＢＣ"), plain("よるにかける abc")) }
 
     @Test fun playedWithoutOpening() { open(); b.back(); val i = Item("playlist", "VLPL1", "長い", ""); m.withPlaylist(i, "play"); assertEquals(250, m.queue.size); assertEquals("s0", m.track!!.id); m.withPlaylist(i, "next"); assertEquals(500, m.queue.size); assertEquals("s0", m.queue[1].id); m.withPlaylist(i, "mix"); assertTrue(m.shuffle); assertEquals(250, m.queue.size); assertEquals("fetched once", 1, asked.count { it.first == "playlist" }) }

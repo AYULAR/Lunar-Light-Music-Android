@@ -1109,6 +1109,20 @@ impl AuthenticatedYtmClient {
         Ok(items)
     }
 
+    /// The playlists songs can be added to, and whether they are all in them already (`has`; null
+    /// when the answer does not say).
+    pub async fn fetch_playlists_for(&self, video_ids: &[String]) -> Result<Vec<Value>, String> {
+        let v = self
+            .post_innertube(
+                "playlist/get_add_to_playlist",
+                json!({ "context": Self::web_remix_context(), "videoIds": video_ids }),
+            )
+            .await?;
+        let mut out = Vec::new();
+        collect_add_options(&v, &mut out);
+        Ok(out)
+    }
+
     /// Creates a new YouTube Music playlist via `playlist/create`.
     pub async fn create_playlist(
         &self,
@@ -1138,6 +1152,28 @@ impl AuthenticatedYtmClient {
             .ok_or_else(|| "プレイリスト ID が返されませんでした".to_string())
     }
 
+    /// Sends changes to a playlist. A refusal comes with HTTP 200 and says so in `status`.
+    async fn edit_playlist(&self, playlist_id: &str, actions: &[Value]) -> Result<(), String> {
+        for part in actions.chunks(100) {
+            let v = self
+                .post_innertube(
+                    "browse/edit_playlist",
+                    json!({
+                        "context": Self::web_remix_context(),
+                        "playlistId": bare_playlist_id(playlist_id),
+                        "actions": part
+                    }),
+                )
+                .await?;
+            if v["status"] == "STATUS_FAILED" {
+                return Err("YouTube Music がこの変更を受け付けませんでした".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds songs at the end. Those that are in the playlist already are left out, since
+    /// YouTube Music refuses all of them when one is.
     pub async fn add_videos_to_playlist(
         &self,
         playlist_id: &str,
@@ -1146,26 +1182,33 @@ impl AuthenticatedYtmClient {
         if video_ids.is_empty() {
             return Err("追加する曲がありません".to_string());
         }
-        let actions: Vec<Value> = video_ids
-            .iter()
-            .map(|vid| {
-                json!({
-                    "action": "ACTION_ADD_VIDEO",
-                    "addedVideoId": vid
-                })
-            })
-            .collect();
-        let _ = self
-            .post_innertube(
-                "browse/edit_playlist",
-                json!({
-                    "context": Self::web_remix_context(),
-                    "playlistId": bare_playlist_id(playlist_id),
-                    "actions": actions
-                }),
-            )
-            .await?;
-        Ok(())
+        let add = |id: &String| json!({ "action": "ACTION_ADD_VIDEO", "addedVideoId": id });
+        let all: Vec<Value> = video_ids.iter().map(add).collect();
+        let Err(why) = self.edit_playlist(playlist_id, &all).await else {
+            return Ok(());
+        };
+        let page = self.fetch_playlist_page(playlist_id).await.map_err(|_| why.clone())?;
+        let there: HashSet<&str> = page.tracks.iter().map(|t| t.track.id.as_str()).collect();
+        let new: Vec<Value> =
+            video_ids.iter().filter(|id| !there.contains(id.as_str())).map(add).collect();
+        if new.len() == all.len() {
+            return Err(why);
+        }
+        self.edit_playlist(playlist_id, &new).await
+    }
+
+    /// Puts one place of a playlist before another, or at the end.
+    pub async fn move_playlist_entry(
+        &self,
+        playlist_id: &str,
+        set: &str,
+        before: Option<&str>,
+    ) -> Result<(), String> {
+        let mut action = json!({ "action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": set });
+        if let Some(b) = before {
+            action["movedSetVideoIdSuccessor"] = json!(b);
+        }
+        self.edit_playlist(playlist_id, &[action]).await
     }
 
     pub async fn add_track_to_playlist(
@@ -1218,33 +1261,12 @@ impl AuthenticatedYtmClient {
                 })
             })
             .collect();
-        self.post_innertube(
-            "browse/edit_playlist",
-            json!({
-                "context": Self::web_remix_context(),
-                "playlistId": bare_playlist_id(playlist_id),
-                "actions": actions
-            }),
-        )
-        .await
-        .map(|_| ())
+        self.edit_playlist(playlist_id, &actions).await
     }
 
     pub async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), String> {
-        let _ = self
-            .post_innertube(
-                "browse/edit_playlist",
-                json!({
-                    "context": Self::web_remix_context(),
-                    "playlistId": bare_playlist_id(playlist_id),
-                    "actions": [{
-                        "action": "ACTION_SET_PLAYLIST_NAME",
-                        "playlistName": name
-                    }]
-                }),
-            )
-            .await?;
-        Ok(())
+        let action = json!({ "action": "ACTION_SET_PLAYLIST_NAME", "playlistName": name });
+        self.edit_playlist(playlist_id, &[action]).await
     }
 
     pub async fn set_playlist_description(
@@ -1252,20 +1274,8 @@ impl AuthenticatedYtmClient {
         playlist_id: &str,
         description: &str,
     ) -> Result<(), String> {
-        let _ = self
-            .post_innertube(
-                "browse/edit_playlist",
-                json!({
-                    "context": Self::web_remix_context(),
-                    "playlistId": bare_playlist_id(playlist_id),
-                    "actions": [{
-                        "action": "ACTION_SET_PLAYLIST_DESCRIPTION",
-                        "playlistDescription": description
-                    }]
-                }),
-            )
-            .await?;
-        Ok(())
+        let action = json!({ "action": "ACTION_SET_PLAYLIST_DESCRIPTION", "playlistDescription": description });
+        self.edit_playlist(playlist_id, &[action]).await
     }
 
     pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
@@ -2772,6 +2782,38 @@ fn parse_playlist_rest(
     find_continuation_token(part)
 }
 
+fn collect_add_options(val: &Value, out: &mut Vec<Value>) {
+    match val {
+        Value::Object(map) => {
+            if let Some(r) = map.get("playlistAddToOptionRenderer") {
+                let id = r["playlistId"].as_str().unwrap_or("");
+                let title = plain_text(&r["title"]);
+                if !id.is_empty() && !title.is_empty() && !out.iter().any(|o| o["id"] == id) {
+                    let has = match r["containsSelectedVideos"].as_str() {
+                        Some("ALL") => json!(true),
+                        Some("NONE" | "SOME") => json!(false),
+                        _ => Value::Null,
+                    };
+                    let thumbnail = extract_last_thumbnail(Some(r)).unwrap_or_default();
+                    out.push(json!({ "id": id, "title": title, "kind": "playlist", "has": has,
+                        "subtitle": plain_text(&r["shortBylineText"]), "thumbnail": thumbnail }));
+                }
+                return;
+            }
+            map.values().for_each(|v| collect_add_options(v, out));
+        }
+        Value::Array(arr) => arr.iter().for_each(|v| collect_add_options(v, out)),
+        _ => {}
+    }
+}
+
+fn plain_text(v: &Value) -> String {
+    match v["simpleText"].as_str() {
+        Some(t) => t.to_string(),
+        None => extract_runs_text(Some(v)),
+    }
+}
+
 /// One place in a playlist: the same song can stand there twice.
 fn entry_key(t: &YtmPlaylistTrack) -> String {
     t.set_video_id.clone().unwrap_or_else(|| t.track.id.clone())
@@ -3437,6 +3479,23 @@ mod tests {
         let (sections, _) = parse_shelves_from_browse(&next);
         assert_eq!(sections[0]["items"].as_array().unwrap().len(), 2);
         assert_eq!(find_continuation_token(&next), None);
+    }
+
+    #[test]
+    fn playlists_to_add_to_say_whether_they_have_the_song() {
+        let option = |id: &str, has: Option<&str>| {
+            json!({ "playlistAddToOptionRenderer": { "playlistId": id,
+                "title": { "runs": [{ "text": id }] }, "containsSelectedVideos": has } })
+        };
+        let v = json!({ "contents": [{ "addToPlaylistRenderer": { "playlists": [
+            option("PL1", Some("ALL")), option("PL2", Some("NONE")), option("PL3", None),
+            option("PL1", Some("ALL"))
+        ] } }] });
+        let mut out = Vec::new();
+        collect_add_options(&v, &mut out);
+        let has: Vec<_> = out.iter().map(|o| o["has"].as_bool()).collect();
+        assert_eq!(has, [Some(true), Some(false), None]);
+        assert_eq!(out[0]["title"], "PL1");
     }
 
     #[test]

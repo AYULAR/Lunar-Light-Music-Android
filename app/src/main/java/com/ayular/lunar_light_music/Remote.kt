@@ -211,6 +211,14 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
         playlistsError = ""
         try { playlists = net.ask("playlists_mine").optJSONArray("items").all().map(::itemOf) } catch (e: IOException) { playlistsError = e.message.orEmpty(); if (playlists == null) playlists = emptyList() }
     }
+    /** The playlists `songs` can be added to, and which of them have them already; where YouTube Music does not say, the library's. */
+    suspend fun playlistsFor(songs: List<String>): List<Item> {
+        val l = try { net.ask("playlists_for", "videoIds" to songs).optJSONArray("items").all().map(::itemOf) } catch (_: IOException) { emptyList() }
+        if (l.isEmpty()) { loadPlaylists(); return playlists.orEmpty() }
+        return l.map { i -> if (i.art != null) i else Item(i.kind, i.id, i.title, i.subtitle, art = playlists.orEmpty().firstOrNull { bare(it.id) == bare(i.id) }?.art, info = i.info) }
+    }
+    /** One change; what went wrong, or null. */
+    suspend fun edit(cmd: String, vararg args: Pair<String, Any?>): String? = try { net.ask(cmd, *args); null } catch (e: IOException) { e.message ?: "不明なエラー" }
     fun owns(id: String) = bare(id).let { b -> lately[b] ?: playlists.orEmpty().any { bare(it.id) == b } }
     /** Runs a change; `done` hears what went wrong, or null. */
     fun change(cmd: String, vararg args: Pair<String, Any?>, done: (String?) -> Unit) { scope.launch {

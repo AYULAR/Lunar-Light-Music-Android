@@ -197,8 +197,37 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
     fun listed(list: String): Listed? {
         val at = place; val p = page ?: return null
         if (at.kind != "playlist" && at.kind != "album" || bare(at.id) != list) return null
-        fun Page.songs() = sections.flatMap { it.items }.mapNotNull { it.track }
+        val s = sift(at.key); val q = s.query; val o = s.order
+        fun Page.songs() = shown(this, at, q, o).flatMap { it.items }.mapNotNull { it.track }
+        return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } }, s.sign)
+    }
+    /** The songs of a playlist that is not open. */
+    suspend fun songsOf(i: Item): Listed {
+        val at = Place(i.kind, i.id, i)
+        val p = pages[at.key]?.page ?: catalog.page(i.kind, i.id, i).also { pages[at.key] = Kept(it, now()) }
+        fun Page.songs() = shown(this, at, "", Order.Own).flatMap { it.items }.mapNotNull { it.track }
         return Listed(p.songs(), if (p.more == null) null else { { whole(p, at.id).songs() } })
+    }
+
+    // ---- what is looked for in a playlist, and what was just taken out of it ----
+    private val sifts = HashMap<String, Sift>()
+    fun sift(key: String = place.key) = sifts.getOrPut(key) { Sift() }
+    var gone by mutableStateOf(emptySet<String>()); private set
+    fun spot(list: String, t: Track) = t.known("setVideoId").ifEmpty { "${bare(list)}/${t.id}" }
+    /** Takes songs off the screen, or puts them back. */
+    fun veil(list: String, l: List<Track>, on: Boolean) { val s = l.map { spot(list, it) }.toSet(); gone = if (on) gone + s else gone - s }
+    /** They are out of the playlist for good. A place that YouTube Music has named never comes back; a song may. */
+    fun removed(list: String, l: List<Track>) { if (l.any { it.known("setVideoId").isEmpty() }) { pages.keys.removeAll { it.startsWith("playlist:") }; scope.launch { if (place.kind == "playlist") refresh(); veil(list, l, false) } } }
+    /** Puts a song of the open playlist before another, or at its end. */
+    fun moved(i: Item, before: Item?) {
+        val p = page ?: return; val s = p.sections.firstOrNull { i in it.items } ?: return
+        val l = s.items - i; val at = if (before == null) l.size else l.indexOf(before); if (at < 0) return
+        val n = p.with(p.sections.map { if (it === s) Section(s.title, l.take(at) + i + l.drop(at)) else it }, p.more)
+        page = n; pages[place.key]?.let { pages[place.key] = Kept(n, it.at) }
+    }
+    fun shown(p: Page, at: Place = place, query: String = sift(at.key).query, order: Order = sift(at.key).order): List<Section> {
+        if (at.kind != "playlist") return p.sections
+        return p.sections.map { s -> Section(s.title, sift(at.key).view(if (gone.isEmpty()) s.items else s.items.filter { i -> i.track == null || spot(at.id, i.track) !in gone }, query, order)) }
     }
     private var moreJob: Job? = null
     /** The end of the home screen is near. */

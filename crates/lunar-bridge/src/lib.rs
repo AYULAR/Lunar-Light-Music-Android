@@ -92,6 +92,10 @@ fn fail(e: impl ToString) -> Value {
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
+fn video_ids(a: &Value) -> Vec<String> {
+    let all = a["videoIds"].as_array().into_iter().flatten();
+    all.filter_map(|v| v.as_str()).filter(|v| is_valid_video_id(v)).map(String::from).collect()
+}
 fn page(p: Value) -> Value {
     json!({ "ok": true, "page": p })
 }
@@ -293,32 +297,45 @@ impl Lunar {
                     Err(e) => fail(e),
                 },
             },
+            "playlists_for" => match self.client() {
+                None => fail(LOGIN_NEEDED),
+                Some(c) => match self.rt.block_on(c.fetch_playlists_for(&video_ids(a))) {
+                    Ok(items) => json!({ "ok": true, "items": items }),
+                    Err(e) => fail(e),
+                },
+            },
             "playlist_create" => self.create(a),
             "playlist_add" | "playlist_remove" => {
-                let ids: Vec<String> = a["videoIds"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str())
-                    .filter(|v| is_valid_video_id(v))
-                    .map(String::from)
-                    .collect();
+                let ids = video_ids(a);
                 if id.is_empty() || ids.is_empty() {
                     return fail("対象が不正です");
                 }
                 let add = cmd == "playlist_add";
-                // Which place in the list, when the page has said it.
-                let place = text(a, "setVideoId");
+                // Which places in the list, when the page has said it for all of them.
+                let entries: Vec<(String, String)> = a["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| (text(e, "setVideoId").to_string(), text(e, "id").to_string()))
+                    .filter(|(set, _)| !set.is_empty())
+                    .collect();
                 self.edit(|c| async move {
                     if add {
                         c.add_videos_to_playlist(id, &ids).await
-                    } else if !place.is_empty() {
-                        let entry = (place.to_string(), ids[0].clone());
-                        c.remove_playlist_entries(id, &[entry]).await
+                    } else if entries.len() == ids.len() {
+                        c.remove_playlist_entries(id, &entries).await
                     } else {
                         c.remove_videos_from_playlist(id, &ids).await
                     }
                 })
+            }
+            "playlist_move" => {
+                let (set, before) = (text(a, "setVideoId"), text(a, "before"));
+                if id.is_empty() || set.is_empty() {
+                    return fail("対象が不正です");
+                }
+                let before = Some(before).filter(|b| !b.is_empty());
+                self.edit(|c| async move { c.move_playlist_entry(id, set, before).await })
             }
             "playlist_rename" | "playlist_describe" | "playlist_delete" | "playlist_keep" => {
                 let title = text(a, "title").trim();

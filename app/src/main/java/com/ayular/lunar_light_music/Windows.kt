@@ -157,38 +157,17 @@ fun ModalButton(text: String, kind: Int, accent: Color, touch: Touch, onTap: () 
 @Composable
 fun Buttons(content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp, Alignment.End)) { content() }
 
-@Composable
-fun PlaylistPicker(m: PlayerModel, t: Track, behind: GraphicsLayer, touch: Touch, onCreate: () -> Unit, onClose: () -> Unit) {
-    val pal = LocalPalette.current
-    Window("プレイリストに追加", behind, touch, onClose) {
-        LaunchedEffect(Unit) { m.account?.loadPlaylists() }
-        if (m.mine.isEmpty()) CssText(m.account?.let { a -> if (a.playlistsError.isNotEmpty()) "読み込みに失敗しました: ${a.playlistsError}" else if (a.playlists == null) "読み込み中…" else null } ?: "プレイリストがありません", 12.5f, pal.sub, Modifier.padding(vertical = 12.5.dp).defaultMinSize(minHeight = 18.dp))
-        for (p in m.mine) {
-            val hover = touch.hovered == "pick-${p.id}"
-            val first = p.songs.firstOrNull()
-            var art by remember(p) { mutableStateOf(first?.let { m.covers.cached(it)?.thumb }) }
-            LaunchedEffect(p) { art = first?.let { m.covers.load(it)?.thumb } }
-            Row(Modifier.fillMaxWidth().cssTap("pick-${p.id}", touch, p.title, rememberTap { onClose(); m.addToPlaylist(p, t) })
-                .drawBehind { if (hover) drawRoundRect(if (pal.light) ink(.07f) else white(.10f), cornerRadius = CornerRadius(12.dp.toPx())) }.padding(horizontal = 10.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                if (p.face != null) Art("list-${p.id}", p.face, 44.dp, 44.dp, 8.dp, bg = white(.08f)) else if (first != null) Thumb(art, 44.dp, 8.dp, .08f)
-                CssText(p.title, 14f, pal.text)
-            }
-        }
-        Buttons { ModalButton("新しいプレイリストを作成", 0, m.accent, touch, onCreate); ModalButton("キャンセル", 0, m.accent, touch, onClose) }
-    }
-}
-
 private val PRIVACY = listOf("PRIVATE" to "非公開", "UNLISTED" to "限定公開", "PUBLIC" to "公開")
 
 @Composable
-fun PlaylistCreate(m: PlayerModel, t: Track?, behind: GraphicsLayer, touch: Touch, onClose: () -> Unit) {
+fun PlaylistCreate(m: PlayerModel, songs: List<Track>, behind: GraphicsLayer, touch: Touch, onClose: () -> Unit) {
     val pal = LocalPalette.current; val accent = m.accent
     var name by remember { mutableStateOf("") }; var about by remember { mutableStateOf("") }; var privacy by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
     val select = remember { SelectState() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(30); runCatching { focus.requestFocus() } }
-    fun create() { val n = name.trim(); if (n.isEmpty()) error = "名前を入力してください" else { onClose(); m.createPlaylist(n, about.trim(), PRIVACY[privacy].first, t) } }
+    fun create() { val n = name.trim(); if (n.isEmpty()) error = "名前を入力してください" else { onClose(); m.createPlaylist(n, about.trim(), PRIVACY[privacy].first, songs.firstOrNull(), songs) } }
     Box(Modifier.fillMaxSize()) {
         Window("新しいプレイリスト", behind, touch, onClose) {
             CssText("名前", 12.5f, pal.sub, Modifier.padding(bottom = 5.dp))

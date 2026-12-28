@@ -319,7 +319,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     LaunchedEffect(Unit) { snapshotFlow { bars.covered() }.collect { if (it) bars.clear() } }
     val focus = LocalFocusManager.current
     val book = stats ?: remember { StatsBook(app, m) }; val groups = remember { mutableStateListOf<Int>() }; var managing by remember { mutableStateOf<Playlist?>(null) }; var coloring by remember { mutableStateOf("") }
-    var adding by remember { mutableStateOf<Track?>(null) }
+    var adding by remember { mutableStateOf(emptyList<Track>()) }
     fun share(t: Track) = onShare(t.title, if (t.remote) "https://music.youtube.com/watch?v=${t.id}" else "${t.title} — ${t.artist}")
     /** To the artist and the album, where they are known. */
     fun ways(artist: String, album: String) = buildList<Pair<String, () -> Unit>> {
@@ -333,7 +333,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     }
     LaunchedEffect(Unit) { if (startExpanded) { motion.open() } }
     BackHandler(enabled = modal.isNotEmpty() || sheet != null || menu || panel.kind.isNotEmpty() || motion.expanded || searching || nav.canBack) {
-        if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else nav.back()
+        if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else if (nav.place.kind == "playlist" && nav.sift().busy) { focus.clearFocus(); nav.sift().leave() } else nav.back()
     }
 
     CompositionLocalProvider(LocalPalette provides pal, LocalAccent provides m.accent, LocalLook provides m.look) {
@@ -377,16 +377,17 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                 val t = i.track
                                 val here = nav.place
                                 val list = if (here.kind != "playlist") null else if (m.account == null) m.playlists.firstOrNull { it.id == here.id } else if (nav.page?.owned == true) Playlist(here.id, "", "", "", emptyList()) else null
-                                sheet = if (t != null) songActions(m, t, false, { adding = t; modal = "add" }, { share(t) }, list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t); if (m.account == null) nav.retry() }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
+                                sheet = if (t != null) songActions(m, t, false, { adding = listOf(t); modal = "add" }, { share(t) }, list?.let { p -> listOf("プレイリストから削除" to { m.removeFromPlaylist(p, t) }) }.orEmpty() + ways(t.known("artistId"), t.known("albumId"))
                                     + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList())
-                                else buildList { add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
+                                else buildList { if (i.kind == "playlist") { add("再生" to { m.withPlaylist(i, "play") }); add("シャッフル再生" to { m.withPlaylist(i, "mix") }); add("次に再生" to { m.withPlaylist(i, "next") }); add("キューに追加" to { m.withPlaylist(i, "queue") }) }
+                                    add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
                                     if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
                                     add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
                             },
                             { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }) }
-                        CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = null; modal = "create" }, {
+                        CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = emptyList(); modal = "create" }, {
                             managing = if (m.account != null) nav.page?.let { Playlist(nav.place.id, it.title, it.description, "", emptyList()) } else m.playlists.firstOrNull { it.id == nav.place.id }; if (managing != null) modal = "manage" else m.notYet("見本のプレイリストの管理")
-                        }, { groups.clear(); groups.add(7); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
+                        }, { groups.clear(); groups.add(7); nav.open(Place("settings")) }, { StatsPage(m, book, nav.list("stats:"), touch, { nav.search(it, "artist") }) { modal = "stats" } }, { adding = it; modal = "add" }) { SettingsPage(m, nav.list("settings:"), groups, touch, met.height - met.safeBottom - (if (m.track != null) 132 else 62).dp, { modal = "licenses" }) { coloring = it; modal = "color" } } }
                     }
                 }
                 val covered = if (motion.expanded) Modifier.clearAndSetSemantics { } else Modifier // Not read out behind the player.
@@ -398,7 +399,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (motion.expanded) motion.sheetA else 0f; translationY = if (motion.expanded) motion.sheetY else size.height }.drawWithContent { if (motion.expanded) drawContent() }) {
                         if (motion.expanded) VizCanvas(m, met, pal, motion)
                         if (motion.expanded || m.track != null) PlayerSheet(m, met, scroll, touch, menu, { menu = !menu }, {
-                            if (it == "add") { adding = m.track; if (adding != null) modal = "add" } else panel.toggle(it)
+                            if (it == "add") { adding = listOfNotNull(m.track); if (adding.isNotEmpty()) modal = "add" } else panel.toggle(it)
                         }, { k -> m.track?.let { t ->
                             val id = t.known(if (k == "album") "albumId" else "artistId"); motion.close()
                             // Without a page of its own (several singers, covers) the name is looked up.
@@ -411,7 +412,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
                 if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let(::share) }
             }
-            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = t; modal = "add" }, { share(t) }, ways(t.known("artistId"), t.known("albumId"))) }
+            if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = listOf(t); modal = "add" }, { share(t) }, ways(t.known("artistId"), t.known("albumId"))) }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
             }
             sheet?.let { ActionSheet(it, met, everything, touch) { sheet = null } }
@@ -420,7 +421,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             NextUpView(m, met, behind, motion.expanded)
             when (modal) {
                 "" -> {}
-                "add" -> PlaylistPicker(m, adding!!, everything, touch, { modal = "create" }) { modal = "" }
+                "add" -> PlaylistPicker(m, adding, everything, touch, { modal = "create" }) { modal = "" }
                 "manage" -> PlaylistManage(m, managing!!, everything, touch, { nav.forget("library"); nav.back() }) { modal = "" }
                 "licenses" -> Licenses(everything, touch) { modal = "" }
                 "stats" -> StatsReset(m, book, everything, touch) { modal = "" }
@@ -659,6 +660,7 @@ private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: B
             .cssTap("toast", touch, null, rememberTap(onTap)).padding(start = 8.dp + hair, top = 8.dp + hair, bottom = 8.dp + hair, end = 14.dp + hair), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             if (t.art != null) Thumb(t.art, 38.dp, 10.dp, .07f) else if (t.track?.remote == true) Art(t.track.id, t.track.art, 38.dp, 38.dp, 10.dp, bg = white(.07f))
             Column(Modifier.weight(1f)) { CssText(t.title, 14f, pal.text, weight = 600); CssText(t.artist, 12f, pal.sub) }
+            if (t.undo != null) Box(Modifier.height(38.dp).cssTap("toast-undo", touch, "元に戻す", rememberTap { t.undo.invoke(); onTap() }).padding(horizontal = 8.dp), Alignment.Center) { CssText("元に戻す", 13.5f, pal.readable(LocalAccent.current), weight = 700) }
         }
     }
 }

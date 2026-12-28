@@ -174,7 +174,13 @@ impl YtmClient {
             };
         }
         let mut answers = 0;
-        loop {
+        // The deadline alone would keep the loop going after the last answer.
+        while songs.is_some()
+            || videos.is_some()
+            || albums.is_some()
+            || artists.is_some()
+            || playlists.is_some()
+        {
             tokio::select! {
                 Some(res) = arrived(&mut songs) => take!(res, songs, convert_track),
                 Some(res) = arrived(&mut videos) => take!(res, videos, convert_track),

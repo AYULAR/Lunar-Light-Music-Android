@@ -443,14 +443,7 @@ impl Lunar {
         if title.is_empty() {
             return fail("タイトルを入力してください");
         }
-        let ids: Vec<String> = a["videoIds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str())
-            .filter(|v| is_valid_video_id(v))
-            .map(String::from)
-            .collect();
+        let ids = video_ids(a);
         let privacy = match text(a, "privacy") {
             p @ ("PUBLIC" | "UNLISTED") => p,
             _ => "PRIVATE",

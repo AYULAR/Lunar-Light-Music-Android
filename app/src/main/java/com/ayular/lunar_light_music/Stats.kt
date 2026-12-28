@@ -74,7 +74,6 @@ class HeardBook(context: Context, m: PlayerModel, private val account: Account) 
         val o = account.stats(range); if (o.getInt("totalPlays") == 0) return null
         fun ints(n: String) = o.getJSONArray(n).let { a -> List(a.length()) { a.getInt(it) } }
         fun <T> all(n: String, f: (JSONObject) -> T) = o.getJSONArray(n).let { a -> List(a.length()) { f(a.getJSONObject(it)) } }
-        fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
         return Stats(o.getInt("totalSec"), o.getInt("totalPlays"), o.getInt("uniqueTracks"), o.getInt("uniqueArtists"), o.getInt("streakDays"), o.optInt("peakHour", 0), ints("hourly"), ints("weekdays"),
             all("topTracks") { s -> val t = trackOf(s.put("artistName", s.str("artist"))); Ranked(t.title, t.artist, s.getInt("plays"), s.getInt("sec"), t, Pictures.of(s.str("thumbnail")), t.id) },
             all("topArtists") { a -> Ranked(a.str("name"), "${a.getInt("trackCount")}曲 · ${listened(a.getInt("sec"))}", a.getInt("plays"), 0, null, Pictures.of(a.str("thumbnail")), "artist-" + a.str("name")) })

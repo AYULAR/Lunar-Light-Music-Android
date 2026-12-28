@@ -1,7 +1,6 @@
 package com.ayular.lunar_light_music
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.util.LruCache
 import androidx.compose.foundation.lazy.LazyListState

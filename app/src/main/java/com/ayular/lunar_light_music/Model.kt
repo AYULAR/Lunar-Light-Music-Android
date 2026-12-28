@@ -1,11 +1,6 @@
 package com.ayular.lunar_light_music
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -18,35 +13,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
-import android.os.Handler
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.audio.AudioRendererEventListener
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
-import kotlin.math.sin
-import kotlin.math.cos
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
@@ -55,7 +29,7 @@ import kotlin.math.roundToInt
 class Track(val id: String, val title: String, val artist: String, val album: String, val audio: Uri, val art: Picture, val info: org.json.JSONObject? = null) {
     /** From YouTube Music, with all that is known about it in `info`. */
     val remote get() = info != null
-    fun known(k: String) = info?.let { if (it.isNull(k)) "" else it.optString(k) }.orEmpty()
+    fun known(k: String) = info?.str(k).orEmpty()
     /** One place in the queue; the same song can stand there twice. */
     val uid = nextUid++
     fun again() = Track(id, title, artist, album, audio, art, info)
@@ -63,57 +37,6 @@ class Track(val id: String, val title: String, val artist: String, val album: St
 }
 
 class Playlist(val id: String, val title: String, val description: String, val privacy: String, val songs: List<Track>, val face: Picture? = null)
-
-/** Cuts off the black bars around a video's picture (measureArtTrim and findBlackBars). */
-fun trimmed(b: Bitmap): Bitmap {
-    val w = b.width; val h = b.height; val n = 48
-    if (w < 60 || h < 60) return b
-    fun bright(x: Int, y: Int) = b.getPixel(x, y).let { (it shr 16 and 255) + (it shr 8 and 255) + (it and 255) > 84 }
-    fun share(test: (Int) -> Boolean) = (0 until n).count(test) / n.toFloat()
-    fun bars(lines: Int, lit: (Int) -> Float): Int {
-        var a = 0; while (a < lines && lit(a) <= .02f) a++
-        var z = lines - 1; while (z > a && lit(z) <= .02f) z--
-        val after = lines - 1 - z
-        if (minOf(a, after) < lines * .02f || lines - a - after < lines * .4f || abs(a - after) > max(2f, lines * .02f)) return 0
-        val edge = max(2, (lines * .01f).roundToInt())
-        return if ((0..edge).any { lit(a + it) >= .3f } || (0..edge).any { lit(z - it) >= .3f }) minOf(a, after) else 0
-    }
-    fun rows(y: Int) = share { bright((it * w + w / 2) / n, y) }
-    var y = bars(h, ::rows)
-    // YouTube pads 16:9 pictures to 4:3 with bars of exactly 1/8.
-    val pad = (h / 8f).roundToInt()
-    if (y == 0 && abs(w / h.toFloat() - 4 / 3f) < .02f && (0 until pad - 2).all { rows(it) <= .02f && rows(h - 1 - it) <= .02f }) y = pad
-    val x = bars(w) { c -> share { bright(c, y + (it * (h - 2 * y) + (h - 2 * y) / 2) / n) } }
-    return if (x == 0 && y == 0) b else Bitmap.createBitmap(b, x, y, w - 2 * x, h - 2 * y)
-}
-
-/** One cover, ready to draw. `soft` stays readable for the colour and the backdrop. */
-class Cover(val soft: Bitmap) {
-    private fun gpu(b: Bitmap): ImageBitmap = (b.copy(Bitmap.Config.HARDWARE, false) ?: b).asImageBitmap()
-    val aspect = soft.width / soft.height.toFloat()
-    val accent = accentOf(soft)
-    val big = gpu(soft)
-    /** For the notification and the lock screen. */
-    val card: Bitmap by lazy { shrink(soft, (512 * minOf(1f, aspect)).roundToInt(), (512 * minOf(1f, 1 / aspect)).roundToInt()) }
-    /** As large as the small player shows it, so that it need not be scaled again. */
-    val thumb = (44 * android.content.res.Resources.getSystem().displayMetrics.density).let { gpu(shrink(soft, (it * max(1f, aspect)).roundToInt(), (it * max(1f, 1 / aspect)).roundToInt())) }
-}
-
-class Covers {
-    private val cache = LruCache<String, Cover>(8)
-    fun cached(t: Track): Cover? = cache[t.id]
-    suspend fun load(t: Track): Cover? = cache[t.id] ?: withContext(Dispatchers.IO) { runCatching { t.art(1200) }.getOrNull() }?.let { src -> withContext(Dispatchers.Default) {
-        runCatching {
-            src.let {
-                ImageDecoder.decodeBitmap(src) { d, info, _ ->
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val over = max(info.size.width, info.size.height) / 1200f
-                    if (over > 1) d.setTargetSize((info.size.width / over).roundToInt(), (info.size.height / over).roundToInt())
-                }
-            }.let { Cover(if (t.remote) trimmed(it) else it) }
-        }.getOrNull()
-    } }?.also { cache.put(t.id, it) }
-}
 
 enum class Repeat { Off, All, One }
 class ToastInfo(val title: String, val artist: String, val art: ImageBitmap?, val isTrack: Boolean, val track: Track? = null, val undo: (() -> Unit)? = null)
@@ -125,120 +48,6 @@ class LastTime(val track: Track, val at: Double, val queue: List<Track>, val ind
 
 /** A playlist or album on screen: the songs it shows, and how to get all of them if there are more. */
 class Listed(val songs: List<Track>, val all: (suspend () -> List<Track>)?, /** How it is sorted and what is looked for. */ val view: String = "")
-
-/** What the screen needs from the sound side. */
-interface Playback {
-    val positionSec: Double
-    val durationSec: Double
-    fun load(uri: Uri, play: Boolean)
-    /** Starts a song over the end of the one that plays. */
-    fun blend(uri: Uri, sec: Int) = load(uri, true)
-    fun setPlaying(on: Boolean)
-    fun seek(sec: Double)
-    fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean)
-    fun setTone(t: Tone) {}
-    fun release()
-    var onChange: (playing: Boolean, loading: Boolean, error: String?) -> Unit
-    var onEnded: () -> Unit
-}
-
-class ExoPlayback(private val context: Context, val tap: PcmTap, private val streams: Streams? = null) : Playback {
-    override var onChange: (Boolean, Boolean, String?) -> Unit = { _, _, _ -> }
-    override var onEnded: () -> Unit = {}
-    /** Someone has jumped inside the song. */
-    var onJump: () -> Unit = {}
-    /** Silent only until a call or the like is over. */
-    val held get() = exo.playWhenReady && exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
-    private val sound = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-
-    /** One player with its own effects. A second one is only there once songs are blended. */
-    private inner class Deck {
-        val voice = VoiceProcessor(); val tone = ToneProcessor(); var fresh = false
-        val exo = ExoPlayer.Builder(context, object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
-                TappingSink(DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain(voice, tone)).build(), tap) { cur === this@Deck }
-            override fun buildAudioRenderers(context: Context, mode: Int, selector: MediaCodecSelector, fallback: Boolean, sink: AudioSink, handler: Handler, listener: AudioRendererEventListener, out: ArrayList<Renderer>) {
-                if (Opus.ready) out.add(OpusRenderer(handler, listener, sink)) // The phone's own decoder is a program apart, asked fifty times a second.
-                super.buildAudioRenderers(context, mode, selector, fallback, sink, handler, listener, out)
-            }
-        }).setAudioAttributes(sound, true)
-            .experimentalSetDynamicSchedulingEnabled(true) // wakes when the sound needs more, not every 10 ms
-            .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).apply { if (streams != null) {
-                setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(streams.factory))
-                // A song is fetched in one go, so that the radio can sleep for the rest of it.
-                setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 900_000, 1000, 2000).build())
-            } }.build()
-
-        init {
-            exo.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) {
-                    if (cur !== this@Deck) return // The song that fades away has nothing more to say.
-                    if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
-                        if (exo.playbackState == Player.STATE_READY) fresh = false
-                    }
-                    // Paused and moved to its end, a song only ends once it is to play.
-                    if (exo.playbackState == Player.STATE_ENDED && exo.playWhenReady && events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) { onEnded(); return }
-                    report()
-                    if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) onJump()
-                }
-            })
-        }
-    }
-    @Volatile private var cur: Deck? = null
-    private var other: Deck? = null
-    private val deck: Deck
-    private val exo get() = cur!!.exo
-    init { deck = Deck(); cur = deck }
-
-    private fun report() {
-        val err = exo.playerError?.let { e: PlaybackException -> generateSequence<Throwable>(e) { it.cause }.last().let { c -> if (c is java.io.IOException && !c.message.isNullOrEmpty()) c.message else e.errorCodeName } }
-        val fresh = cur!!.fresh
-        // A seek inside a song does not count as loading it again.
-        val going = exo.playWhenReady && err == null && exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
-        onChange(going && !fresh && exo.playbackState != Player.STATE_ENDED, going && fresh, err)
-    }
-
-    override val positionSec get() = exo.currentPosition / 1000.0
-    override val durationSec get() = if (exo.duration == C.TIME_UNSET) 0.0 else exo.duration / 1000.0
-    override fun load(uri: Uri, play: Boolean) { cut(); cur!!.let { it.fresh = true; it.tone.fresh = true }; exo.setMediaItem(MediaItem.fromUri(uri)); exo.playWhenReady = play; exo.prepare() }
-    override fun setPlaying(on: Boolean) { if (on && exo.playerError != null) { cur!!.fresh = true; exo.prepare() }; exo.playWhenReady = on; report() }
-    override fun seek(sec: Double) { cut(); exo.seekTo((sec * 1000).toLong()) }
-    override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) { cur!!.voice.pitch = if (keepVoice) pitchOf(semitones) else 1f; exo.playbackParameters = PlaybackParameters(speed, pitchOf(semitones)) }
-    private var tone = Tone()
-    override fun setTone(t: Tone) { tone = t; for (d in listOfNotNull(cur, other)) { d.tone.tone = t; d.exo.skipSilenceEnabled = t.skipSilence } }
-    override fun release() { cut(); exo.release(); other?.exo?.release() }
-
-    // ---- one song into the next ----
-    private val main = MainScope(); private var fading: Job? = null
-    /** Ends a blend at once: only the new song is left. */
-    private fun cut() { fading?.cancel(); fading = null; other?.exo?.let { it.stop(); it.clearMediaItems() }; exo.volume = 1f }
-
-    /** The next song comes up while this one goes down, with the same loudness all along. */
-    override fun blend(uri: Uri, sec: Int) {
-        if (!exo.isPlaying) return load(uri, true)
-        cut()
-        val old = cur!!; val new = other ?: Deck()
-        other = old; cur = new; setTone(tone)
-        new.exo.volume = 0f
-        // Two players of one app would take the sound away from each other.
-        old.exo.setAudioAttributes(sound, false); new.exo.setAudioAttributes(sound, true)
-        new.fresh = true; new.tone.fresh = false; new.exo.setMediaItem(MediaItem.fromUri(uri)); new.exo.playWhenReady = true; new.exo.prepare()
-        fading = main.launch {
-            var t = 0f; var at = System.nanoTime()
-            while (t < 1) {
-                delay(40)
-                val now = System.nanoTime(); val dt = (now - at) / 1e9f; at = now
-                // A pause, a call or an unplugged headset holds both.
-                old.exo.playWhenReady = new.exo.playWhenReady && new.exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
-                if (!new.exo.isPlaying) continue
-                t = (t + dt / sec).coerceAtMost(1f)
-                val a = t * PI.toFloat() / 2; old.exo.volume = cos(a); new.exo.volume = sin(a)
-            }
-            old.exo.stop(); old.exo.clearMediaItems()
-        }
-    }
-}
 
 /** As far as lyrics can be moved, in seconds: a video may have a long opening that the song lacks. */
 const val LYRIC_SHIFT = 60.0
@@ -895,25 +704,4 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** Also ends the waiting for the network, which would start the song again. */
     fun pause() { retryJob?.cancel(); playback.setPlaying(false) }
     fun release() = playback.release()
-}
-
-val DEMO = listOf(
-    listOf("moonlit", "月明かりのメモ", "Lunar Demo", "試作のための五曲"),
-    listOf("harbor", "Harbor Lights — 港の灯りが消えるまでの長い長い夜の話 (Extended Mix)", "Lunar Demo feat. 夜更かし楽団", ""),
-    listOf("paper", "紙の月", "Lunar Demo", "試作のための五曲"),
-    listOf("neon", "Neon Tide", "夜更かし楽団", "Night Drive"),
-    listOf("snow", "雪どけの朝に", "Lunar Demo", "試作のための五曲"),
-)
-
-fun demoTracks(context: Context) = DEMO.map { (id, title, artist, album) ->
-    Track("demo-$id", title, artist, album, Uri.parse("asset:///demo/$id.m4a"), { ImageDecoder.createSource(context.assets, "demo/$id.jpg") })
-}
-
-/** Stand-in lyrics the same for every demo song. */
-fun demoLyrics(context: Context): (Track) -> Lyrics? {
-    val lines by lazy {
-        val a = org.json.JSONObject(context.assets.open("demo/panel.json").bufferedReader().use { it.readText() }).getJSONArray("lyrics")
-        Lyrics(List(a.length()) { LyricLine(it * 5.0, a.getString(it)) }, true)
-    }
-    return { if (it.id.startsWith("demo-")) lines else null }
 }

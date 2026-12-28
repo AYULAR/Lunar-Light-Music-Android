@@ -12,7 +12,6 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
-import kotlin.math.sin
 
 const val BANDS = 48
 private const val FFT = 512
@@ -20,9 +19,7 @@ private const val FFT = 512
 /** The same 48 log-spaced bands as the Rust analyzer (llm-audio/visualizer.rs). */
 class BandAnalyzer {
     private val hann = FloatArray(FFT) { (.5 * (1 - cos(2 * PI * it / FFT))).toFloat() }
-    private val cosT = FloatArray(FFT / 2) { cos(2 * PI * it / FFT).toFloat() }
-    private val sinT = FloatArray(FFT / 2) { -sin(2 * PI * it / FFT).toFloat() }
-    private val rev = IntArray(FFT) { Integer.reverse(it) ushr (32 - 9) }
+    private val fft = Fft(FFT)
     private val re = FloatArray(FFT)
     private val im = FloatArray(FFT)
     private val lo = IntArray(BANDS)
@@ -42,22 +39,8 @@ class BandAnalyzer {
     }
 
     fun bands(samples: FloatArray): FloatArray {
-        for (i in 0 until FFT) { val j = rev[i]; re[j] = samples[i] * hann[i]; im[j] = 0f }
-        var len = 2
-        while (len <= FFT) {
-            val half = len / 2
-            val step = FFT / len
-            var i = 0
-            while (i < FFT) {
-                for (k in 0 until half) {
-                    val a = i + k; val b = a + half; val c = cosT[k * step]; val s = sinT[k * step]
-                    val xr = re[b] * c - im[b] * s; val xi = re[b] * s + im[b] * c
-                    re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi
-                }
-                i += len
-            }
-            len *= 2
-        }
+        for (i in 0 until FFT) { re[i] = samples[i] * hann[i]; im[i] = 0f }
+        fft.run(re, im)
         return FloatArray(BANDS) { b ->
             var sum = 0f
             for (i in lo[b] until hi[b].coerceAtMost(FFT / 2)) sum += hypot(re[i], im[i]) * 2f / FFT

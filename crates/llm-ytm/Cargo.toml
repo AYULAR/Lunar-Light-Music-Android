@@ -9,6 +9,7 @@ llm-core = { path = "../llm-core" }
 rustypipe.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 tokio.workspace = true
 reqwest.workspace = true
 sha2.workspace = true

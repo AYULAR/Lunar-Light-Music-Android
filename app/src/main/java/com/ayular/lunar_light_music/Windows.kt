@@ -232,9 +232,9 @@ fun LyricsSearch(m: PlayerModel, t: Track, touch: Touch, onBack: () -> Unit) {
         job?.cancel(); hits = emptyList(); note = "検索しています…"
         job = scope.launch {
             try {
-                val (used, found) = m.lyrics!!.search(q, t)
+                val (used, found) = m.lyrics!!.search(q, t, length)
                 if (q.isEmpty() && text.isEmpty()) text = used
-                hits = rankLyrics(found, length); note = if (hits.isEmpty()) "見つかりませんでした。言葉を変えて試してください" else ""
+                hits = found; note = if (hits.isEmpty()) "見つかりませんでした。言葉を変えて試してください" else ""
             } catch (e: java.io.IOException) { note = e.message.orEmpty() }
         }
     }
@@ -252,7 +252,7 @@ fun LyricsSearch(m: PlayerModel, t: Track, touch: Touch, onBack: () -> Unit) {
                 .cssBox(16.dp, if (touch.active == key) m.accent.copy(alpha = .2f) else if (pal.light) ink(.05f) else white(.05f), pal.line).padding(horizontal = 14.dp + hair, vertical = 11.dp + hair)) {
                 CssText(h.hit.title, 14.5f, pal.text, weight = 600)
                 CssText(h.hit.artist, 12.5f, pal.sub, Modifier.padding(top = 2.dp))
-                CssText(listOfNotNull(if (h.hit.duration > 0) fmtTime(h.hit.duration) else null, if (l.timed) "同期歌詞" else "テキスト歌詞", if (h.near) "長さが同じくらい" else null).joinToString(" • "), 12.5f, if (h.near) pal.text else pal.sub, Modifier.padding(top = 2.dp))
+                CssText(listOfNotNull(if (h.hit.duration > 0) fmtTime(h.hit.duration) else null, if (l.timed) "同期歌詞" else "テキスト歌詞", if (h.near) "長さが同じくらい" else null, h.hit.from.ifEmpty { null }).joinToString(" • "), 12.5f, if (h.near) pal.text else pal.sub, Modifier.padding(top = 2.dp))
                 CssText(l.lines.firstOrNull { it.text.isNotEmpty() && it.text != "♪" }?.text.orEmpty(), 12.5f, pal.sub, Modifier.padding(top = 2.dp))
             }
         }

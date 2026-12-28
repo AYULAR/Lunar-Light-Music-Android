@@ -195,9 +195,9 @@ class RemoteLyrics(private val net: Net, private val other: LyricsSource, privat
         val why = o.str("error"); if ("見つかりません" in why) return Lyrics(emptyList(), false)
         throw IOException(why)
     }
-    override suspend fun search(text: String, t: Track): Pair<String, List<LyricHit>> {
-        val o = net.ask("lyrics_search", "q" to text, "title" to t.title, "artist" to t.artist)
-        return o.str("query") to o.optJSONArray("items").all().map { LyricHit(it.str("title"), it.str("artist"), it.optDouble("duration", 0.0), read(it.getJSONObject("lyrics"))) }
+    override suspend fun search(text: String, t: Track, duration: Double): Pair<String, List<RankedHit>> {
+        val o = net.ask("lyrics_search", "q" to text, "id" to if (t.remote) t.id else "", "title" to t.title, "artist" to t.artist, "duration" to duration)
+        return o.str("query") to o.optJSONArray("items").all().map { val l = it.getJSONObject("lyrics"); RankedHit(LyricHit(it.str("title"), it.str("artist"), it.optDouble("duration", 0.0), read(l), l.str("source")), it.optBoolean("near")) }
     }
     override fun pick(t: Track, l: Lyrics) { if (t.remote) picks(t, l) else other.pick(t, l) }
     var picks: (Track, Lyrics) -> Unit = { _, _ -> }

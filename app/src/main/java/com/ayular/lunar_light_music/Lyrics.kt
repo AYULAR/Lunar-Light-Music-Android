@@ -14,13 +14,14 @@ import kotlin.math.abs
 class LyricLine(val at: Double, val text: String)
 /** `timed`: the lines carry their times. */
 class Lyrics(val lines: List<LyricLine>, val timed: Boolean)
-class LyricHit(val title: String, val artist: String, val duration: Double, val lyrics: Lyrics)
+/** `from`: the place that has them. */
+class LyricHit(val title: String, val artist: String, val duration: Double, val lyrics: Lyrics, val from: String = "")
 class RankedHit(val hit: LyricHit, val near: Boolean)
 
 interface LyricsSource {
     suspend fun find(t: Track, duration: Double): Lyrics
-    /** With no text, the song's own name is searched for; the text used comes back too. */
-    suspend fun search(text: String, t: Track): Pair<String, List<LyricHit>>
+    /** With no text, the song's own name is searched for; the text used comes back too. The likeliest come first. */
+    suspend fun search(text: String, t: Track, duration: Double): Pair<String, List<RankedHit>>
     fun pick(t: Track, l: Lyrics)
 }
 
@@ -104,7 +105,7 @@ class LrcLib(private val kept: SharedPreferences, private val demo: (Track) -> L
         }.also { found[t.id] = it }
     }
 
-    override suspend fun search(text: String, t: Track): Pair<String, List<LyricHit>> {
+    override suspend fun search(text: String, t: Track, duration: Double): Pair<String, List<RankedHit>> {
         val q = text.ifEmpty { SongName.of(t.title, t.artist).firstOrNull() ?: t.title.trim() }
         if (q.isEmpty()) return q to emptyList()
         return q to withContext(Dispatchers.IO) {
@@ -112,7 +113,7 @@ class LrcLib(private val kept: SharedPreferences, private val demo: (Track) -> L
             if (code == 429) throw IOException("検索が混み合っています。少し待ってからお試しください")
             if (code != 200) throw IOException("歌詞の検索に失敗しました: $code")
             val a = JSONArray(body)
-            (0 until a.length()).mapNotNull { i -> val o = a.getJSONObject(i); lyrics(o)?.let { LyricHit(o.optString("trackName"), o.optString("artistName"), o.optDouble("duration", 0.0), it) } }
+            rankLyrics((0 until a.length()).mapNotNull { i -> val o = a.getJSONObject(i); lyrics(o)?.let { LyricHit(o.optString("trackName"), o.optString("artistName"), o.optDouble("duration", 0.0), it, "LRCLIB") } }, duration)
         }
     }
 

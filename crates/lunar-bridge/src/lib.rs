@@ -32,7 +32,7 @@ use llm_ytm::cookies::{
 };
 use llm_ytm::guest::GuestContinuation;
 use llm_ytm::sponsorblock::SponsorBlockClient;
-use llm_ytm::{RustyPipeResolver, YtmClient};
+use llm_ytm::{LyricsWanted, RustyPipeResolver, YtmClient};
 use serde_json::{json, Value};
 use stats_session::{ListenSessionTracker, SessionAction};
 use tokio::runtime::Runtime;
@@ -258,13 +258,17 @@ impl Lunar {
             "lyrics_search" => {
                 let (query, found) = self.rt.block_on(self.ytm.search_lyrics(
                     text(a, "q"),
-                    text(a, "title"),
-                    text(a, "artist"),
+                    &LyricsWanted {
+                        id,
+                        title: text(a, "title"),
+                        artist: text(a, "artist"),
+                        duration_secs: a["duration"].as_f64().filter(|d| *d > 0.0),
+                    },
                 ));
                 match found {
                     Ok(l) => json!({ "ok": true, "query": query,
                         "items": l.iter().map(|m| json!({ "title": m.title, "artist": m.artist,
-                            "duration": m.duration_secs, "lyrics": lyrics_json(&m.data) })).collect::<Vec<_>>() }),
+                            "duration": m.duration_secs, "near": m.near, "lyrics": lyrics_json(&m.data) })).collect::<Vec<_>>() }),
                     Err(e) => json!({ "ok": false, "query": query, "error": e }),
                 }
             }

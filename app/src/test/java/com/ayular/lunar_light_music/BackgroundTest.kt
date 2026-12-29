@@ -43,6 +43,26 @@ class BackgroundTest {
         assertNotNull("the player is there again", NowPlaying.one); assertNotNull("in front at once", shadowOf(s.get()).lastForegroundNotification)
     }
 
+    /** The media controls of a closed app: play goes on with the last song. */
+    @Test fun mediaControlsStartTheApp() {
+        forget(); app.getSharedPreferences("lunar", 0).edit().putString("last", "demo-paper").putFloat("lastAt", 20f).commit()
+        val s = NowPlaying.session(app); assertNull("nothing is started for the question alone", NowPlaying.one)
+        val asked = NowPlaying::class.java.declaredClasses.first { it.simpleName == "Asked" }.getDeclaredConstructor(android.content.Context::class.java).apply { isAccessible = true }.newInstance(app) as android.media.session.MediaSession.Callback
+        Intent().let { made = Core.of(app, it.putExtra("demo", true)) }; val m = made!!.model; asked.onPlay()
+        until("the last song plays") { m.playing && m.track?.id == "demo-paper" }; assertTrue(made!!.sound.positionSec >= 19); assertSame(s, NowPlaying.session(app)); asked.onPause(); assertFalse(m.playing)
+    }
+    @Test fun onlyAndroidLearnsTheLastSong() {
+        forget(); val p = app.getSharedPreferences("lunar", 0); val r = Robolectric.buildService(Recent::class.java).create().get(); val pm = shadowOf(app.packageManager)
+        fun ask(who: String, uid: Int, recent: Boolean = true) = r.onGetRoot(who, uid, android.os.Bundle().apply { if (recent) putBoolean(android.service.media.MediaBrowserService.BrowserRoot.EXTRA_RECENT, true) })
+        fun there(name: String, uid: Int, key: String) { pm.installPackage(android.content.pm.PackageInfo().apply { packageName = name; @Suppress("DEPRECATION") signatures = arrayOf(android.content.pm.Signature(key)); applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = name; this.uid = uid } }); pm.setPackagesForUid(uid, name) }
+        there("android", 1000, "aa"); there("com.android.systemui", 10100, "aa"); there("some.other", 10200, "bb")
+        assertNull("nothing was heard", ask("com.android.systemui", 10100))
+        p.edit().putString("lastInfo", "{id:'abcdefghijk',title:'曲',artistName:'歌手',thumbnail:''}").commit()
+        assertNotNull(ask("com.android.systemui", 10100)); assertNull(ask("com.android.systemui", 10100, false)); assertNull(ask("some.other", 10200)); assertNull("a borrowed name", ask("com.android.systemui", 10200))
+        assertEquals("曲", Recent.last(app)!!.title); assertNull(NowPlaying.one)
+        p.edit().putString("settings", "{resumePlayback:false}").commit(); assertNull("switched off", ask("com.android.systemui", 10100))
+    }
+
     @Test fun pausedAtTheEndStaysThere() {
         val core = core(); val m = core.model; until("length") { m.duration > 0 }; val t = m.track
         m.seekTo(m.duration); repeat(60) { pass() }; assertSame(t, m.track); assertFalse(m.playing)

@@ -14,6 +14,8 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.IBinder
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -27,6 +29,7 @@ class NowPlaying(private val app: Context, private val core: Core) {
     private val session = session(app)
     private data class Shown(val track: Track?, val playing: Boolean, val loading: Boolean, val length: Double, val speed: Float, val cover: Cover?)
     private var now = Shown(null, false, false, 0.0, 1f, null); private var note: Notification? = null; private var told: Shown? = null
+    private var rest: Job? = null; var away = false; private set
 
     init {
         one = this
@@ -59,23 +62,32 @@ class NowPlaying(private val app: Context, private val core: Core) {
             .addAction(act(PREV, android.R.drawable.ic_media_previous, "前の曲", 1)).addAction(act(TOGGLE, if (going) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (going) "一時停止" else "再生", 2)).addAction(act(NEXT, android.R.drawable.ic_media_next, "次の曲", 3))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2)).build()
         note = n
+        if (going) { rest?.cancel(); rest = null; away = false }
         if (going && PlayService.on == null) {
             // Android can refuse this to an app in the background; the music goes on all the same.
             runCatching { app.startForegroundService(Intent(app, PlayService::class.java)) }.onFailure { notes.notify(ID, n) }
         } else if (going) PlayService.on!!.front(n)
         else {
-            notes.notify(ID, n)
+            if (!away) notes.notify(ID, n)
             // After a call it goes on by itself, which only a service still in front may do.
-            if (!core.sound.held) PlayService.on?.back()
+            if (core.sound.held) { rest?.cancel(); rest = null } else rest()
             core.remember()
         }
     }
+    /** Paused, the service stays in front for a while. */
+    fun rest() { if (!away && rest?.isActive != true) rest = core.scope.launch(Dispatchers.Main) { delay(REST); if (!going) putAway() } }
+    /**
+     * Takes the notification away. One that outlives the app has a dead play button; without one, Android shows the last
+     * song by itself and starts the app for it (Recent).
+     */
+    fun putAway() { rest?.cancel(); rest = null; away = true; core.remember(); PlayService.on?.leave(); notes.cancel(ID) }
     /** Android wants to see a notification at once from a service it has just started. */
     fun current(): Notification? = note
     val going get() = now.playing || now.loading || core.sound.held
 
     companion object {
         const val CHANNEL = "playback"; const val ID = 4101; const val PREV = "prev"; const val NEXT = "next"; const val TOGGLE = "toggle"
+        private const val REST = 600_000L
         var one: NowPlaying? = null; private set
         private var made: Pair<Context, MediaSession>? = null
         /** One for the whole app. Android can ask for it before anything else of the app is there. */
@@ -100,9 +112,10 @@ class NowPlaying(private val app: Context, private val core: Core) {
 /** Keeps the app going while music plays and nobody looks at it. */
 class PlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
-    private var inFront = false
-    fun front(n: Notification) { if (runCatching { startForeground(NowPlaying.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) }.onFailure { getSystemService(NotificationManager::class.java).notify(NowPlaying.ID, n) }.isSuccess) inFront = true }
-    fun back() { if (inFront) { stopForeground(STOP_FOREGROUND_DETACH); inFront = false } }
+    fun front(n: Notification) { runCatching { startForeground(NowPlaying.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) }.onFailure { getSystemService(NotificationManager::class.java).notify(NowPlaying.ID, n) } }
+    fun leave() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    /** Swiped away from the recent apps: music goes on, a paused song is put away. */
+    override fun onTaskRemoved(rootIntent: Intent?) { NowPlaying.one?.let { if (!it.going) it.putAway() } }
     override fun onCreate() { super.onCreate(); on = this }
     override fun onDestroy() { on = null; super.onDestroy() }
     /** From the home screen, or from a notification that has outlived the app: the app may have to start first, and Android wants a notification whatever comes of it. */
@@ -114,7 +127,7 @@ class PlayService : Service() {
             withTimeoutOrNull(8000) { snapshotFlow { m.track }.first { it != null } }
             if (what != NowPlaying.TOGGLE) withTimeoutOrNull(5000) { snapshotFlow { m.queue.size }.first { it > 1 } }
             if (m.track != null) now.act(what)
-            delay(1500); if (!now.going) { back(); if (now.current() == null) { getSystemService(NotificationManager::class.java).cancel(NowPlaying.ID); stopSelf() } }
+            delay(1500); if (!now.going) { if (now.current() == null || now.away) now.putAway() else now.rest() }
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -122,7 +135,7 @@ class PlayService : Service() {
         if (what != null && (now == null || intent.getBooleanExtra(WIDGET, false))) fromOutside(what)
         else if (now == null) stopSelf()
         else if (what != null) now.act(what)
-        else now.current()?.let { front(it); if (!now.going) back() }
+        else now.current()?.let { front(it); if (!now.going) now.rest() }
         return START_NOT_STICKY
     }
     companion object { const val WIDGET = "widget"; var on: PlayService? = null; private set }

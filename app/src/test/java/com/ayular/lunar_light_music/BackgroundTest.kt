@@ -51,6 +51,17 @@ class BackgroundTest {
         Intent().let { made = Core.of(app, it.putExtra("demo", true)) }; val m = made!!.model; asked.onPlay()
         until("the last song plays") { m.playing && m.track?.id == "demo-paper" }; assertTrue(made!!.sound.positionSec >= 19); assertSame(s, NowPlaying.session(app)); asked.onPause(); assertFalse(m.playing)
     }
+    /** A notification that outlives the app has a dead button. */
+    @Test fun pausedNotificationIsPutAway() {
+        val core = core(); val m = core.model; val notes = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)); fun there() = notes.getNotification(NowPlaying.ID) != null || PlayService.on?.let { shadowOf(it).lastForegroundNotification != null && !shadowOf(it).isForegroundStopped } == true
+        val s = Robolectric.buildService(PlayService::class.java, Intent(app, PlayService::class.java)).create(); fun wait(min: Long) = shadowOf(Looper.getMainLooper()).idleFor(min, java.util.concurrent.TimeUnit.MINUTES)
+        m.toggle(); until("plays") { m.reallyPlaying }; until("shown") { NowPlaying.one!!.current() != null }; s.startCommand(0, 1)
+        s.get().onTaskRemoved(null); assertTrue("music goes on", there()); m.toggle(); assertFalse(m.playing); until("paused") { !NowPlaying.one!!.going }
+        repeat(5) { pass() }; assertTrue("stays for a while", there()); assertFalse(shadowOf(s.get()).isStoppedBySelf)
+        s.get().onTaskRemoved(null); assertFalse("swiped away", there()); assertTrue(shadowOf(s.get()).isStoppedBySelf)
+        m.toggle(); until("plays again") { NowPlaying.one!!.going }; assertFalse(NowPlaying.one!!.away); m.toggle(); until("paused again") { !NowPlaying.one!!.going }; repeat(5) { pass() }
+        wait(5); assertFalse(NowPlaying.one!!.away); wait(6); assertTrue("after a while", NowPlaying.one!!.away); assertNull(notes.getNotification(NowPlaying.ID))
+    }
     @Test fun onlyAndroidLearnsTheLastSong() {
         forget(); val p = app.getSharedPreferences("lunar", 0); val r = Robolectric.buildService(Recent::class.java).create().get(); val pm = shadowOf(app.packageManager)
         fun ask(who: String, uid: Int, recent: Boolean = true) = r.onGetRoot(who, uid, android.os.Bundle().apply { if (recent) putBoolean(android.service.media.MediaBrowserService.BrowserRoot.EXTRA_RECENT, true) })

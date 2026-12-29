@@ -51,6 +51,10 @@
             </intent-filter>
         </activity>
         <service android:name=".PlayService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <!-- For Android's media controls: the song to go on with after the app was closed. Answers nobody else. -->
+        <service android:name=".Recent" android:exported="true">
+            <intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter>
+        </service>
         <receiver android:name=".PlayerWidget" android:exported="false" android:label="@string/widget_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/player_widget" />

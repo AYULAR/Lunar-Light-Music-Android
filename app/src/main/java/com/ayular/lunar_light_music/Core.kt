@@ -45,7 +45,7 @@ class Core private constructor(app: Context, intent: Intent) {
             // The first song then need not wait for the connection to be made ready.
             scope.launch { if (!offline(app)) runCatching { net.call("warm_up", org.json.JSONObject()) } }
             if (BuildConfig.UPDATE_FEED.isNotEmpty()) model.updates = Updates(scope, PhoneUpdates(app), set, prefs).also { u ->
-                u.playing = { model.playing }
+                u.playing = { model.playing }; u.before = ::remember
                 u.tell = { r -> model.showToast(ToastInfo("v${r.version} に更新できます", if (u.costs) "モバイル通信で${megas(r.size)}を使います" else "設定からも更新できます", null, false, act = "更新") { model.dismissToast(); u.update() }) }
                 val keep = set.onSave; set.onSave = { keep(it); u.settle() }
                 if (set.on("autoCheckUpdates") || prefs.contains("updateAsked")) scope.launch { kotlinx.coroutines.delay(3000); u.check() }

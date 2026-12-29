@@ -81,6 +81,8 @@ class Updates(private val scope: CoroutineScope, private val host: UpdateHost, p
     /** What the user has to know before it goes on: "allow", "playing" or nothing. */
     var ask by mutableStateOf("")
     var playing: () -> Boolean = { false }
+    /** The last moment before this app is ended. */
+    var before: () -> Unit = {}
     /** Tells of a newer version. */
     var tell: (Release) -> Unit = {}
     private var apk: File? = null
@@ -125,7 +127,7 @@ class Updates(private val scope: CoroutineScope, private val host: UpdateHost, p
             !host.allowed -> ask = "allow"
             apk == null -> { wanted = true; scope.launch { fetch(r) } }
             playing() && !sure -> ask = "playing"
-            else -> { state = State.Installing; host.later(false); scope.launch { try { host.install(apk!!, r.code) } catch (e: IOException) { apk = null; fail(e) } } }
+            else -> { state = State.Installing; before(); host.later(false); scope.launch { try { host.install(apk!!, r.code) } catch (e: IOException) { apk = null; fail(e) } } }
         }
     }
 

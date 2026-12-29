@@ -227,7 +227,7 @@ fun ColorWindow(title: String, start: String, m: PlayerModel, behind: GraphicsLa
             Spacer(Modifier.size(52.dp, 34.dp).cssBox(10.dp, Color(rgb or (0xFF shl 24)), pal.line)); CssText(hex, 14f, pal.text)
         }
         @Composable fun line(name: String, to: Float, v: Float, f: (Float) -> Unit) {
-            CssText(name, 12.5f, pal.sub, Modifier.padding(top = 8.dp, bottom = 6.dp)); Slider(name, 0f, to, 1f, v.roundToInt().toFloat(), Color(rgb or (0xFF shl 24)), Modifier.fillMaxWidth(), f)
+            CssText(name, 12.5f, pal.sub, Modifier.padding(top = 8.dp, bottom = 6.dp)); Slider(name, 0f, to, 1f, v.roundToInt().toFloat(), Color(rgb or (0xFF shl 24)), Modifier.fillMaxWidth(), onValue = f)
         }
         line("色合い", 360f, h) { h = it }; line("鮮やかさ", 100f, s) { s = it }; line("明るさ", 100f, l) { l = it }
         Buttons { ModalButton("キャンセル", 0, m.accent, touch, onClose); ModalButton("決定", 1, m.accent, touch) { onClose(); onPick(hex) } }

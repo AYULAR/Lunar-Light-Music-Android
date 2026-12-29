@@ -31,39 +31,26 @@ md-5 = "0.10"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "windows-native", "apple-native"] }
 
 [profile.release]
-opt-level = 3
+# Small, but for the parts below, where the time goes.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = true
 
-# The connection to the computer carries a few words now and then: small is better than fast.
 [profile.release.package]
-backon.opt-level = "s"
-blake3.opt-level = "s"
-curve25519-dalek.opt-level = "s"
-ed25519.opt-level = "s"
-ed25519-dalek.opt-level = "s"
-iroh.opt-level = "s"
-iroh-base.opt-level = "s"
-iroh-dns.opt-level = "s"
-iroh-metrics.opt-level = "s"
-iroh-relay.opt-level = "s"
-lunar-link.opt-level = "s"
-lunar-pair.opt-level = "s"
-n0-dns-resolver.opt-level = "s"
-n0-error.opt-level = "s"
-n0-future.opt-level = "s"
-n0-watcher.opt-level = "s"
-netdev.opt-level = "s"
-netlink-packet-core.opt-level = "s"
-netlink-packet-route.opt-level = "s"
-netlink-proto.opt-level = "s"
-netlink-sys.opt-level = "s"
-netwatch.opt-level = "s"
-noq.opt-level = "s"
-noq-proto.opt-level = "s"
-noq-udp.opt-level = "s"
-papaya.opt-level = "s"
-simple-dns.opt-level = "s"
-tokio-stream.opt-level = "s"
-tokio-websockets.opt-level = "s"
+opus.opt-level = 3
+audiopus_sys.opt-level = 3
+rquickjs-sys.opt-level = 3
+rquickjs-core.opt-level = 3
+rquickjs.opt-level = 3
+libsqlite3-sys.opt-level = 3
+rusqlite.opt-level = 3
+ring.opt-level = 3
+serde_json.opt-level = 3
+memchr.opt-level = 3
+regex-automata.opt-level = 3
+aho-corasick.opt-level = 3
+brotli-decompressor.opt-level = 3
+miniz_oxide.opt-level = 3
+llm-core.opt-level = 3
+lunar-bridge.opt-level = 3

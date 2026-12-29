@@ -253,7 +253,7 @@ impl Lunar {
             "playlist_rest" => self.rt.block_on(self.playlist_rest(a)),
             "library" => self.rt.block_on(self.library(a["fresh"] == true)),
             "history" => self.rt.block_on(self.history(a["fresh"] == true)),
-            "same_song" => self.rt.block_on(self.same_song(a)),
+            "same_song" => self.same_song(a),
             "lyrics" => self.rt.block_on(self.find_lyrics(a)),
             "lyrics_search" => {
                 let (query, found) = self.rt.block_on(self.ytm.search_lyrics(
@@ -623,22 +623,47 @@ impl Lunar {
     }
 
     /// The original of a song and others who cover it.
-    async fn same_song(&self, a: &Value) -> Value {
+    fn same_song(&self, a: &Value) -> Value {
+        let id = text(a, "id");
+        // Without its length, no song could be told to be the same.
+        let Some(secs) = a["duration"]
+            .as_f64()
+            .filter(|d| *d >= 1.0)
+            .map(|d| d.round() as u64)
+            .or_else(|| self.length_of(id))
+        else {
+            return fail("曲の長さを確かめられませんでした");
+        };
         let this = Track {
-            id: text(a, "id").to_string(),
+            id: id.to_string(),
             title: text(a, "title").to_string(),
             artists: vec![text(a, "artist").to_string()],
             artist_id: None,
             album: None,
             album_id: None,
-            duration_secs: a["duration"].as_f64().map(|d| d.round() as u64),
+            duration_secs: Some(secs),
             thumbnail_url: None,
         };
-        match self.ytm.same_song(&this).await {
+        match self.rt.block_on(self.ytm.same_song(&this)) {
             Ok(s) => json!({ "ok": true, "name": s.name, "covers": songs(&s.covers),
                 "original": s.original.as_ref().map(track_to_js_item) }),
             Err(e) => fail(e),
         }
+    }
+
+    /// How long a song is, for those from pages that do not say, such as the home page.
+    fn length_of(&self, id: &str) -> Option<u64> {
+        if !is_valid_video_id(id) {
+            return None;
+        }
+        let next = self.rt.block_on(fetch_up_next_public(id, None));
+        next.ok()
+            .and_then(|l| l.into_iter().find(|t| t.id == id)?.duration_secs)
+            .or_else(|| {
+                let found = self.resolver.resolve(id, false, StreamQuality::High);
+                found.ok()?.duration_secs.map(|d| d as u64)
+            })
+            .filter(|d| *d > 0)
     }
 
     // ---- pages ----
@@ -1208,5 +1233,24 @@ fn done(r: Result<(), String>) -> Value {
     match r {
         Ok(()) => json!({ "ok": true }),
         Err(e) => fail(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_of_unknown_length_is_not_said_to_have_no_covers() {
+        let dir = std::env::temp_dir().join(format!("lunar-length-{}", std::process::id()));
+        let l = Lunar::open(&dir.join("files"), &dir.join("cache")).unwrap();
+        let v = l.call(
+            "same_song",
+            &json!({ "id": "x", "title": "夜のしおり", "artist": "作者A", "duration": null }),
+        );
+        drop(l);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(v["ok"], false);
+        assert!(v["error"].as_str().is_some_and(|e| e.contains("長さ")));
     }
 }

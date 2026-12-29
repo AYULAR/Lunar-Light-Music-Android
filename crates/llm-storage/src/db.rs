@@ -94,6 +94,13 @@ impl SqliteStore {
                 updated_at INTEGER NOT NULL
             );
 
+            -- Whether YouTube Music says that a song was made with AI.
+            CREATE TABLE IF NOT EXISTS ai_songs (
+                video_id TEXT PRIMARY KEY,
+                ai INTEGER NOT NULL,
+                asked_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS liked_tracks (
                 video_id TEXT PRIMARY KEY,
                 liked_at INTEGER NOT NULL
@@ -518,6 +525,32 @@ impl SqliteStore {
             .map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    /// Whether a song was made with AI, if that was asked not too long ago. Songs can still
+    /// get the mark later, so a no is asked again sooner.
+    pub fn ai_song(&self, video_id: &str) -> Option<bool> {
+        let conn = self.conn.lock().ok()?;
+        let (ai, at): (bool, i64) = conn
+            .query_row(
+                "SELECT ai, asked_at FROM ai_songs WHERE video_id = ?1",
+                params![video_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()??;
+        let days = (Local::now().timestamp() - at) / 86_400;
+        (days < if ai { 90 } else { 14 }).then_some(ai)
+    }
+
+    pub fn set_ai_song(&self, video_id: &str, ai: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO ai_songs (video_id, ai, asked_at) VALUES (?1, ?2, ?3)",
+            params![video_id, ai, Local::now().timestamp()],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
 
     /// The songs the user liked, as last known.

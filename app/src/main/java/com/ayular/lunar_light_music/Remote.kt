@@ -264,16 +264,18 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
     fun like(id: String, on: Boolean, now: (Boolean) -> Unit) { scope.launch { try { val o = net.call("like", JSONObject().put("id", id).put("liked", on)); if (o.has("liked")) now(o.getBoolean("liked")) } catch (_: IOException) { } } }
     suspend fun liked(id: String): Boolean? = try { net.ask("like_load", "id" to id).getBoolean("liked") } catch (_: IOException) { null }
     suspend fun upNext(id: String, list: String): List<Track> = net.ask("up_next", "id" to id, "list" to list).optJSONArray("items").all().map(::trackOf)
+    /** Which of these were made with AI, as YouTube Music says; those it could not be asked about are missing. `stored`: only what is known already. */
+    suspend fun aiSongs(ids: List<String>, stored: Boolean): Map<String, Boolean> = net.ask("ai_songs", "ids" to ids, "stored" to stored).optJSONObject("songs").let { o -> if (o == null) emptyMap() else o.keys().asSequence().associateWith { o.getBoolean(it) } }
     suspend fun tick(t: Track, playing: Boolean, ended: Boolean, at: Double, length: Double, record: Boolean, skip: List<String>, lastfm: Boolean = false): Double? = try { net.ask("tick", "track" to t.info, "playing" to playing, "ended" to ended, "at" to at, "length" to length, "record" to record, "skip" to skip, "lastfm" to lastfm).let { if (it.isNull("jump")) null else it.getDouble("jump") } } catch (_: IOException) { null }
     suspend fun stats(range: String): JSONObject = net.ask("stats", "range" to range)
     /** The queue is kept on the Rust side, in Lunar's own format. */
     fun keep(m: PlayerModel, at: Double) {
         val t = m.track?.takeIf { it.remote } ?: return; val songs = m.queue.filter { it.remote }
-        val o = JSONObject().put("queue", JSONArray(songs.map { it.info })).put("index", songs.indexOf(t)).put("at", at).put("length", m.duration).put("shuffle", m.shuffle).put("repeat", m.repeat.name.lowercase()).put("list", m.queueList)
+        val o = JSONObject().put("queue", JSONArray(songs.map { it.info })).put("index", songs.indexOf(t)).put("at", at).put("length", m.duration).put("shuffle", m.shuffle).put("repeat", m.repeat.name.lowercase()).put("list", m.queueList).put("automatic", JSONArray(songs.filter { it.alone }.map { it.id }))
         scope.launch { runCatching { net.call("queue_save", o) } }
     }
     suspend fun lastTime(): LastTime? = try { net.ask("queue_load").let { o -> o.optJSONObject("track")?.let { t ->
-        LastTime(trackOf(t), o.optDouble("at", 0.0), o.optJSONArray("queue").all().map(::trackOf), o.optInt("index", -1), o.str("list"), o.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == o.str("repeat") } ?: Repeat.Off)
+        LastTime(trackOf(t), o.optDouble("at", 0.0), o.optJSONArray("queue").all().map(::trackOf), o.optInt("index", -1), o.str("list"), o.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == o.str("repeat") } ?: Repeat.Off, o.optJSONArray("automatic").let { a -> (0 until (a?.length() ?: 0)).mapTo(HashSet()) { a!!.getString(it) } })
     } } } catch (_: IOException) { null }
 
     // ---- Last.fm ----

@@ -1,3 +1,4 @@
+mod ai_song;
 mod album;
 mod artist;
 mod backings;

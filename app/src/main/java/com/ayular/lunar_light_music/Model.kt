@@ -32,6 +32,8 @@ class Track(val id: String, val title: String, val artist: String, val album: St
     fun known(k: String) = info?.str(k).orEmpty()
     /** One place in the queue; the same song can stand there twice. */
     val uid = nextUid++
+    /** It came into the queue by itself; nobody chose it. */
+    var alone = false
     fun again() = Track(id, title, artist, album, audio, art, info)
     private companion object { var nextUid = 0 }
 }
@@ -44,7 +46,7 @@ class NextUp(val title: String, val artist: String, val art: ImageBitmap?, val f
 class AbLoop(val a: Double, val b: Double?)
 
 /** The queue as it was when the app was left. */
-class LastTime(val track: Track, val at: Double, val queue: List<Track>, val index: Int, val list: String, val shuffle: Boolean, val repeat: Repeat)
+class LastTime(val track: Track, val at: Double, val queue: List<Track>, val index: Int, val list: String, val shuffle: Boolean, val repeat: Repeat, /** The songs nobody chose. */ val alone: Set<String> = emptySet())
 
 /** A playlist or album on screen: the songs it shows, and how to get all of them if there are more. */
 class Listed(val songs: List<Track>, val all: (suspend () -> List<Track>)?, /** How it is sorted and what is looked for. */ val view: String = "")
@@ -65,6 +67,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     val tracks = mutableStateListOf<Track>()
     val queue = mutableStateListOf<Track>()
     val playlists = mutableStateListOf<Playlist>()
+    /** The songs that are passed over where they would come up by themselves. */
+    val pass = Pass(this); private var passSet: List<Any>? = null
     var onPlaylists: () -> Unit = {}
     /** YouTube Music; without it there are only the phone's songs and the samples. */
     var account: Account? = null
@@ -201,9 +205,9 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         followLyrics(); lyricJump++
     }
     fun seekToLyric(l: LyricLine) { val to = (l.at + (track?.let { lyricOffsets[it.id] } ?: 0.0)).coerceIn(0.0, if (duration > 0) duration else Double.MAX_VALUE); show(to); jump(to); followLyrics(to); lyricJump++ }
-    fun move(from: Int, to: Int) { queue.add(to, queue.removeAt(from)) }
+    fun move(from: Int, to: Int) { queue.add(to, queue.removeAt(from).also { it.alone = false }) }
     fun clearUpcoming() {
-        val before = queue.toList(); val i = queue.indexOf(track); fillJob?.cancel(); aheadJob?.cancel()
+        val before = queue.toList(); val i = queue.indexOf(track); fillJob?.cancel(); aheadJob?.cancel(); pass.out.clear()
         if (i < 0) queue.clear() else queue.removeRange(i + 1, queue.size)
         val gone = before.drop(i + 1); if (gone.isEmpty()) return
         // Put back behind whatever plays by then.
@@ -212,7 +216,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private fun told(title: String, text: String, t: Track?) = showToast(ToastInfo(title, text, t?.let { covers.cached(it)?.thumb }, false, t))
     fun playNext(t: Track) { val n = t.again(); putNext(listOf(n)); flash = n; told("次に再生に追加しました", t.title, t) }
     fun enqueue(t: Track) { val n = t.again(); queue.add(n); flash = n; told("キューに追加しました", t.title, t) }
-    fun moveFront(t: Track) { val i = queue.indexOf(t); if (i < 0) return; val to = (queue.indexOf(track) + 1).coerceAtMost(queue.size - 1); if (i != to) move(i, to); promise(listOf(t)); flash = t }
+    fun moveFront(t: Track) { val i = queue.indexOf(t); if (i < 0) return; val to = (queue.indexOf(track) + 1).coerceAtMost(queue.size - 1); t.alone = false; if (i != to) move(i, to); promise(listOf(t)); flash = t }
     fun removeFromQueue(t: Track) { if (t !== track) queue.remove(t) }
 
     /** Something in the account; `then` once it is done. */
@@ -377,6 +381,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         look = l
         if (hand != manual) { manual = hand; (hand ?: cover?.accent)?.let { accentInt = it; accent = Color(it) } }
         if (redraw) bake(fade = false)
+        val p = listOf<Any>(set.text("aiSongs"), set.list<String>("passedArtists"), set.list<String>("keptSongs"))
+        if (p != passSet) { val first = passSet == null; passSet = p; if (!first) settleQueue() }
     }
 
     private fun neighbour(step: Int): Track? {
@@ -400,8 +406,12 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (open.isEmpty() && repeat == Repeat.All) { heard.clear(); track?.let { heard += it.uid }; open = queue.filter { it !== track } }
         return open.randomOrNull().also { picked = it }
     }
+    /** The next songs, as far as it is known which they are. */
+    fun upcoming(n: Int): List<Track> { val i = queue.indexOf(track); return (listOfNotNull(if (track == null) null else neighbour(1)) + queue.drop(i + 1)).distinct().filter { it !== track }.take(n) }
+    /** Without the songs to be passed over; what comes next may be another one then. */
+    fun settleQueue() { if (queue.isNotEmpty() && pass.settle()) prepareNext() }
     private fun remixed() { heard.clear(); back.clear(); promised.clear(); picked = null; track?.let { heard += it.uid } }
-    fun toggleShuffle() { shuffle = !shuffle; remixed(); prepareNext() }
+    fun toggleShuffle() { shuffle = !shuffle; remixed(); prepareNext(); settleQueue() }
 
     private var aheadOf: Track? = null; private var aheadJob: Job? = null
     /** A little into a song, the start of the next one is fetched. */
@@ -417,7 +427,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         val l = try { a.upNext(t.id, "RDAMVM${t.id}") } catch (_: java.io.IOException) { return false }
         if (track !== t || neighbour(1) != null) return false
         val known = queue.mapTo(HashSet()) { it.id }
-        return queue.addAll(l.filter { known.add(it.id) }.take(25))
+        return queue.addAll(l.filter { known.add(it.id) && !pass.over(it) }.take(25).onEach { it.alone = true }).also { settleQueue() }
     }
 
     /** Which list the queue was made from. */
@@ -426,16 +436,17 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var fillJob: Job? = null
     /** Plays one song and lines up what YouTube Music puts after it. */
     fun start(t: Track, list: String, play: Boolean = true) {
-        fillJob?.cancel(); queue.clear(); queueList = list; queueView = ""; remixed()
+        fillJob?.cancel(); queue.clear(); pass.out.clear(); queueList = list; queueView = ""; remixed()
         val now = t.again(); queue.add(now); select(now, play)
         if (account != null) fillJob = scope.launch { fill(now, list) }
     }
     private suspend fun fill(now: Track, list: String) {
         val l = try { if (offline()) emptyList() else account?.upNext(now.id, list) ?: return } catch (_: java.io.IOException) { emptyList() }.ifEmpty { saves?.tracks(list).orEmpty().takeIf { s -> s.any { it.id == now.id } } ?: return }
         if (queue.size > 1 || track !== now) return
+        if (automatic(list)) for (t in l) t.alone = true
         val i = l.indexOfFirst { it.id == now.id }
         if (i < 0) queue.addAll(l) else { queue.addAll(0, l.take(i)); queue.addAll(l.drop(i + 1)) }
-        prepareNext()
+        prepareNext(); settleQueue()
     }
     /** The place a link asks for: the player, or a page. */
     var asked by mutableStateOf<Pair<Boolean, Int>?>(null); private set
@@ -460,25 +471,26 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     fun playAll(l: List<Track>, mixed: Boolean, list: String = "", from: Listed? = if (list.isEmpty()) null else listed(list)) {
         if (l.isEmpty()) return
         shuffle = mixed; line(l, list, from); heard.clear(); back.clear(); promised.clear(); picked = null
-        select(if (mixed) queue.random() else queue[0])
+        select(if (mixed) queue.random() else queue[0]); settleQueue()
     }
     /** A song of the list on screen, with all the others around it. */
     private fun playIn(l: Listed, t: Track, list: String) {
         val at = l.songs.indexOf(t).let { i -> if (i >= 0) i else l.songs.indexOfFirst { it.id == t.id } }
         if (at < 0) return start(t, list)
-        line(l.songs, list, l); remixed(); select(queue[at])
+        line(l.songs, list, l); remixed(); select(queue[at]); settleQueue()
     }
     /** Fills the queue; what a long list still lacks takes its place in it once it has come. */
     private fun line(l: List<Track>, list: String, from: Listed?) {
-        fillJob?.cancel(); val made = java.util.IdentityHashMap<Track, Track>(); val q = l.map { t -> t.again().also { made[t] = it } }
-        queue.clear(); queue.addAll(q); queueList = list; queueView = from?.view.orEmpty()
+        fillJob?.cancel(); val made = java.util.IdentityHashMap<Track, Track>(); val alone = list.isNotEmpty() && automatic(list)
+        val q = l.map { t -> t.again().also { made[t] = it; it.alone = alone } }
+        queue.clear(); pass.out.clear(); queue.addAll(q); queueList = list; queueView = from?.view.orEmpty()
         val all = from?.all ?: return
         fillJob = scope.launch {
             val whole = try { all() } catch (_: java.io.IOException) { return@launch }
             // Sorted, the later songs belong between the others; a queue that was changed meanwhile keeps its order.
-            if (queue.size == q.size && queue.indices.all { queue[it] === q[it] }) { val n = whole.map { made[it] ?: it.again() }; queue.clear(); queue.addAll(n) }
-            else queue.addAll(whole.filter { it !in made }.map { it.again() })
-            prepareNext()
+            if (queue.size == q.size && queue.indices.all { queue[it] === q[it] }) { val n = whole.map { made[it] ?: it.again().also { t -> t.alone = alone } }; queue.clear(); queue.addAll(n) }
+            else queue.addAll(whole.filter { it !in made }.map { it.again().also { t -> t.alone = alone } })
+            prepareNext(); settleQueue()
         }
     }
     /** What a playlist's menu does without opening it: "play", "mix", "next" or "queue". */
@@ -510,14 +522,15 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     fun resume(t: Track, at: Double, saved: (suspend () -> LastTime?)? = null) {
         if (!t.remote) { select(t, false); playback.seek(at); return }
         if (saved == null) { start(t, t.known("playlistId"), false); playback.seek(at); return }
-        fillJob?.cancel(); queue.clear(); queueList = t.known("playlistId"); remixed()
+        fillJob?.cancel(); queue.clear(); pass.out.clear(); queueList = t.known("playlistId"); remixed()
         val now = t.again(); queue.add(now); select(now, false); playback.seek(at)
         fillJob = scope.launch {
             val l = saved()
             if (queue.size > 1 || track !== now) return@launch
             val i = l?.index ?: -1
             if (l != null && l.queue.size > 1 && l.queue.getOrNull(i)?.id == t.id) {
-                queue.addAll(0, l.queue.take(i)); queue.addAll(l.queue.drop(i + 1)); queueList = l.list; shuffle = l.shuffle; repeat = l.repeat; remixed()
+                for (s in l.queue) s.alone = s.id in l.alone
+                queue.addAll(0, l.queue.take(i)); queue.addAll(l.queue.drop(i + 1)); queueList = l.list; shuffle = l.shuffle; repeat = l.repeat; remixed(); settleQueue()
             } else fill(now, queueList)
         }
     }
@@ -540,6 +553,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (ready != null) applyCover(ready, !asked) else loadCover(t, !asked)
         if (blend > 0) playback.blend(t.audio, blend) else playback.load(t.audio, play)
         playback.setTuning(speed, semitones, keepVoice)
+        settleQueue()
         // The neighbours' covers are there before they are needed.
         val i = queue.indexOf(t); val n = queue.size
         if (t.remote) account?.let { a -> scope.launch { a.liked(t.id)?.let { on -> if (track === t) likes(t.id, on) } } }
@@ -591,7 +605,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private fun again() { playback.seek(0.0); playback.setPlaying(true); showProgress(true) }
     fun next() { if (repeat == Repeat.One && track != null) again() else { val n = onward(); if (n != null) select(n) else { val t = track; aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t) onward()?.let { select(it) } } } } }
     fun prev() { if (playback.positionSec > 3) { playback.seek(0.0); showProgress(true) } else neighbour(-1)?.let { if (it === track || repeat == Repeat.One) again() else select(it) } }
-    fun cycleRepeat() { repeat = Repeat.entries[(repeat.ordinal + 1) % 3] }
+    fun cycleRepeat() { repeat = Repeat.entries[(repeat.ordinal + 1) % 3]; settleQueue() }
     private fun likes(id: String, on: Boolean) { if (!on) liked.remove(id) else if (id !in liked) liked.add(id) }
     fun toggleLike() { track?.let { t -> val on = t.id !in liked; likes(t.id, on); if (t.remote) account?.like(t.id, on) { likes(t.id, it) } } }
     fun cycleSpeed() = chooseSpeed(SPEEDS[(SPEEDS.indexOfFirst { abs(it - speed) < .001f } + 1) % SPEEDS.size])

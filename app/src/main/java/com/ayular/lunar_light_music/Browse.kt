@@ -43,6 +43,7 @@ class Page(val kind: String, val title: String, val subtitle: String = "", val d
     fun with(sections: List<Section>, more: JSONObject?, subtitle: String = this.subtitle) = Page(kind, title, subtitle, description, art, owned, picks, sections, more, local)
 }
 class Found(val songs: List<Item>, val videos: List<Item>, val albums: List<Item>, val artists: List<Item>, val playlists: List<Item>, val more: Boolean = false) {
+    fun copy(songs: List<Item>, videos: List<Item>) = Found(songs, videos, albums, artists, playlists, more)
     val total get() = songs.size + videos.size + albums.size + artists.size + playlists.size
 }
 

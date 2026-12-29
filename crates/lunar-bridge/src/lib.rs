@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::future::join_all;
 use llm_api::lastfm::LastfmController;
 use llm_core::{
     is_valid_video_id, AppSettings, AudioSourceResolver, RepeatMode, SearchFilter, SearchGroups, StatsRange, StreamQuality,
@@ -272,6 +273,7 @@ impl Lunar {
             }
             "lyrics_pick" => done(self.lyrics.pick(id, &a["lyrics"])),
             "up_next" => self.rt.block_on(self.up_next(id, Some(text(a, "list")))),
+            "ai_songs" => self.rt.block_on(self.ai_songs(a)),
             "stream" => self.stream(a),
             "warm_up" => {
                 self.resolver.warm_up();
@@ -871,6 +873,32 @@ impl Lunar {
         self.lyrics.get_or_fetch(id, secs.is_some(), fetch).await
     }
 
+    /// Which of these songs were made with AI, as YouTube Music says. The ones it could not
+    /// be asked about are left out; with `stored` only what is known already is said.
+    async fn ai_songs(&self, a: &Value) -> Value {
+        let ids = a["ids"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let one = |id: &str| {
+            let id = id.to_string();
+            async move {
+                if let Some(ai) = self.db.as_ref().and_then(|d| d.ai_song(&id)) {
+                    return Some((id, ai));
+                }
+                if a["stored"] == true || !is_valid_video_id(&id) {
+                    return None;
+                }
+                let ai = self.ytm.is_ai_song(&id).await.ok()?;
+                if let Some(d) = &self.db {
+                    let _ = d.set_ai_song(&id, ai);
+                }
+                Some((id, ai))
+            }
+        };
+        let said = join_all(ids.map(one)).await;
+        let songs: serde_json::Map<_, _> =
+            said.into_iter().flatten().map(|(id, ai)| (id, json!(ai))).collect();
+        json!({ "ok": true, "songs": songs })
+    }
+
     // ---- playing ----
 
     /// The songs that follow: the list's own, or a radio grown from the song.
@@ -1008,6 +1036,12 @@ impl Lunar {
                 "one" => RepeatMode::One,
                 _ => RepeatMode::Off,
             },
+            automatic: a["automatic"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect(),
             playlist_id: Some(text(a, "list").to_string()).filter(|l| !l.is_empty()),
             saved_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1026,7 +1060,7 @@ impl Lunar {
         };
         json!({ "ok": true, "track": track_to_js_item(&s.track), "at": s.position_secs,
             "queue": songs(&s.queue), "index": s.queue_index, "shuffle": s.shuffle,
-            "repeat": repeat, "list": s.playlist_id })
+            "repeat": repeat, "list": s.playlist_id, "automatic": s.automatic })
     }
 
     // ---- Last.fm ----

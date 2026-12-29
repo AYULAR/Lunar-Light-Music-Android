@@ -381,6 +381,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                     + if (here.kind == "history" && t.remote) listOf("履歴から削除" to { m.account?.change("history_delete", "id" to t.id) { why -> m.showToast(ToastInfo(if (why == null) "履歴から削除しました" else "削除できませんでした", why ?: t.title, null, false)); if (why == null) nav.renew("history") }; Unit }) else emptyList()) { comparing = t; modal = "compare" }
                                 else buildList { if (i.kind == "playlist") { add("再生" to { m.withPlaylist(i, "play") }); add("シャッフル再生" to { m.withPlaylist(i, "mix") }); add("次に再生" to { m.withPlaylist(i, "next") }); add("キューに追加" to { m.withPlaylist(i, "queue") }) }
                                     add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
+                                    if (i.kind == "artist") addAll(m.pass.action(i.title))
                                     if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
                                     addAll(saveActions(m, nav, i))
                                     add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }

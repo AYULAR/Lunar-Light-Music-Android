@@ -69,7 +69,7 @@ class Settings(saved: String? = null) {
             // Before version 2 the song notice was on for everyone, and was saved along with any other choice.
             for ((k, d) in DEFAULTS) if (o.has(k) && !(k == "toastEnabled" && o.optInt("version") < 2)) runCatching { when (d) {
                 is Boolean -> o.getBoolean(k); is Float -> o.getDouble(k).toFloat(); is String -> o.getString(k)
-                else -> o.getJSONArray(k).let { a -> List(a.length()) { i -> if ((d as List<*>)[0] is Float) a.getDouble(i).toFloat() else a.getString(i) } }
+                else -> o.getJSONArray(k).let { a -> List(a.length()) { i -> if ((d as List<*>).firstOrNull() is Float) a.getDouble(i).toFloat() else a.getString(i) } }
             } }.onSuccess { v[k] = it }
         }
     }
@@ -90,6 +90,7 @@ class Settings(saved: String? = null) {
             "lowPowerMode" to false, "playbackRate" to 1f, "pitchSemitones" to 0f, "pitchPreserveFormant" to false, "preferredCodec" to "auto", "mobileDataSaver" to false, "showUnofficialNote" to true, "showAmbientClock" to true, "lyricsAutoScroll" to true, "lyricsOffsets" to "{}", "lyricsFontSize" to 15f, "accentColor" to "",
             "audioCacheMaxMb" to "512", "saveWifiOnly" to true, "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
             "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "autoUpdate" to true, "playlistsLately" to "",
+            "aiSongs" to "pass", "passedArtists" to emptyList<String>(), "keptSongs" to emptyList<String>(),
         )
     }
 }
@@ -314,6 +315,7 @@ private fun Chevron(open: Boolean, size: Dp) {
     Spacer(Modifier.size(size).graphicsLayer { rotationZ = turn }.drawBehind { val w = 2.dp.toPx(); drawRect(pal.sub, Offset(this.size.width - w, 0f), Size(w, this.size.height)); drawRect(pal.sub, Offset(0f, this.size.height - w), Size(this.size.width - w, w)) })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { when (i) {
     0 -> {
@@ -352,6 +354,17 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
         toggle("キューの最後で似た曲を続けて再生", "autoContinue", idle = m.account == null)
         toggle("前回の再生状況を復元", "resumePlayback")
         chips("再生速度（既定）", 30f) { for (v in floatArrayOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)) chip("${plain(v)}x", m.speed == v) { m.chooseSpeed(v) } }
+        head("流さない曲")
+        pick("AI生成の曲", "aiSongs", listOf("pass" to "自動では流さない", "hide" to "隠す", "play" to "何もしない"))
+        note(when (s.text("aiSongs")) { "hide" -> "ラジオや続きの曲から外し、ホームと検索の一覧にも出しません。"; "play" -> "AI生成の曲も、ほかの曲と同じように流れます。"; else -> "ラジオと、キューの最後に続く曲から外します。自分で選んだ曲はそのまま流れます。" }, 2)
+        val out = s.list<String>("passedArtists")
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            label("流さないアーティスト", Modifier.padding(bottom = 8.dp))
+            if (out.isEmpty()) CssText("曲の「…」メニューから選べます", 12.5f, LocalPalette.current.sub, Modifier.graphicsLayer { alpha = .8f })
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { for (a in out) small("${if (a.length > 18) a.take(17) + "…" else a}　×") { m.pass.artist(a) } }
+        }
+        val back = s.list<String>("keptSongs")
+        if (back.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { label("キューに戻した${back.size}曲は、いつも流します", Modifier.weight(1f)); small("取り消す") { s.put("keptSongs" to emptyList<String>()) } }
         head("曲のつなぎ")
         slider("クロスフェード", "crossfadeSec", 0f, 12f, 1f) { if (it > 0) "${plain(it)}秒" else "オフ" }
         slider("フェードイン", "fadeInSec", 0f, 3f, .5f) { "${plain(it)}秒" }

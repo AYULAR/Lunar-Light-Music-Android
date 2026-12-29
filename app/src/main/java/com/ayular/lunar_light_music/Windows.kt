@@ -72,6 +72,7 @@ fun songActions(m: PlayerModel, t: Track, inQueue: Boolean, onAdd: () -> Unit, o
     add("プレイリストに追加" to onAdd)
     if (inQueue && m.queue.indexOf(t) > m.queue.indexOf(m.track)) { add("先頭に移動" to { m.moveFront(t) }); add("キューから削除" to { m.removeFromQueue(t) }) }
     addAll(more)
+    if (t.remote) addAll(m.pass.action(firstArtist(t.artist)))
     if (m.canCompare(t)) add(COMPARE to onCompare)
     add("共有" to onShare); add("カードを共有" to { m.onCard(t) })
 }

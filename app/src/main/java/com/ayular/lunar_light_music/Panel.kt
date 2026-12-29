@@ -483,6 +483,7 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
                     Box(Modifier.padding(bottom = 8.dp)) { QueueRow(m, t, number, touch, null, m.flash === t, onMenu) }
                 }
             }
+            if (m.pass.out.isNotEmpty()) item("passed") { PassedCard(m, touch) }
         }
         if (c != null) Box(Modifier.absoluteOffset { IntOffset(0, (c.top + carryY).roundToInt()) }.padding(horizontal = 12.dp).fillMaxWidth()
             // Outside the row's own see-through layer, which would cut it off.

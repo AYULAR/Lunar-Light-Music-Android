@@ -512,15 +512,17 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                     place.kind == "home" && page != null -> { val l = b.list(place.key)
                     // The next shelves are fetched some 800 before the end.
                     LaunchedEffect(l) { snapshotFlow { l.layoutInfo.let { i -> b.page.takeIf { i.totalItemsCount - (i.visibleItemsInfo.lastOrNull()?.index ?: 0) < 8 } } }.collect { while (it?.more != null && b.page === it) { b.more(); delay(1000) } } }
+                    if (m.pass.hides) LaunchedEffect(page) { m.pass.ask((page.picks + page.sections.flatMap { it.items }).mapNotNull { it.track }) }
+                    val picks = m.pass.shown(page.picks)
                     LazyColumn(Modifier.fillMaxSize().clipToBounds(), l, PaddingValues(12.dp, 14.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {
                         item("hero", "hero") { CssText(page.title, 22f, pal.text, Modifier.padding(bottom = 6.dp), weight = 700, lineHeight = 1.2f, glow = if (pal.light) white(.55f) else Color.Black.copy(alpha = .45f), glowBlur = if (pal.light) 18f else 24f) }
-                        if (page.picks.isNotEmpty()) item("picks", "title") { SectionTitle("クイックピック", accent) }
-                        val pairs = page.picks.chunked(2)
+                        if (picks.isNotEmpty()) item("picks", "title") { SectionTitle("クイックピック", accent) }
+                        val pairs = picks.chunked(2)
                         itemsIndexed(pairs, { i, _ -> "pick-$i" }, { _, _ -> "tiles" }) { i, two -> Row(Modifier.padding(bottom = if (i < pairs.lastIndex) 7.dp else 16.dp), Arrangement.spacedBy(8.dp)) {
                             two.forEachIndexed { k, item -> Tile(item, "pick-${i * 2 + k}", touch, a, Modifier.weight(1f).enter(e, min((i * 2 + k) * 45, 400))) }
                             if (two.size == 1) Spacer(Modifier.weight(1f))
                         } }
-                        page.sections.forEachIndexed { i, s -> section(m, s, "s$i", true, true, width, 20.dp, touch, a, e, true) }
+                        page.sections.forEachIndexed { i, s -> val l = m.pass.shown(s.items); if (l.isNotEmpty() || s.items.isEmpty()) section(m, if (l.size == s.items.size) s else Section(s.title, l), "s$i", true, true, width, 20.dp, touch, a, e, true) }
                     } }
                     inline -> { val sift = b.sift(place.key); val list = place.kind == "playlist"
                     // Found songs start at the top, where the keyboard leaves them in sight.
@@ -558,11 +560,18 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
 
 @Composable
 private fun SearchPage(m: PlayerModel, b: Browse, width: Dp, touch: Touch, a: Actions, e: Entrance) {
-    val pal = LocalPalette.current; val accent = m.accent; val q = b.place.query; val f = b.found
+    val pal = LocalPalette.current; val accent = m.accent; val q = b.place.query; val all = b.found
+    var reveal by remember(b.place) { mutableStateOf(false) }
+    if (m.pass.hides) LaunchedEffect(all) { m.pass.ask((all?.songs.orEmpty() + all?.videos.orEmpty()).mapNotNull { it.track }) }
+    val f = if (all == null || !m.pass.hides || reveal) all else all.copy(songs = m.pass.shown(all.songs), videos = m.pass.shown(all.videos)); val hidden = if (all == null) 0 else all.total - f!!.total
     Column(Modifier.fillMaxSize().padding(top = 13.6.dp)) {
         CssText(if (q.isEmpty()) "検索" else "「$q」の検索結果", 20f, pal.text, Modifier.padding(start = 12.dp, bottom = 8.dp), weight = 700, spacing = .01f)
         Chips(listOf("all" to "すべて", "song" to "曲", "video" to "ビデオ", "album" to "アルバム", "artist" to "アーティスト", "playlist" to "プレイリスト"), b.place.filter, accent, touch, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth()) { b.filter(it) }
         CssText(if (q.isEmpty()) "曲名・アーティスト・アルバムを検索できます" else if (f == null) "" else if (f.total == 0) "結果が見つかりませんでした" else "${f.total}件", 12.5f, pal.sub, Modifier.padding(start = 12.dp, bottom = 10.dp).height(max(17f, lineOf(12.5f)).dp))
+        if (hidden > 0) Row(Modifier.padding(start = 12.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            CssText("流さない曲を${hidden}曲隠しています", 12.5f, pal.sub)
+            Box(Modifier.cssTapNear(6.dp, 10.dp, "reveal", touch, "隠した曲を見る", rememberTap { reveal = true })) { CssText("見る", 12.5f, pal.text, weight = 600) }
+        }
         if (b.error != null) Box(Modifier.padding(horizontal = 12.dp)) { EmptyCard("検索に失敗しました", b.error!!, accent, touch) { b.retry() } }
         else if (f == null) { if (q.isNotEmpty()) Box(Modifier.padding(start = 12.dp, end = 16.dp)) { Bones(8) } }
         else LazyColumn(Modifier.fillMaxSize().clipToBounds(), b.list("search"), PaddingValues(12.dp, 0.dp, 16.dp, 84.dp), flingBehavior = rememberGlide(), overscrollEffect = null) {

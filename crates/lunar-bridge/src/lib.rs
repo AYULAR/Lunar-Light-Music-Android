@@ -6,6 +6,7 @@ mod home_feed;
 mod jni_api;
 mod local;
 mod opus_api;
+mod remote;
 mod lyrics_cache;
 mod state;
 mod stats_session;
@@ -86,6 +87,7 @@ pub struct Lunar {
     playback: PlaybackStateStore,
     lastfm_name: PathBuf,
     listening: Mutex<Listening>,
+    remote: remote::Remote,
     inner: Mutex<Inner>,
 }
 
@@ -211,6 +213,7 @@ impl Lunar {
                 lastfm_keys: None,
                 last: Instant::now(),
             }),
+            remote: remote::Remote::new(files.join("computer.json")),
             inner: Mutex::new(inner),
             rt,
         }))
@@ -236,6 +239,7 @@ impl Lunar {
             return v;
         }
         match cmd {
+            c if c.starts_with("pc_") => self.rt.block_on(self.remote.call(c, a)),
             "auth_status" => self.auth_status(),
             "login" => self.login(text(a, "cookies")),
             "logout" => self.logout(),

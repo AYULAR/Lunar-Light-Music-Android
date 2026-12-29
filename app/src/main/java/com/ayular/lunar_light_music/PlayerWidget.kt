@@ -47,7 +47,7 @@ class PlayerWidget : AppWidgetProvider() {
         var placed = AppWidgetManager.getInstance(app).getAppWidgetIds(ComponentName(app, PlayerWidget::class.java)).isNotEmpty()
         private data class Seen(val track: Track?, val going: Boolean, val cover: Cover?)
         private var kept: Cover? = null; private var picture: Bitmap? = null
-        private fun seen() = Seen(m.track, m.playing || m.reallyPlaying, m.cover)
+        private fun seen() = Seen(m.track, m.far == null && (m.playing || m.reallyPlaying), m.cover)
         init { one = this; core.scope.launch { snapshotFlow { seen() }.collectLatest { if (placed) { delay(120); draw(it) } } } }
         fun again() { core.scope.launch { draw(seen()) } }
         private suspend fun draw(s: Seen) {

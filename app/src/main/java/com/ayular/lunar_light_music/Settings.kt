@@ -164,7 +164,7 @@ fun SelectMenu(state: SelectState, touch: Touch, accent: Color, bottom: Dp = 999
 
 /** A range input: a tap or a sideways drag sets it, an up or down drag scrolls the page. */
 @Composable
-fun Slider(label: String, from: Float, to: Float, step: Float, value: Float, accent: Color, modifier: Modifier, onValue: (Float) -> Unit) {
+fun Slider(label: String, from: Float, to: Float, step: Float, value: Float, accent: Color, modifier: Modifier, slim: Boolean = false, onValue: (Float) -> Unit) {
     val pal = LocalPalette.current; val now by rememberUpdatedState(value); val set by rememberUpdatedState(onValue)
     fun snap(v: Float) = (from + ((v - from) / step).roundToInt() * step).coerceIn(from, to).let { (it * 1000).roundToInt() / 1000f }
     Spacer(modifier.height(if (pal.light) 24.dp else 16.dp).semantics { contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo(value, from..to); setProgress { set(snap(it)); true } }
@@ -185,10 +185,11 @@ fun Slider(label: String, from: Float, to: Float, step: Float, value: Float, acc
             }
         }.drawWithCache {
             val knob = 16.dp.toPx(); val x = knob / 2 + (value - from) / (to - from) * (size.width - knob); val mid = size.height / 2
-            if (pal.light) {
+            if (pal.light || slim) {
                 val h = 4.dp.toPx(); val ring = 2.dp.toPx(); val shade = shadowPaint(6.dp.toPx(), ink(.22f)); val dy = 2.dp.toPx()
                 onDrawBehind {
-                    drawRoundRect(ink(.16f), Offset(0f, mid - h / 2), Size(size.width, h), CornerRadius(h / 2))
+                    drawRoundRect(if (pal.light) ink(.16f) else Color.White.copy(.2f), Offset(0f, mid - h / 2), Size(size.width, h), CornerRadius(h / 2))
+                    if (slim) drawRoundRect(accent, Offset(0f, mid - h / 2), Size(x, h), CornerRadius(h / 2))
                     drawIntoCanvas { it.nativeCanvas.drawCircle(x, mid + dy, knob / 2, shade) }
                     drawCircle(Color.White, knob / 2, Offset(x, mid)); drawCircle(accent, knob / 2 - ring, Offset(x, mid))
                 }
@@ -284,7 +285,7 @@ private fun plain(v: Float) = if (v == v.roundToInt().toFloat()) "${v.roundToInt
 
 /** The parts of the settings, each with what is in it. */
 private val PARTS = listOf("YouTube Music ログイン" to "ライブラリ、高評価、おすすめ", "再生" to "続けて再生、曲のつなぎ、速度、通知", "音質・イコライザー" to "コーデック、音量、イコライザー", "見た目" to "テーマ、色、ぼかし、起動画面", "再生画面・歌詞" to "歌詞の大きさ、時計、表記", "ビジュアライザー" to "形、色、動き",
-    "電池・通信量" to "軽量モード、画面の書き換え、通信の節約", "オフライン保存・キャッシュ" to "保存した曲、使っている容量", "履歴・プライバシー" to "再生と検索の記録", "外部連携（オプトイン）" to "SponsorBlock、Last.fm", "このアプリについて" to "バージョン、更新、ライセンス")
+    "電池・通信量" to "軽量モード、画面の書き換え、通信の節約", "オフライン保存・キャッシュ" to "保存した曲、使っている容量", "履歴・プライバシー" to "再生と検索の記録", "外部連携（オプトイン）" to "SponsorBlock、Last.fm", "スマホとPC" to "PC版をスマホで操作", "このアプリについて" to "バージョン、更新、ライセンス")
 val SETTING_GROUPS = PARTS.map { it.first }
 
 @Composable
@@ -466,6 +467,7 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
             }
         }
     }
+    10 -> ComputerRows(m, { t, h, c -> row(t, h, c) }, { t, n -> note(t, n) }) { t, f -> small(t, f) }
     else -> {
         row("現在のバージョン", lineOf(12.5f, "v")) { label("v${BuildConfig.VERSION_NAME}") }
         val u = m.updates; val r = u?.newer

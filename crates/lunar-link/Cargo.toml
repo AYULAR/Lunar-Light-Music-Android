@@ -1,0 +1,17 @@
+[package]
+name = "lunar-link"
+description = "Joins two Lunars: what plays, the queue and who may change it. Never sound."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+llm-core = { path = "../llm-core" }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }

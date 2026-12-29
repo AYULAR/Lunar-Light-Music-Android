@@ -61,8 +61,14 @@ val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, .5f, .75f)
 fun fmtSpeed(r: Float) = if (r == 1f) "1.0x" else "${(r * 100).roundToInt() / 100f}".removeSuffix(".0") + "x"
 fun fmtSemis(v: Int) = if (v > 0) "+$v" else "$v"
 
-class PlayerModel(val background: CoroutineScope, private val playback: Playback, val tap: PcmTap = PcmTap(), val set: Settings = Settings()) {
+class PlayerModel(val background: CoroutineScope, private val own: Playback, val tap: PcmTap = PcmTap(), val set: Settings = Settings()) {
     private val scope get() = background
+    /** What plays: this phone, or the computer it steers. */
+    private var playback = own
+    var far by mutableStateOf<Elsewhere?>(null); private set
+    /** The computer this phone has met. */
+    var computer: Computer? by mutableStateOf(null)
+    val at get() = playback.positionSec
     /** The songs to choose from, and the ones lined up to play. */
     val tracks = mutableStateListOf<Track>()
     val queue = mutableStateListOf<Track>()
@@ -310,13 +316,19 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var manual: Int? = null
 
     init {
-        playback.onChange = { p, loading, error ->
+        own.onChange = { p, loading, error -> if (playback === own) changed(p, loading, error) }
+        own.onEnded = { if (playback === own) over() }
+        set.onChange = { applySettings(); watchEnd() }; applySettings()
+        viz.onFrame = { if (System.nanoTime() - lastProgressAt >= 240_000_000) showProgress() }
+    }
+
+    private fun changed(p: Boolean, loading: Boolean, error: String?) {
             val wanted = playing
             reallyPlaying = p
             if (p) { passed = 0; tries = 0; ended = false }
             playing = p || loading
-            viz.setPlaying(p)
-            status = when { error != null -> "エラー: $error"; track == null -> "曲を選んでください"; p -> "再生中"; loading -> "読み込み中"; else -> "一時停止中" }
+            viz.setPlaying(p && far == null)
+            status = when { error != null -> "エラー: $error"; track == null -> "曲を選んでください"; p -> far?.let { "${it.name}で再生中" } ?: "再生中"; loading -> "読み込み中"; else -> "一時停止中" }
             if (playback.durationSec > 0) duration = playback.durationSec
             if (!loading) track?.let { t -> if (toasted.isEmpty()) toasted = t.id else if (toasted != t.id) { toasted = t.id; if (set.on("toastEnabled")) showToast(ToastInfo(t.title, t.artist, cover?.thumb, true)) } }
             showProgress(true)
@@ -324,8 +336,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             if (p) { prepareNext(); prepareLyrics() }
             if (p && coverless) { coverless = false; track?.let { loadCover(it, false) } }
             if (error != null && wanted) trouble(error)
-        }
-        playback.onEnded = {
+    }
+    private fun over() {
             ended = true; heardNow(false)
             when {
                 sleepAtEnd -> { clearSleep(); playback.seek(0.0); playback.setPlaying(false) }
@@ -336,10 +348,50 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
                     aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t && ended && !playing) onward()?.let { n -> select(n, true, asked = false) } }
                 } }
             }
-        }
-        set.onChange = { applySettings(); watchEnd() }; applySettings()
-        viz.onFrame = { if (System.nanoTime() - lastProgressAt >= 240_000_000) showProgress() }
     }
+
+    // ---- the player on the computer ----
+    /** From now on the buttons steer `f`; this phone is silent. */
+    fun goFar(f: Elsewhere) {
+        if (far != null) return
+        heardNow(false); listenJob?.cancel(); aheadJob?.cancel(); endJob?.cancel(); retryJob?.cancel()
+        clearAb(null); clearSleep(); hideNextUp(); seeking = false; ended = false
+        playback = f; far = f; own.setPlaying(false); f.onChange = ::changed
+    }
+    /** The buttons are this phone's again. It is silent. */
+    fun comeBack() {
+        val f = far ?: return
+        f.onChange = { _, _, _ -> }; far = null; playback = own; own.setPlaying(false)
+        speed = set.num("playbackRate"); reallyPlaying = false; playing = false; status = "一時停止中"; viz.setPlaying(false); tick()
+    }
+    /** Takes over a queue. Songs that are in the present one stay the same, so that nothing blinks. */
+    private fun align(l: List<Track>) {
+        if (l.size == queue.size && l.indices.all { l[it].id == queue[it].id }) return
+        fillJob?.cancel(); pass.out.clear(); val old = HashMap<String, ArrayDeque<Track>>(); for (t in queue) old.getOrPut(t.id) { ArrayDeque() }.let { if (t === track) it.addFirst(t) else it.addLast(t) }
+        val n = l.map { old[it.id]?.removeFirstOrNull() ?: it }; queue.clear(); queue.addAll(n)
+    }
+    /** Shows what the computer plays; `l` only when its queue is a new one. */
+    fun mirror(l: List<Track>?, index: Int, id: String, mixed: Boolean, again: Repeat, rate: Float) {
+        if (l != null) align(l)
+        val t = queue.getOrNull(index)?.takeIf { it.id == id } ?: queue.firstOrNull { it.id == id }
+        shuffle = mixed; repeat = again; speed = rate
+        if (t != null && t !== track) enter(t, animate = true)
+    }
+    /** Goes on here with what played elsewhere. True once it is heard. */
+    suspend fun receive(l: List<Track>, index: Int, at: Double, play: Boolean, mixed: Boolean, again: Repeat): Boolean {
+        if (index !in l.indices) return false
+        comeBack(); heardNow(false); align(l); shuffle = mixed; repeat = again
+        val t = queue[index]; if (t !== track) enter(t, animate = false)
+        remixed(); playing = play; if (play) status = "読み込み中"
+        val since = System.nanoTime(); own.load(t.audio, play); own.setTuning(speed, semitones, keepVoice); if (at > 1) own.seek(at)
+        if (!play) return true
+        if (withTimeoutOrNull(15_000) { snapshotFlow { reallyPlaying }.first { it } } == null) return false
+        // Meanwhile it went on over there.
+        val late = (System.nanoTime() - since) / 1e9; if (track === t && late > .7) { own.seek(at + late); showProgress(true) }
+        return true
+    }
+    /** What only this phone's own sound can do. */
+    private fun onlyHere(what: String): Boolean { val f = far ?: return false; say("${what}は、${f.name}の画面で変えられます"); return true }
 
     /** Songs passed over in a row, and tries for one song without a sound. */
     private var passed = 0; private var tries = 0
@@ -376,7 +428,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             set.num("vizIntensity"), set.num("vizSensitivity"), set.num("vizResponse"), set.num("vizContrast"), set.num("vizCeiling"), set.num("vizBarHeight"), set.num("vizBarWidth"), set.num("vizBarCount").roundToInt())
         if (v != viz.settings) viz.settings = v
         val t = Tone(set.on("eqEnabled"), set.list("eqGains"), set.num("preampDb"), set.on("limiter"), set.on("loudnessNormalize"), set.on("skipSilence"), set.num("fadeInSec"))
-        if (t != tone) { tone = t; playback.setTone(t) }
+        if (t != tone) { tone = t; own.setTone(t) }
         val l = Look(set.num("blurStrength") / 100, set.num("blurOpacity") / 100, low); val hand = parseHex(set.text("accentColor"))
         val redraw = l.blur != look.blur || l.opacity != look.opacity || hand != manual
         look = l
@@ -409,15 +461,15 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     }
     /** The next songs, as far as it is known which they are. */
     fun upcoming(n: Int): List<Track> { val i = queue.indexOf(track); return (listOfNotNull(if (track == null) null else neighbour(1)) + queue.drop(i + 1)).distinct().filter { it !== track }.take(n) }
-    /** Without the songs to be passed over; what comes next may be another one then. */
-    fun settleQueue() { if (queue.isNotEmpty() && pass.settle()) prepareNext() }
+    /** Without the songs to be passed over; what comes next may be another one then. The computer sees to its own queue. */
+    fun settleQueue() { if (far == null && queue.isNotEmpty() && pass.settle()) prepareNext() }
     private fun remixed() { heard.clear(); back.clear(); promised.clear(); picked = null; track?.let { heard += it.uid } }
-    fun toggleShuffle() { shuffle = !shuffle; remixed(); prepareNext(); settleQueue() }
+    fun toggleShuffle() { shuffle = !shuffle; remixed(); far?.modes(shuffle, repeat); prepareNext(); settleQueue() }
 
     private var aheadOf: Track? = null; private var aheadJob: Job? = null
     /** A little into a song, the start of the next one is fetched. */
     private fun prepareNext() {
-        if (account == null) return
+        if (account == null || far != null) return
         aheadJob?.cancel(); aheadJob = scope.launch { delay(4000); if (repeat != Repeat.One && neighbour(1) == null) goOn(); if (repeat != Repeat.One) neighbour(1)?.let { if (it !== track && it !== aheadOf) { aheadOf = it; ahead(it) } } }
     }
 
@@ -544,17 +596,21 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (picked === t) picked = null
         promised.remove(t)
         heard += t.uid
+        enter(t, animate = !asked)
+        if (play) { playing = true; if (far == null) status = "読み込み中" }
+        if (blend > 0) playback.blend(t.audio, blend) else playback.load(t.audio, play)
+        playback.setTuning(speed, semitones, keepVoice)
+        settleQueue()
+    }
+    /** Another song on the screen. */
+    private fun enter(t: Track, animate: Boolean) {
         track = t; ended = false; tries = 0; retryJob?.cancel()
         clearAb(null)
         hideNextUp()
         seeking = false
         step = 0f; seekStep = 0f; miniStep = 0f; curText = "0:00"; duration = 0.0
-        if (play) { playing = true; status = "読み込み中" }
         val ready = covers.cached(t)
-        if (ready != null) applyCover(ready, !asked) else loadCover(t, !asked)
-        if (blend > 0) playback.blend(t.audio, blend) else playback.load(t.audio, play)
-        playback.setTuning(speed, semitones, keepVoice)
-        settleQueue()
+        if (ready != null) applyCover(ready, animate) else loadCover(t, animate)
         // The neighbours' covers are there before they are needed.
         val i = queue.indexOf(t); val n = queue.size
         if (t.remote) account?.let { a -> scope.launch { a.liked(t.id)?.let { on -> if (track === t) likes(t.id, on) } } }
@@ -604,14 +660,14 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var ended = false
     fun toggle() { retryJob?.cancel(); tries = 0; if (ended && !playing) { ended = false; playback.seek(0.0) }; if (track == null) tracks.firstOrNull()?.let { select(it) } else { val on = !playing; playing = on; playback.setPlaying(on) } }
     private fun again() { playback.seek(0.0); playback.setPlaying(true); showProgress(true) }
-    fun next() { if (repeat == Repeat.One && track != null) again() else { val n = onward(); if (n != null) select(n) else { val t = track; aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t) onward()?.let { select(it) } } } } }
-    fun prev() { if (playback.positionSec > 3) { playback.seek(0.0); showProgress(true) } else neighbour(-1)?.let { if (it === track || repeat == Repeat.One) again() else select(it) } }
-    fun cycleRepeat() { repeat = Repeat.entries[(repeat.ordinal + 1) % 3]; settleQueue() }
+    fun next() { far?.let { return it.step(true) }; if (repeat == Repeat.One && track != null) again() else { val n = onward(); if (n != null) select(n) else { val t = track; aheadJob?.cancel(); aheadJob = scope.launch { if (goOn() && track === t) onward()?.let { select(it) } } } } }
+    fun prev() { far?.let { return it.step(false) }; if (playback.positionSec > 3) { playback.seek(0.0); showProgress(true) } else neighbour(-1)?.let { if (it === track || repeat == Repeat.One) again() else select(it) } }
+    fun cycleRepeat() { repeat = Repeat.entries[(repeat.ordinal + 1) % 3]; far?.modes(shuffle, repeat); settleQueue() }
     private fun likes(id: String, on: Boolean) { if (!on) liked.remove(id) else if (id !in liked) liked.add(id) }
     fun toggleLike() { track?.let { t -> val on = t.id !in liked; likes(t.id, on); if (t.remote) account?.like(t.id, on) { likes(t.id, it) } } }
     fun cycleSpeed() = chooseSpeed(SPEEDS[(SPEEDS.indexOfFirst { abs(it - speed) < .001f } + 1) % SPEEDS.size])
-    fun chooseSpeed(v: Float) { speed = v; set.put("playbackRate" to v); playback.setTuning(speed, semitones, keepVoice) }
-    fun changePitch(v: Int) { semitones = v.coerceIn(-12, 12); set.put("pitchSemitones" to semitones.toFloat()); playback.setTuning(speed, semitones, keepVoice) }
+    fun chooseSpeed(v: Float) { speed = v; far?.let { return it.tempo(v) }; set.put("playbackRate" to v); playback.setTuning(speed, semitones, keepVoice) }
+    fun changePitch(v: Int) { if (onlyHere("音程")) return; semitones = v.coerceIn(-12, 12); set.put("pitchSemitones" to semitones.toFloat()); playback.setTuning(speed, semitones, keepVoice) }
 
     private fun show(sec: Double) {
         if (expanded) curText = fmtTime(sec) // Nobody sees it on the closed player.
@@ -628,7 +684,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
 
     fun seekTo(sec: Double) = seekBy(sec - playback.positionSec)
 
-    fun seekDown() { seeking = true; seekWasPlaying = reallyPlaying; if (seekWasPlaying) playback.setPlaying(false) }
+    fun seekDown() { seeking = true; seekWasPlaying = reallyPlaying && far == null; if (seekWasPlaying) playback.setPlaying(false) }
     fun seekDrag(step: Float) { if (!seeking) return; this.step = step; seekStep = step; curText = fmtTime(step / 1000.0 * duration) }
     fun seekUp(changed: Boolean) {
         if (!seeking) return
@@ -666,7 +722,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var endJob: Job? = null
     /** Shortly before a song ends, the next one is laid over it. */
     private fun watchEnd() {
-        val want = reallyPlaying && set.num("crossfadeSec") >= 1
+        val want = reallyPlaying && far == null && set.num("crossfadeSec") >= 1
         if (want == (endJob?.isActive == true)) return
         endJob?.cancel(); if (!want) return
         endJob = scope.launch { while (true) {
@@ -687,7 +743,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         scope.launch { a.tick(t, on, over, at, long, set.on("recordYtmHistory"), skip, set.on("lastfmEnabled"))?.let { if (track === t) then(it) } }
     }
     private fun listen() {
-        if (reallyPlaying == (listenJob?.isActive == true)) return
+        if (far != null || reallyPlaying == (listenJob?.isActive == true)) return
         listenJob?.cancel()
         if (!reallyPlaying) { heardNow(false); return }
         if (account != null) listenJob = scope.launch { while (true) { heardNow(true) { playback.seek(it); showProgress(true) }; delay(if (visible || set.on("sponsorBlock")) 1000 else 2000) } }
@@ -703,6 +759,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
 
     // ---- A-B repeat ----
     fun tapAb() {
+        if (onlyHere("A-Bリピート")) return
         if (track == null) { say("曲を選んでください", false); return }
         val now = playback.positionSec
         val cur = ab
@@ -720,6 +777,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
 
     // ---- sleep timer ----
     fun sleepIn(minutes: Int) {
+        if (onlyHere("スリープタイマー")) return
         clearSleep(); sleepAt = System.currentTimeMillis() + minutes * 60_000L
         sleepJob = scope.launch {
             while (true) {
@@ -731,10 +789,10 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
             sleepLabel = null; pause()
         }
     }
-    fun sleepAtTrackEnd() { clearSleep(); sleepAtEnd = true; sleepLabel = "曲の終わりまで" }
+    fun sleepAtTrackEnd() { if (onlyHere("スリープタイマー")) return; clearSleep(); sleepAtEnd = true; sleepLabel = "曲の終わりまで" }
     fun clearSleep() { sleepJob?.cancel(); sleepAtEnd = false; sleepLabel = null }
 
     /** Also ends the waiting for the network, which would start the song again. */
     fun pause() { retryJob?.cancel(); playback.setPlaying(false) }
-    fun release() = playback.release()
+    fun release() = own.release()
 }

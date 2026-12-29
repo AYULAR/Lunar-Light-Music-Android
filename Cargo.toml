@@ -5,6 +5,8 @@ members = [
     "crates/llm-ytm",
     "crates/llm-storage",
     "crates/llm-api",
+    "crates/lunar-link",
+    "crates/lunar-pair",
     "crates/lunar-bridge",
 ]
 
@@ -30,6 +32,38 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "wi
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = true
+
+# The connection to the computer carries a few words now and then: small is better than fast.
+[profile.release.package]
+backon.opt-level = "s"
+blake3.opt-level = "s"
+curve25519-dalek.opt-level = "s"
+ed25519.opt-level = "s"
+ed25519-dalek.opt-level = "s"
+iroh.opt-level = "s"
+iroh-base.opt-level = "s"
+iroh-dns.opt-level = "s"
+iroh-metrics.opt-level = "s"
+iroh-relay.opt-level = "s"
+lunar-link.opt-level = "s"
+lunar-pair.opt-level = "s"
+n0-dns-resolver.opt-level = "s"
+n0-error.opt-level = "s"
+n0-future.opt-level = "s"
+n0-watcher.opt-level = "s"
+netdev.opt-level = "s"
+netlink-packet-core.opt-level = "s"
+netlink-packet-route.opt-level = "s"
+netlink-proto.opt-level = "s"
+netlink-sys.opt-level = "s"
+netwatch.opt-level = "s"
+noq.opt-level = "s"
+noq-proto.opt-level = "s"
+noq-udp.opt-level = "s"
+papaya.opt-level = "s"
+simple-dns.opt-level = "s"
+tokio-stream.opt-level = "s"
+tokio-websockets.opt-level = "s"

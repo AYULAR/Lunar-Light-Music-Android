@@ -71,7 +71,7 @@ class SettingsTest {
     /** Every setting is still somewhere, and in one place only. */
     @Test fun everyPartOpens() { val s = stage(); val seen = mutableListOf<String>()
         for (i in SETTING_GROUPS.indices) { s.group(i); assertTrue(SETTING_GROUPS[i], has(SETTING_GROUPS[i])); s.shot("part-$i"); tap(SETTING_GROUPS[i]); s.settle(); seen += SETTING_GROUPS[i] }
-        assertEquals(11, seen.toSet().size) }
+        assertEquals(12, seen.toSet().size) }
 
     @Test fun low() { val s = Stage(rule, settings = Settings().apply { put("lowPowerMode" to true) }); rule.runOnIdle { s.m.toggle() }; s.settle(2000); assertFalse(s.m.viz.isRunning); s.shot("extra-low-player"); tap("歌詞"); s.settle(1500); s.shot("extra-low-lyrics"); assertTrue(s.m.lyricLines.isNotEmpty()) }
 

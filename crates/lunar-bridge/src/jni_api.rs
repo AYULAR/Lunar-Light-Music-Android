@@ -4,7 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::{json, Value};
@@ -15,6 +15,15 @@ static LUNAR: OnceLock<Arc<Lunar>> = OnceLock::new();
 
 fn read(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(Into::into).unwrap_or_default()
+}
+
+/// Lets the connection to the computer ask Android for the network's name servers. Once, before `open`.
+#[no_mangle]
+pub extern "system" fn Java_com_ayular_lunar_1light_1music_Lunar_context(env: JNIEnv, _class: JClass, app: JObject) {
+    let (Ok(vm), Ok(app)) = (env.get_java_vm(), env.new_global_ref(app)) else { return };
+    // Both stay for as long as the app runs.
+    unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), app.as_raw().cast()) };
+    std::mem::forget(app);
 }
 
 /// Returns what went wrong, or an empty string.

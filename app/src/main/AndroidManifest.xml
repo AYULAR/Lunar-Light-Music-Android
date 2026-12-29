@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The way to one's own computer, for those who join it with the phone (from Android 17 on). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- To save data on mobile connections, when asked to. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Music goes on when the app is left. -->
@@ -48,6 +50,13 @@
                 <data android:host="m.youtube.com" />
                 <data android:host="youtube.com" />
                 <data android:host="youtu.be" />
+            </intent-filter>
+            <!-- The code on the computer's screen. The app asks before it joins. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lunarlight" android:host="pair" />
             </intent-filter>
         </activity>
         <service android:name=".PlayService" android:exported="false" android:foregroundServiceType="mediaPlayback" />

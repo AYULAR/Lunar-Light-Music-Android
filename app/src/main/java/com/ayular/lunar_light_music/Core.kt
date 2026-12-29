@@ -50,6 +50,7 @@ class Core private constructor(app: Context, intent: Intent) {
                 val keep = set.onSave; set.onSave = { keep(it); u.settle() }
                 if (set.on("autoCheckUpdates") || prefs.contains("updateAsked")) scope.launch { kotlinx.coroutines.delay(3000); u.check() }
             }
+            model.computer = Computer(scope, net, model, android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.ifBlank { null } ?: android.os.Build.MODEL)
             model.syncLogin = { LoginActivity.cookies().let { c -> LoginActivity.signedIn(c).also { if (it) a.login(c) } } }
         }
         if (demo) prefs.getString("playlists", null)?.let { json ->
@@ -71,7 +72,7 @@ class Core private constructor(app: Context, intent: Intent) {
         if (!demo) (app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             private var lost = offline(app)
             override fun onLost(n: android.net.Network) { lost = true }
-            override fun onAvailable(n: android.net.Network) { if (lost) { lost = false; scope.launch { kotlinx.coroutines.delay(300); Online.back++; browse.online(); model.online() } } }
+            override fun onAvailable(n: android.net.Network) { if (lost) { lost = false; scope.launch { kotlinx.coroutines.delay(300); Online.back++; model.computer?.network(); browse.online(); model.online() } } }
         })
         model.listed = browse::listed; model.songsOf = browse::songsOf; model.veil = browse::veil; model.removed = browse::removed; model.refiled = { browse.renew("playlist") }
         model.onListChanged = { id -> saves?.find("playlist", id)?.let { s -> scope.launch { kotlinx.coroutines.delay(4000); browse.whole(s.item) {} } } }
@@ -92,6 +93,7 @@ class Core private constructor(app: Context, intent: Intent) {
     /** A link that was opened with the app, or a text that was shared with it. */
     fun arrive(i: Intent) {
         val text = when (i.action) { Intent.ACTION_VIEW -> i.dataString; Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT); else -> null } ?: return
+        if (text.startsWith("lunarlight://pair/")) { model.computer?.meet(text); return }
         val l = Link.find(text)
         if (l == null) model.showToast(ToastInfo("このリンクは開けません", "曲、アルバム、プレイリスト、歌い手のリンクが使えます", null, false))
         else if (l.kind == "song") model.openLink(l.id, l.list) else { browse.open(Place(l.kind, l.id)); model.showAs(false) }
@@ -99,7 +101,8 @@ class Core private constructor(app: Context, intent: Intent) {
 
     fun remember() {
         // Asked of the player: without a screen nobody counts along. A song at its end starts over the next time.
-        val at = sound.positionSec.let { if (model.duration > 0 && it >= model.duration - 1) 0.0 else it }
+        if (model.far != null && model.computer?.guest == true) return // The phone's own last song stays.
+        val at = model.at.let { if (model.duration > 0 && it >= model.duration - 1) 0.0 else it }
         model.account?.keep(model, at); model.track?.let { prefs.edit().putString("last", it.id).putString("lastInfo", it.info?.toString()).putFloat("lastAt", at.toFloat()).apply() }
     }
 

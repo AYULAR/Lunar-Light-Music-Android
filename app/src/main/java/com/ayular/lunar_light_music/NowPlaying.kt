@@ -27,7 +27,7 @@ class NowPlaying(private val app: Context, private val core: Core) {
     private val m = core.model
     private val notes = app.getSystemService(NotificationManager::class.java)
     private val session = session(app)
-    private data class Shown(val track: Track?, val playing: Boolean, val loading: Boolean, val length: Double, val speed: Float, val cover: Cover?)
+    private data class Shown(val track: Track?, val playing: Boolean, val loading: Boolean, val length: Double, val speed: Float, val cover: Cover?, val far: Boolean = false)
     private var now = Shown(null, false, false, 0.0, 1f, null); private var note: Notification? = null; private var told: Shown? = null
     private var rest: Job? = null; var away = false; private set
 
@@ -35,9 +35,9 @@ class NowPlaying(private val app: Context, private val core: Core) {
         one = this
         notes.createNotificationChannel(NotificationChannel(CHANNEL, "再生の操作", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false); setSound(null, null); enableVibration(false) })
         core.sound.onJump = { state() }
-        core.scope.launch { snapshotFlow { Shown(m.track, m.reallyPlaying, m.playing && !m.reallyPlaying, m.duration, m.speed, m.cover) }.collect { now = it; if (it.track != null) show(it) } }
+        core.scope.launch { snapshotFlow { Shown(m.track, m.reallyPlaying, m.playing && !m.reallyPlaying, m.duration, m.speed, m.cover, m.far != null) }.collect { now = it; if (it.track != null) show(it) } }
     }
-    private fun play(on: Boolean) { if (on) { if (!m.playing || core.sound.held) m.toggle() } else if (m.playing && !core.sound.held) m.toggle() else m.pause() }
+    private fun play(on: Boolean) { if (m.far != null) { if (on) m.computer?.stay(); return }; if (on) { if (!m.playing || core.sound.held) m.toggle() } else if (m.playing && !core.sound.held) m.toggle() else m.pause() }
     fun act(what: String) { when (what) { PREV -> m.prev(); NEXT -> m.next(); TOGGLE -> play(!m.playing) } }
 
     private fun state() {
@@ -48,6 +48,8 @@ class NowPlaying(private val app: Context, private val core: Core) {
 
     private fun show(s: Shown) {
         val t = s.track!!
+        // Nothing is heard here: the phone's own controls would steer nothing.
+        if (s.far) { if (session.isActive) { session.isActive = false; putAway() }; told = null; now = s.copy(playing = false, loading = false); return }
         if (!session.isActive) { if (!s.playing && !s.loading) return; session.isActive = true } // A song that only waits from last time needs no notification.
         val before = told; told = s
         if (before != null && before.track !== t) core.remember()

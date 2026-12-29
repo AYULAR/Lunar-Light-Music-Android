@@ -23,6 +23,7 @@ import java.security.MessageDigest
 
 /** The current app's connection to YouTube Music, in Rust (rust/crates/bridge). Both calls block. */
 object Lunar {
+    @JvmStatic external fun context(app: Context)
     @JvmStatic external fun open(files: String, cache: String): String
     @JvmStatic external fun call(cmd: String, args: String): String
 }
@@ -50,7 +51,7 @@ class RustNet(context: Context, scope: CoroutineScope) : Net {
     }
     companion object {
         private var opened: String? = null
-        @Synchronized fun open(app: Context): String = opened ?: runCatching { System.loadLibrary("lunar"); Lunar.open(File(app.filesDir, "lunar").path, File(app.cacheDir, "lunar").path) }.getOrElse { it.message ?: "開始できませんでした" }.also { opened = it }
+        @Synchronized fun open(app: Context): String = opened ?: runCatching { System.loadLibrary("lunar"); Lunar.context(app); Lunar.open(File(app.filesDir, "lunar").path, File(app.cacheDir, "lunar").path) }.getOrElse { it.message ?: "開始できませんでした" }.also { opened = it }
         /** For the player's own loading thread. */
         fun now(app: Context, cmd: String, args: JSONObject): JSONObject { open(app).let { if (it.isNotEmpty()) throw IOException(it) }; return JSONObject(Lunar.call(cmd, args.toString())) }
     }
@@ -117,7 +118,7 @@ object Pictures {
 const val SONG = "lunar"
 fun songUri(id: String): Uri = Uri.fromParts(SONG, id, null)
 fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
-private fun JSONArray?.all(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
+fun JSONArray?.all(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
 
 fun trackOf(o: JSONObject) = Track(o.str("id"), o.str("title"), o.str("artistName").ifEmpty { o.str("subtitle").substringBefore(" • ") }, o.str("albumName"), songUri(o.str("id")), Pictures.of(o.str("thumbnail")) ?: { null }, o)
 fun itemOf(o: JSONObject): Item {

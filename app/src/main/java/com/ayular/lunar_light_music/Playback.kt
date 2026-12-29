@@ -42,6 +42,14 @@ interface Playback {
     var onEnded: () -> Unit
 }
 
+/** A player on another device: it has the queue as well, and goes through it by itself. */
+interface Elsewhere : Playback {
+    val name: String
+    fun step(forward: Boolean)
+    fun modes(shuffle: Boolean, repeat: Repeat)
+    fun tempo(speed: Float)
+}
+
 class ExoPlayback(private val context: Context, val tap: PcmTap, private val streams: Streams? = null) : Playback {
     override var onChange: (Boolean, Boolean, String?) -> Unit = { _, _, _ -> }
     override var onEnded: () -> Unit = {}

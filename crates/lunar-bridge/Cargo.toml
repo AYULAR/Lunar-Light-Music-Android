@@ -13,9 +13,12 @@ llm-core = { path = "../llm-core" }
 llm-ytm = { path = "../llm-ytm" }
 llm-storage = { path = "../llm-storage" }
 llm-api = { path = "../llm-api" }
+lunar-link = { path = "../lunar-link" }
+lunar-pair = { path = "../lunar-pair" }
 serde_json.workspace = true
 serde.workspace = true
 tokio.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 opus = "0.3"
 jni = { version = "0.21", default-features = false }
+ndk-context = "0.1"

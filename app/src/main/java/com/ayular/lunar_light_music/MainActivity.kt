@@ -33,6 +33,8 @@ class MainActivity : ComponentActivity() {
         // Before the first picture, so that no grey strip shows behind the clock.
         val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
         bars(set.text("theme").let { it == "light" || it == "system" && !night })
+        // From Android 17 on the way through one's own network has to be allowed. Without it the connection goes through a relay.
+        model.computer?.near = { if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), 1002) }
         val barsHost = android.widget.FrameLayout(this)
         setContent {
             val light = when (set.text("theme")) { "light" -> true; "system" -> isSystemInDarkTheme().not(); else -> false }
@@ -57,8 +59,14 @@ class MainActivity : ComponentActivity() {
         if (window.attributes.preferredDisplayModeId != id) window.attributes = window.attributes.apply { preferredDisplayModeId = id }
     }
 
-    override fun onStart() { super.onStart(); model.visible = true; model.updates?.back(); model.viz.setShown(shownBefore) }
+    override fun onStart() { super.onStart(); model.visible = true; model.computer?.appear(); model.updates?.back(); model.viz.setShown(shownBefore) }
     private var shownBefore = false
-    override fun onStop() { super.onStop(); core.remember(); model.visible = false; shownBefore = model.expanded; model.viz.setShown(false) }
-    override fun onDestroy() { core.rate = {}; super.onDestroy() }
+    /** While the computer plays, the volume keys are for it. */
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        val by = when (e.keyCode) { android.view.KeyEvent.KEYCODE_VOLUME_UP -> 1; android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1; else -> 0 }
+        if (by != 0 && model.far != null) { if (e.action == android.view.KeyEvent.ACTION_DOWN) model.computer?.nudge(by); return true }
+        return super.dispatchKeyEvent(e)
+    }
+    override fun onStop() { super.onStop(); core.remember(); model.visible = false; model.computer?.vanish(); shownBefore = model.expanded; model.viz.setShown(false) }
+    override fun onDestroy() { core.rate = {}; model.computer?.near = {}; super.onDestroy() }
 }

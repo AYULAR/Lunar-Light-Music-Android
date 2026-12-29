@@ -380,11 +380,12 @@ private fun Bones(count: Int) {
 }
 
 @Composable
-private fun EmptyCard(title: String, sub: String, accent: Color, touch: Touch, label: String = "再試行", retry: (() -> Unit)? = null) {
+private fun EmptyCard(title: String, sub: String, accent: Color, touch: Touch, label: String = "再試行", second: Pair<String, () -> Unit>? = null, retry: (() -> Unit)? = null) {
     val pal = LocalPalette.current
     Column(Modifier.padding(vertical = 12.dp).fillMaxWidth().cssBox(18.dp, pal.glass, pal.line).padding(horizontal = 20.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         CssText(title, 16f, pal.text, weight = 600); CssText(sub, 13f, pal.sub, Modifier.padding(top = 6.dp), maxLines = 5, align = TextAlign.Center, lineHeight = 1.5f)
         if (retry != null) Chip(label, true, accent, touch, Modifier.padding(top = 14.dp), onTap = retry)
+        second?.let { Chip(it.first, false, accent, touch, Modifier.padding(top = 10.dp), onTap = it.second) }
     }
 }
 
@@ -507,7 +508,7 @@ fun BrowsePage(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, a: Actions
                 val bottom = PaddingValues(bottom = 84.dp)
                 when {
                     place.kind == "search" -> SearchPage(m, b, width, touch, a, e)
-                    b.error != null -> Column(Modifier.padding(start = 12.dp, end = 16.dp, top = 51.dp)) { CssText(place.item?.title ?: nameOf(place.kind), 22f, pal.text, weight = 700); if (b.needsLogin) EmptyCard("YouTube Music にログインしていません", "ライブラリや個人用プレイリストを表示するには、設定の一番上からログインしてください。", accent, touch, "設定でログイン", onLogin)
+                    b.error != null -> Column(Modifier.padding(start = 12.dp, end = 16.dp, top = 51.dp)) { CssText(place.item?.title ?: nameOf(place.kind), 22f, pal.text, weight = 700); if (b.needsLogin) EmptyCard("YouTube Music にログインしていません", "ライブラリや個人用プレイリストを表示するには、設定の一番上からログインしてください。", accent, touch, "設定でログイン", if (place.kind == "library") "この端末だけのプレイリストを作る" to onNew else null, onLogin)
                         else EmptyCard("読み込みに失敗しました", b.error!!, accent, touch) { b.retry() } }
                     place.kind == "home" && page != null -> { val l = b.list(place.key)
                     // The next shelves are fetched some 800 before the end.

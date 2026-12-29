@@ -4,6 +4,7 @@
 mod home_feed;
 #[cfg(target_os = "android")]
 mod jni_api;
+mod local;
 mod opus_api;
 mod lyrics_cache;
 mod state;
@@ -23,8 +24,8 @@ use llm_core::{
 };
 use llm_storage::playback_state::MAX_SAVED_QUEUE_ITEMS;
 use llm_storage::{
-    AppSecrets, AuthProvider, AuthStore, HomeCacheStore, PlaybackStateStore, SavedPlaybackState,
-    SqliteStore,
+    is_local_list, AppSecrets, AuthProvider, AuthStore, HomeCacheStore, LocalLists,
+    PlaybackStateStore, SavedPlaybackState, SqliteStore,
 };
 use llm_ytm::cookies::{
     bare_playlist_id, fetch_up_next_public, AuthenticatedYtmClient, CookieJar, YtmHistorySyncer,
@@ -79,6 +80,8 @@ pub struct Lunar {
     auth: AuthStore,
     home: HomeCacheStore,
     db: Option<SqliteStore>,
+    /// The playlists that are only on this phone.
+    own_lists: Option<LocalLists>,
     lyrics: lyrics_cache::LyricsCache,
     playback: PlaybackStateStore,
     lastfm_name: PathBuf,
@@ -196,6 +199,7 @@ impl Lunar {
             auth,
             home: HomeCacheStore::with_path(cache.join("home-cache.json")),
             db,
+            own_lists: LocalLists::open(&files.join("playlists.db")).ok(),
             lyrics: lyrics_cache::LyricsCache::new(files.join("lyrics")),
             playback: PlaybackStateStore::with_path(files.join("playback-state.json")),
             lastfm_name: files.join("lastfm-name"),
@@ -215,6 +219,9 @@ impl Lunar {
     fn client(&self) -> Option<AuthenticatedYtmClient> {
         self.inner.lock().unwrap().client.clone()
     }
+    fn local_cards(&self, songs: Option<&[String]>) -> Vec<Value> {
+        local::cards(self.own_lists.as_ref(), songs)
+    }
     fn account(&self) -> String {
         self.inner.lock().unwrap().account.clone().unwrap_or_default()
     }
@@ -222,6 +229,12 @@ impl Lunar {
     /// Runs one command. Blocks until it is done, so never call it on the screen's thread.
     pub fn call(self: &Arc<Self>, cmd: &str, a: &Value) -> Value {
         let id = text(a, "id");
+        if let Some(v) = local::call(self.own_lists.as_ref(), cmd, a) {
+            if cmd != "playlist" {
+                self.inner.lock().unwrap().pages.remove("library");
+            }
+            return v;
+        }
         match cmd {
             "auth_status" => self.auth_status(),
             "login" => self.login(text(a, "cookies")),
@@ -296,19 +309,30 @@ impl Lunar {
                 }
             }),
             "playlists_mine" => match self.client() {
-                None => fail(LOGIN_NEEDED),
+                None => json!({ "ok": true, "items": self.local_cards(None) }),
                 Some(c) => match self.rt.block_on(c.fetch_my_playlists()) {
-                    Ok(items) => json!({ "ok": true, "items": items }),
+                    Ok(items) => {
+                        let all = [self.local_cards(None), items].concat();
+                        json!({ "ok": true, "items": all })
+                    }
                     Err(e) => fail(e),
                 },
             },
-            "playlists_for" => match self.client() {
-                None => fail(LOGIN_NEEDED),
-                Some(c) => match self.rt.block_on(c.fetch_playlists_for(&video_ids(a))) {
-                    Ok(items) => json!({ "ok": true, "items": items }),
-                    Err(e) => fail(e),
-                },
-            },
+            "playlists_for" => {
+                let ids = video_ids(a);
+                let here = self.local_cards(Some(&ids));
+                match self.client().map(|c| self.rt.block_on(c.fetch_playlists_for(&ids))) {
+                    None => json!({ "ok": true, "items": here }),
+                    // Without any the caller goes by the library, which has those here, too.
+                    Some(Ok(items)) if items.is_empty() => json!({ "ok": true, "items": [] }),
+                    Some(Ok(items)) => {
+                        let all = [here, items].concat();
+                        json!({ "ok": true, "items": all })
+                    }
+                    Some(Err(e)) => fail(e),
+                }
+            }
+            "playlists_here" => json!({ "ok": true, "items": self.local_cards(None) }),
             "playlist_create" => self.create(a),
             "playlist_add" | "playlist_remove" => {
                 let ids = video_ids(a);
@@ -811,16 +835,22 @@ impl Lunar {
         if let Some(v) = self.kept_page("library", fresh) {
             return v;
         }
+        let here = self.local_cards(None);
+        let show = |items: Vec<Value>, subtitle: &str| {
+            page(json!({ "title": "ライブラリ", "kind": "library", "subtitle": subtitle,
+                "sections": [{ "title": "", "items": items }] }))
+        };
         let Some(c) = self.client() else {
+            if !here.is_empty() {
+                return show(here, "");
+            }
             let mut v = fail("設定画面の「YouTube Music ログイン」からログインしてください");
             v["needsLogin"] = json!(true);
             return v;
         };
         match c.fetch_library_landing().await {
             Ok((items, account)) => {
-                let v = page(json!({ "title": "ライブラリ", "kind": "library",
-                    "subtitle": account.unwrap_or_else(|| "認証済み".to_string()),
-                    "sections": [{ "title": "", "items": items }] }));
+                let v = show([here, items].concat(), account.as_deref().unwrap_or("認証済み"));
                 let kept = (Instant::now(), v.clone());
                 self.inner.lock().unwrap().pages.insert("library", kept);
                 v
@@ -903,7 +933,8 @@ impl Lunar {
 
     /// The songs that follow: the list's own, or a radio grown from the song.
     async fn up_next(&self, id: &str, list: Option<&str>) -> Value {
-        let list = list.filter(|s| !s.is_empty());
+        // YouTube Music does not know the playlists of this phone, and is not told of them.
+        let list = list.filter(|s| !s.is_empty() && !is_local_list(s));
         let own = match self.client() {
             Some(c) => c.fetch_up_next(id, list).await.unwrap_or_default(),
             None => Vec::new(),

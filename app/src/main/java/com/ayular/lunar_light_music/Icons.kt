@@ -48,6 +48,8 @@ object Icons {
     val seekBack = icon("M11 18V6l-8.5 6 8.5 6Zm.5-6 8.5 6V6l-8.5 6Z")
     val seekAhead = icon("M4 18l8.5-6L4 6v12Zm9-12v12l8.5-6L13 6Z")
     val dots = icon(circle(12f, 5f, 2f) + circle(12f, 12f, 2f) + circle(12f, 19f, 2f))
+    val device = listOf(IconPart("M8.2 2.8h7.6a2 2 0 0 1 2 2v14.4a2 2 0 0 1-2 2H8.2a2 2 0 0 1-2-2V4.8a2 2 0 0 1 2-2ZM10.6 18h2.8", stroke = true))
+    val cloud = listOf(IconPart("M7 18.5a4.3 4.3 0 0 1-.6-8.55 5.8 5.8 0 0 1 11.2 1.1A3.75 3.75 0 0 1 17.2 18.5z", stroke = true))
     val handle = icon("M4 7h16v2H4V7Zm0 4h16v2H4v-2Zm0 4h16v2H4v-2Z")
     val home = icon("M12 3 2 12h3v8h6v-6h2v6h6v-8h3L12 3Z")
     val search = icon("M10.5 3a7.5 7.5 0 1 0 4.6 13.5l4.2 4.2 1.7-1.7-4.2-4.2A7.5 7.5 0 0 0 10.5 3Zm0 2.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z")

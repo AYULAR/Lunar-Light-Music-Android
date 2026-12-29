@@ -88,13 +88,15 @@ class SavesTest {
     @Test fun stoppedMidway() { val s = saves(); s.keep(list("playlist", "PL1", "a", "b"), "PL1"); s.settle(); var n = 0; assertTrue(s.run({ ++n > 6 })); assertNull(s.file("b")); assertFalse(s.running); assertFalse(s.run(never)); assertEquals(2, s.done.size) }
 
     @Test fun catalogWithoutConnection() = runBlocking { val s = saves(); val answers = HashMap<String, String>(); var calls = 0
-        val c = RemoteCatalog({ cmd, _ -> calls++; if (down) throw IOException("x"); JSONObject(answers[cmd] ?: "{ok:false,error:'x'}") }, s) { down }
+        val c = RemoteCatalog({ cmd, _ -> if (cmd != "playlists_here") { calls++; if (down) throw IOException("x") }; JSONObject(answers[cmd] ?: "{ok:false,error:'x'}") }, s) { down }
         fun answer(vararg l: String) { answers["playlist"] = JSONObject().put("ok", true).put("page", listJson("playlist", "PL1", *l)).toString() }
         answer("a", "b"); val p = c.page("playlist", "PL1", null); s.settle(); assertTrue("only looked at", s.all.isEmpty())
         s.keep(p, "PL1", p.whole); s.settle(); s.run(never)
         answer("b", "c"); c.page("playlist", "PL1", null); s.settle(); assertEquals("follows the list", listOf("b", "c"), s.all[0].ids); assertNull(s.file("a")); assertTrue(s.waiting()); s.run(never)
         down = true; calls = 0; val off = c.page("playlist", "VLPL1", null); assertTrue(off.local); assertEquals(listOf("b", "c"), off.sections[0].items.map { it.id }); assertEquals("PL1", off.sections[0].items[0].track!!.known("playlistId"))
         assertEquals(listOf("PL1"), c.page("library", "", null).sections[0].items.map { it.id }); assertEquals("no waiting", 0, calls)
+        // The playlists that are only on the phone need no connection either, and come first.
+        answers["playlists_here"] = "{ok:true,items:[{kind:'playlist',id:'LOCAL_1',title:'x'}]}"; assertEquals(listOf(listOf("LOCAL_1"), listOf("PL1")), c.page("library", "", null).sections.map { x -> x.items.map { it.id } }); assertEquals(0, calls)
         try { c.page("album", "MP9", null); fail() } catch (e: IOException) { }
         down = false; answers["library"] = "{ok:false,needsLogin:true,error:'x'}"; assertTrue(c.page("library", "", null).local) }
 

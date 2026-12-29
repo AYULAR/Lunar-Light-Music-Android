@@ -89,7 +89,7 @@ class Settings(saved: String? = null) {
             "toastEnabled" to false, "notifyNextUp" to true, "autoContinue" to true, "startView" to "home", "showSplash" to false, "theme" to "dark", "reduceMotion" to false, "blurStrength" to 100f, "blurOpacity" to 100f, "highRefreshRate" to false,
             "lowPowerMode" to false, "playbackRate" to 1f, "pitchSemitones" to 0f, "pitchPreserveFormant" to false, "preferredCodec" to "auto", "mobileDataSaver" to false, "showUnofficialNote" to true, "showAmbientClock" to true, "lyricsAutoScroll" to true, "lyricsOffsets" to "{}", "lyricsFontSize" to 15f, "accentColor" to "",
             "audioCacheMaxMb" to "512", "saveWifiOnly" to true, "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
-            "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "autoUpdate" to true, "playlistsLately" to "",
+            "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "autoUpdate" to true, "playlistsLately" to "", "newPlaylistHere" to false,
             "aiSongs" to "pass", "passedArtists" to emptyList<String>(), "keptSongs" to emptyList<String>(),
         )
     }

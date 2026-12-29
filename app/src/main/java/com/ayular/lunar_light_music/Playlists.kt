@@ -221,7 +221,7 @@ fun PlayerModel.refile(songs: List<Track>, into: List<Pick>, out: List<Pick>) { 
     var why: String? = null; val done = ArrayList<Pick>(); val left = ArrayList<Pick>()
     for (p in into + out) {
         val add = p in into; val a = account
-        val bad = if (a != null) a.edit(if (add) "playlist_add" else "playlist_remove", "id" to p.id, "videoIds" to ids) else {
+        val bad = if (a != null) a.edit(if (add) "playlist_add" else "playlist_remove", "id" to p.id, "videoIds" to ids, "songs" to songs.mapNotNull { it.info }) else {
             val i = playlists.indexOfFirst { it.id == p.id }
             if (i >= 0) playlists[i] = playlists[i].let { Playlist(it.id, it.title, it.description, it.privacy, if (add) it.songs + songs.filter { t -> it.songs.none { s -> s.id == t.id } } else it.songs.filter { s -> s.id !in ids }) }
             null }
@@ -257,7 +257,7 @@ fun PlaylistPicker(m: PlayerModel, songs: List<Track>, behind: GraphicsLayer, to
                 Row(Modifier.fillMaxWidth().cssTapScroll("pick-${p.id}", touch, rememberTap { want[p.id] = !on(p) }).semantics { contentDescription = p.title; selected = ticked }
                     .drawBehind { if (hover) drawRoundRect(if (pal.light) ink(.07f) else white(.10f), cornerRadius = CornerRadius(12.dp.toPx())) }.padding(horizontal = 10.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Art("list-${p.id}", p.face, 44.dp, 44.dp, 8.dp, bg = white(.08f))
-                    Column(Modifier.weight(1f)) { CssText(p.title, 14f, pal.text); val sub = if (p.has == true) "追加済み" else p.sub; if (sub.isNotEmpty()) CssText(sub, 12f, pal.sub, Modifier.padding(top = 2.dp)) }
+                    Column(Modifier.weight(1f)) { CssText(p.title, 14f, pal.text); val sub = if (p.has != true) p.sub else if (isHere(p.id)) "$HERE • 追加済み" else "追加済み"; if (sub.isNotEmpty()) CssText(sub, 12f, pal.sub, Modifier.padding(top = 2.dp)) }
                     Tick(ticked, accent)
                 }
             } }

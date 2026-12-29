@@ -54,6 +54,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -157,22 +158,47 @@ fun PlaylistCreate(m: PlayerModel, songs: List<Track>, behind: GraphicsLayer, to
     val pal = LocalPalette.current; val accent = m.accent
     var name by remember { mutableStateOf("") }; var about by remember { mutableStateOf("") }; var privacy by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
+    val online = m.account?.signedIn != false; var here by remember { mutableStateOf(m.account != null && (!online || m.set.on("newPlaylistHere"))) }
     val select = remember { SelectState() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(30); runCatching { focus.requestFocus() } }
-    fun create() { val n = name.trim(); if (n.isEmpty()) error = "名前を入力してください" else { onClose(); m.createPlaylist(n, about.trim(), PRIVACY[privacy].first, songs.firstOrNull(), songs) } }
+    fun create() { val n = name.trim(); if (n.isEmpty()) error = "名前を入力してください" else { onClose(); m.createPlaylist(n, about.trim(), PRIVACY[privacy].first, songs.firstOrNull(), songs, here) } }
     Box(Modifier.fillMaxSize()) {
         Window("新しいプレイリスト", behind, touch, onClose) {
             CssText("名前", 12.5f, pal.sub, Modifier.padding(bottom = 5.dp))
             Field(name, { name = it }, "プレイリスト名", accent, Modifier.fillMaxWidth().height(37.9.dp).focusRequester(focus), action = ImeAction.Done) { create() }
             CssText("説明", 12.5f, pal.sub, Modifier.padding(top = 10.dp, bottom = 5.dp))
             Field(about, { about = it }, "説明（任意・プレイリストページに表示されます）", accent, Modifier.fillMaxWidth().height(64.dp), lines = 20)
-            CssText("公開設定", 12.5f, pal.sub, Modifier.padding(top = 13.8.dp, bottom = 5.dp))
-            SelectBox("privacy", "公開設定", PRIVACY.map { it.second }, privacy, select, touch, accent) { privacy = it }
+            if (m.account != null) {
+                CssText("保存先", 12.5f, pal.sub, Modifier.padding(top = 13.8.dp, bottom = 5.dp))
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                    PlaceTile("YouTube Music", if (online) "どの端末でも聴ける" else "ログインが必要", Icons.cloud, !here, online, accent, touch, Modifier.weight(1f)) { here = false; m.set.put("newPlaylistHere" to false) }
+                    PlaceTile(HERE, "ログインなしで使える", Icons.device, here, true, accent, touch, Modifier.weight(1f)) { here = true; if (online) m.set.put("newPlaylistHere" to true) }
+                }
+            }
+            // As high as the choice it stands in for, so that the window keeps its size.
+            if (here) Box(Modifier.padding(top = 13.8.dp).fillMaxWidth().heightIn(min = 54.dp)) { CssText("YouTube Musicには何も送りません。ほかの端末には出ず、アプリを消すと一緒に消えます。", 12.5f, pal.sub, maxLines = 4, lineHeight = 1.5f) }
+            else {
+                CssText("公開設定", 12.5f, pal.sub, Modifier.padding(top = 13.8.dp, bottom = 5.dp))
+                SelectBox("privacy", "公開設定", PRIVACY.map { it.second }, privacy, select, touch, accent) { privacy = it }
+            }
             Box(Modifier.padding(vertical = 0.dp).padding(top = 22.5.dp, bottom = 12.5.dp).height(18.dp)) { CssText(error, 12.5f, if (pal.light) Color(0xFFB91C1C) else Color(0xFFFF9A9A)) }
             Buttons { ModalButton("キャンセル", 0, accent, touch, onClose); ModalButton("作成", 1, accent, touch) { create() } }
         }
         SelectMenu(select, touch, accent)
+    }
+}
+
+/** One of the two places a new playlist can be in. */
+@Composable
+private fun PlaceTile(text: String, sub: String, icon: List<IconPart>, on: Boolean, enabled: Boolean, accent: Color, touch: Touch, mod: Modifier, onTap: () -> Unit) {
+    val pal = LocalPalette.current
+    Column(mod.graphicsLayer { alpha = if (enabled) 1f else .45f }.then(if (enabled) Modifier.cssTapScroll("place-$text", touch, rememberTap(onTap)) else Modifier).semantics { contentDescription = text; selected = on }
+        .cssBox(13.dp, if (on) accent.copy(alpha = .28f) else if (pal.light) ink(.05f) else white(.08f), if (on) pal.readable(accent) else pal.line).padding(horizontal = 12.dp, vertical = 11.dp)) {
+        Icon(icon, 20.dp, if (on) pal.readable(accent) else pal.sub)
+        // Latin and Japanese lines differ in height; the two tiles must not.
+        Box(Modifier.padding(top = 6.dp).height(20.dp), Alignment.CenterStart) { CssText(text, 13.5f, pal.text, weight = 600) }
+        Box(Modifier.height(18.dp), Alignment.CenterStart) { CssText(sub, 11.5f, pal.sub) }
     }
 }
 

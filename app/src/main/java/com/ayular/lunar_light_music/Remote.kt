@@ -138,10 +138,12 @@ class RemoteCatalog(private val net: Net, private val saves: Saves? = null, priv
     /** What was saved stands in for what cannot be had now; and what can be had brings the saved list up to date. */
     override suspend fun page(kind: String, id: String, from: Item?): Page {
         val list = kind == "playlist" || kind == "album"
-        suspend fun own(): Page? = if (list) saves?.page(kind, id)?.let { pageOf(it).here() } else if (kind == "library") saves?.all?.map { it.item }?.takeIf { it.isNotEmpty() }?.let { Page(kind, "ライブラリ", sections = listOf(Section("保存した曲とリスト", it)), local = true) } else null
+        if (kind == "playlist" && isHere(id)) return asked(kind, id, from).also { saves?.keep(it, id, true, false) }
+        suspend fun own(): Page? = if (list) saves?.page(kind, id)?.let { pageOf(it).here() } else if (kind == "library") listOf(Section("この端末だけのプレイリスト", here()), Section("保存した曲とリスト", saves?.all?.map { it.item }.orEmpty())).filter { it.items.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { Page(kind, "ライブラリ", sections = it, local = true) } else null
         if (offline()) own()?.let { return it }
         return try { asked(kind, id, from).also { if (list && it.more == null) saves?.keep(it, id, it.whole, false) } } catch (e: IOException) { own() ?: throw e }
     }
+    private suspend fun here() = try { net.ask("playlists_here").optJSONArray("items").all().map(::itemOf) } catch (_: IOException) { emptyList() }
     private suspend fun asked(kind: String, id: String, from: Item?): Page = when (kind) {
         "stats", "settings" -> Page(kind, if (kind == "stats") "統計" else "設定")
         // An album is looked up along with what the tapped card already said about it.
@@ -287,6 +289,9 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
     } }
     suspend fun clearStats() { net.ask("stats_clear") }
 }
+/** A playlist that is only on this phone. */
+fun isHere(id: String) = id.startsWith("LOCAL_")
+const val HERE = "この端末だけ"
 /** As barePlId in utils.js: the id without what opens it as a page. */
 fun bare(id: String) = if (id.startsWith("VL")) id.drop(2) else id
 

@@ -382,9 +382,9 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                                 else buildList { if (i.kind == "playlist") { add("再生" to { m.withPlaylist(i, "play") }); add("シャッフル再生" to { m.withPlaylist(i, "mix") }); add("次に再生" to { m.withPlaylist(i, "next") }); add("キューに追加" to { m.withPlaylist(i, "queue") }) }
                                     add((when (i.kind) { "artist" -> "アーティストへ移動"; "album" -> "アルバムへ移動"; else -> "プレイリストを開く" }) to { nav.open(i) })
                                     if (i.kind == "artist") addAll(m.pass.action(i.title))
-                                    if (m.account != null && i.kind == "playlist") add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
+                                    if (m.account != null && i.kind == "playlist" && !isHere(i.id)) add((if (m.account!!.owns(i.id)) "ライブラリから削除" else "ライブラリに追加") to { m.keepPlaylist(i) })
                                     addAll(saveActions(m, nav, i))
-                                    add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
+                                    if (!isHere(i.id)) add("共有" to { if (i.info == null) m.notYet("共有") else onShare(i.title, "https://music.youtube.com/" + when (i.kind) { "playlist" -> "playlist?list=${bare(i.id)}"; "album" -> "browse/${i.id}"; else -> "channel/${i.id}" }) }) }
                             },
                             { i -> i.track?.let(m::playNext) }, { i -> i.track?.let(m::enqueue) }, { sheet = it }, seen = nav::seen) }
                         CompositionLocalProvider(LocalBars provides bars) { BrowsePage(m, nav, met, touch, acts, { adding = emptyList(); modal = "create" }, {

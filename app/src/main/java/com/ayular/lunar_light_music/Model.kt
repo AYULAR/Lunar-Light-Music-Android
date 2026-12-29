@@ -222,7 +222,7 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     /** Something in the account; `then` once it is done. */
     private fun change(a: Account, cmd: String, vararg args: Pair<String, Any?>, bad: String, failed: () -> Unit = {}, then: () -> Unit) = a.change(cmd, *args) { why -> if (why == null) { then(); onPlaylists() } else { failed(); told(bad, why, null) } }
     fun addToPlaylist(p: Playlist, t: Track) {
-        account?.let { a -> return change(a, "playlist_add", "id" to p.id, "videoIds" to listOf(t.id), bad = "追加できませんでした") { told("プレイリストに追加しました", "${t.title} → ${p.title}", t); onListChanged(p.id) } }
+        account?.let { a -> return change(a, "playlist_add", "id" to p.id, "videoIds" to listOf(t.id), "songs" to listOfNotNull(t.info), bad = "追加できませんでした") { told("プレイリストに追加しました", "${t.title} → ${p.title}", t); onListChanged(p.id) } }
         val i = playlists.indexOf(p); if (i < 0) return
         playlists[i] = Playlist(p.id, p.title, p.description, p.privacy, p.songs + t)
         onPlaylists(); showToast(ToastInfo("プレイリストに追加しました", "${t.title} → ${p.title}", covers.cached(t)?.thumb, false))
@@ -276,8 +276,9 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
         if (playlists.remove(p)) { onPlaylists(); showToast(ToastInfo("プレイリストを削除しました", p.title, null, false)) } }
     /** Into the library, or out of it. */
     fun keepPlaylist(i: Item) { account?.let { a -> val on = !a.owns(i.id); change(a, "playlist_keep", "id" to i.id, "keep" to on, bad = "変更できませんでした") { told(if (on) "ライブラリに追加しました" else "ライブラリから削除しました", i.title, null) } } }
-    fun createPlaylist(title: String, description: String, privacy: String, t: Track?, songs: List<Track> = listOfNotNull(t)) {
-        account?.let { a -> return change(a, "playlist_create", "title" to title, "description" to description, "privacy" to privacy, "videoIds" to songs.map { it.id }, bad = "作成できませんでした") { told("プレイリストを作成しました", title, t) } }
+    /** `here`: only on this phone. */
+    fun createPlaylist(title: String, description: String, privacy: String, t: Track?, songs: List<Track> = listOfNotNull(t), here: Boolean = false) {
+        account?.let { a -> return change(a, "playlist_create", "title" to title, "description" to description, "privacy" to privacy, "videoIds" to songs.map { it.id }, "local" to here, "songs" to songs.mapNotNull { it.info }, bad = "作成できませんでした") { told("プレイリストを作成しました", title, t) } }
         playlists.add(Playlist("PL${System.currentTimeMillis()}", title, description, privacy, songs))
         onPlaylists(); showToast(ToastInfo("プレイリストを作成しました", title, t?.let { covers.cached(it)?.thumb }, false))
     }

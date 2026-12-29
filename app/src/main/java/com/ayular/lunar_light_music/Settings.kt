@@ -1,5 +1,6 @@
 package com.ayular.lunar_light_music
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -88,7 +89,7 @@ class Settings(saved: String? = null) {
             "toastEnabled" to false, "notifyNextUp" to true, "autoContinue" to true, "startView" to "home", "showSplash" to false, "theme" to "dark", "reduceMotion" to false, "blurStrength" to 100f, "blurOpacity" to 100f, "highRefreshRate" to false,
             "lowPowerMode" to false, "playbackRate" to 1f, "pitchSemitones" to 0f, "pitchPreserveFormant" to false, "preferredCodec" to "auto", "mobileDataSaver" to false, "showUnofficialNote" to true, "showAmbientClock" to true, "lyricsAutoScroll" to true, "lyricsOffsets" to "{}", "lyricsFontSize" to 15f, "accentColor" to "",
             "audioCacheMaxMb" to "512", "saveWifiOnly" to true, "recordYtmHistory" to true, "resumePlayback" to true, "recordSearchHistory" to true, "showRecentPlays" to true,
-            "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "playlistsLately" to "",
+            "sponsorBlock" to false, "sponsorBlockCategories" to listOf("music_offtopic", "sponsor", "intro", "outro"), "lastfmEnabled" to false, "autoCheckUpdates" to true, "updateNotify" to true, "autoUpdate" to true, "playlistsLately" to "",
         )
     }
 }
@@ -454,14 +455,19 @@ private fun Group(ui: SettingsUi, i: Int, onLicenses: () -> Unit) = with(ui) { w
     }
     else -> {
         row("現在のバージョン", lineOf(12.5f, "v")) { label("v${BuildConfig.VERSION_NAME}") }
-        toggle("更新を自動確認", "autoCheckUpdates", idle = m.account == null); toggle("アップデート通知", "updateNotify", idle = m.account == null)
-        val a = m.account; val info = a?.updateInfo
-        val said = when (a?.update) { "checking" -> "確認中..."; "available" -> "v${info!!.optString("version")} が利用可能"; "not-available" -> "最新です"; "error" -> "エラー" + info!!.optString("message").let { if (it.isEmpty()) "" else ": $it" }; else -> "未確認" }
+        val u = m.updates; val r = u?.newer
+        toggle("更新を自動確認", "autoCheckUpdates", idle = u == null); toggle("アップデート通知", "updateNotify", idle = u == null)
+        toggle("自動で更新", "autoUpdate", idle = u == null)
+        note(if (Build.VERSION.SDK_INT >= 31) "Wi-Fiの時に裏でダウンロードし、スマホを使っていない間に入れます。再生中は入れません。" else "Wi-Fiの時に裏でダウンロードします。入れる時は確認が出ます。", 2)
+        val said = when (u?.state) { null, Updates.State.Unknown -> "未確認"; Updates.State.Checking -> "確認中..."; Updates.State.None -> "最新です"
+            Updates.State.Found -> "v${u.release!!.version} に更新できます（${megas(u.release!!.size)}）"; Updates.State.Fetching -> "v${u.release!!.version} をダウンロード中 ${pct(u.progress)}"; Updates.State.Ready -> "v${u.release!!.version} に更新できます（ダウンロード済み）"
+            Updates.State.Installing -> "v${u.release!!.version} に更新しています。終わるとアプリが閉じます。"; Updates.State.Failed -> "エラー: ${u.error}" }
         if (said.length > 6) row("アップデート確認", 2 * lineOf(12.5f)) { CssText(said, 12.5f, LocalPalette.current.sub, maxLines = 2, lineHeight = ratioOf(12.5f)) }
         chips(if (said.length > 6) "操作" else "アップデート確認") {
             if (said.length <= 6) label(said, Modifier.width(66.dp))
-            chip("今すぐ確認", false) { if (a == null) m.notYet("アップデート確認") else a.checkUpdate() }
-            if (a?.update == "available" || a?.update == "error") chip("GitHub Releases を開く", false) { m.onOpen(info!!.optString("url").ifEmpty { "https://github.com/AYULAR/Lunar-Light-Music-Android/releases/latest" }) }
+            if (r != null && u.state in setOf(Updates.State.Found, Updates.State.Ready, Updates.State.Failed)) chip("更新", true) { u.update() }
+            chip("今すぐ確認", false) { if (u == null) m.notYet("アップデート確認") else u.check(true) }
+            if (r != null) chip("変更点を見る", false) { m.onOpen(r.page) } else if (u?.state == Updates.State.Failed) chip("GitHub Releases を開く", false) { m.onOpen(Release.LATEST) }
         }
         note("YouTube Musicの非公式クライアントです。GoogleおよびYouTubeとは関係ありません。アプリ（APK）はGPL-3.0、AYULARが書いたソースコードはMITライセンスで公開しています。", 4)
         chips("ソースコードとライセンス") { chip("GitHubを開く", false) { m.onOpen("https://github.com/AYULAR/Lunar-Light-Music-Android") }; chip("ライセンスを表示", false, onLicenses) }

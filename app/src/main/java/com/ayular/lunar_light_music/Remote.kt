@@ -276,18 +276,12 @@ class Account(private val scope: CoroutineScope, private val net: Net) {
         LastTime(trackOf(t), o.optDouble("at", 0.0), o.optJSONArray("queue").all().map(::trackOf), o.optInt("index", -1), o.str("list"), o.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == o.str("repeat") } ?: Repeat.Off)
     } } } catch (_: IOException) { null }
 
-    // ---- Last.fm and newer versions ----
+    // ---- Last.fm ----
     var lastfm by mutableStateOf<JSONObject?>(null); private set
     var lastfmNote by mutableStateOf(""); private set
     fun lastfm(cmd: String = "status", vararg args: Pair<String, Any?>, then: (JSONObject) -> Unit = {}) { scope.launch {
         try { val o = net.ask("lastfm_$cmd", *args); lastfmNote = ""; then(o) } catch (e: IOException) { lastfmNote = "エラー: ${e.message}" }
         runCatching { lastfm = net.ask("lastfm_status") }
-    } }
-    /** "available", "not-available", "error", "checking", or nothing yet. */
-    var update by mutableStateOf(""); private set
-    var updateInfo by mutableStateOf(JSONObject()); private set
-    fun checkUpdate(found: (String) -> Unit = {}) { if (update == "checking") return; update = "checking"; scope.launch {
-        try { val o = net.ask("update_check", "version" to BuildConfig.VERSION_NAME); updateInfo = o; update = o.str("status"); if (update == "available") found(o.str("version")) } catch (e: IOException) { updateInfo = JSONObject().put("message", e.message); update = "error" }
     } }
     suspend fun clearStats() { net.ask("stats_clear") }
 }

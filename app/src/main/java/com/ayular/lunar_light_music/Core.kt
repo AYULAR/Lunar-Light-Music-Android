@@ -44,7 +44,12 @@ class Core private constructor(app: Context, intent: Intent) {
             model.onOpen = { u -> if (u.startsWith("https://")) runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
             // The first song then need not wait for the connection to be made ready.
             scope.launch { if (!offline(app)) runCatching { net.call("warm_up", org.json.JSONObject()) } }
-            if (set.on("autoCheckUpdates")) scope.launch { kotlinx.coroutines.delay(3000); a.checkUpdate { v -> if (set.on("updateNotify")) model.showToast(ToastInfo("新しいバージョン v$v が利用可能です", "設定 → アップデートから開けます", null, false)) } }
+            if (BuildConfig.UPDATE_FEED.isNotEmpty()) model.updates = Updates(scope, PhoneUpdates(app), set, prefs).also { u ->
+                u.playing = { model.playing }
+                u.tell = { r -> model.showToast(ToastInfo("v${r.version} に更新できます", if (u.costs) "モバイル通信で${megas(r.size)}を使います" else "設定からも更新できます", null, false, act = "更新") { model.dismissToast(); u.update() }) }
+                val keep = set.onSave; set.onSave = { keep(it); u.settle() }
+                if (set.on("autoCheckUpdates") || prefs.contains("updateAsked")) scope.launch { kotlinx.coroutines.delay(3000); u.check() }
+            }
             model.syncLogin = { LoginActivity.cookies().let { c -> LoginActivity.signedIn(c).also { if (it) a.login(c) } } }
         }
         if (demo) prefs.getString("playlists", null)?.let { json ->
@@ -95,6 +100,8 @@ class Core private constructor(app: Context, intent: Intent) {
 
     companion object {
         private var one: Core? = null
+        /** The one that is there already. */
+        val now get() = one
         fun of(c: Context, i: Intent) = one ?: Core(c.applicationContext, i).also { one = it }
     }
 }

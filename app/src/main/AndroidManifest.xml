@@ -10,11 +10,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Songs go on being saved when the app is left. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <!-- New versions of this app, when the user allows it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="${appLabel}"
         android:allowBackup="true"
+        android:usesCleartextTraffic="${localFeed}"
         android:dataExtractionRules="@xml/data_extraction"
         android:fullBackupContent="@xml/full_backup"
         android:theme="@style/Theme.Lunar">
@@ -56,6 +60,10 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/cards" />
         </provider>
         <service android:name=".SaveJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".UpdateJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".UpdateAnswer" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
         <activity android:name=".LoginActivity" android:theme="@style/Theme.Lunar.Dark" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
     </application>
 </manifest>

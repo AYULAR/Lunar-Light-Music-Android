@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -297,6 +298,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     val touch = remember { Touch() }
     var menu by remember { mutableStateOf(false) }
     var modal by remember { mutableStateOf("") }
+    val asking by remember { derivedStateOf { m.updates?.ask?.isNotEmpty() == true } }
     val panel = remember { PanelState(scope) { m.viz.covered = it; if (!it) m.showProgress(true) } }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val scroll = rememberScrollState()
@@ -309,7 +311,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     val app = LocalContext.current.applicationContext
     val nav = browse ?: remember { Browse(scope, DemoCatalog(app, m)) { it ?: emptyList() } }
     val searchFocus = remember { FocusRequester() }; var searching by remember { mutableStateOf(false) }
-    val bars = remember { BarsAbove(barsHost, { !m.visible || motion.expanded && motion.pageA <= 0f }, { misty || searching || motion.expanded || menu || modal.isNotEmpty() || sheet != null || panel.shown || m.toast != null || m.nextUp != null }) { motion.miniTop } }
+    val bars = remember { BarsAbove(barsHost, { !m.visible || motion.expanded && motion.pageA <= 0f }, { misty || searching || motion.expanded || menu || asking || modal.isNotEmpty() || sheet != null || panel.shown || m.toast != null || m.nextUp != null }) { motion.miniTop } }
     // Surfaces above the window only show while nothing is touched or covers the page.
     LaunchedEffect(m.asked) { m.asked?.let { (player, _) -> panel.close(); menu = false; if (player != motion.expanded) { if (player) motion.open() else motion.close() } } }
     LaunchedEffect(Unit) { snapshotFlow { bars.touches }.collectLatest { delay(1500); if (!bars.down) bars.kept = true } }
@@ -330,8 +332,8 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
         if (menu && !menuKey) { menu = false; key != null } else false
     }
     LaunchedEffect(Unit) { if (startExpanded) { motion.open() } }
-    BackHandler(enabled = modal.isNotEmpty() || sheet != null || menu || panel.kind.isNotEmpty() || motion.expanded || searching || nav.canBack) {
-        if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else if (nav.place.kind == "playlist" && nav.sift().busy) { focus.clearFocus(); nav.sift().leave() } else nav.back()
+    BackHandler(enabled = asking || modal.isNotEmpty() || sheet != null || menu || panel.kind.isNotEmpty() || motion.expanded || searching || nav.canBack) {
+        if (asking) m.updates!!.ask = "" else if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else if (nav.place.kind == "playlist" && nav.sift().busy) { focus.clearFocus(); nav.sift().leave() } else nav.back()
     }
 
     CompositionLocalProvider(LocalPalette provides pal, LocalAccent provides m.accent, LocalLook provides m.look) {
@@ -359,7 +361,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             val floating = menu || m.toast != null || m.nextUp != null || panel.shown || searching
 
             Box(Modifier.fillMaxSize().drawWithContent {
-                if (modal.isNotEmpty() || sheet != null) { everything.record { this@drawWithContent.drawContent() }; drawLayer(everything) } else drawContent()
+                if (asking || modal.isNotEmpty() || sheet != null) { everything.record { this@drawWithContent.drawContent() }; drawLayer(everything) } else drawContent()
             }) {
             Box(Modifier.fillMaxSize().drawWithContent {
                 if (floating) { behind.record { this@drawWithContent.drawContent() }; drawLayer(behind) } else drawContent()
@@ -418,6 +420,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             m.toast?.let { Toast(it, met, behind, motion.expanded, touch, if (nav.place.kind == "playlist" && nav.sift().chosen.isNotEmpty()) CHOOSE_BAR else 0.dp) { val track = it.isTrack; m.dismissToast(); if (track && !motion.expanded) motion.open() } }
             if (misty) Splash(light, m.accent) { misty = false; onSplash() }
             NextUpView(m, met, behind, motion.expanded)
+            if (asking) UpdateWindow(m, m.updates!!, everything, touch)
             when (modal) {
                 "" -> {}
                 "add" -> PlaylistPicker(m, adding, everything, touch, { modal = "create" }) { modal = "" }
@@ -665,7 +668,7 @@ private fun Toast(t: ToastInfo, met: Metrics, behind: GraphicsLayer, expanded: B
             .cssTap("toast", touch, null, rememberTap(onTap)).padding(start = 8.dp + hair, top = 8.dp + hair, bottom = 8.dp + hair, end = 14.dp + hair), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             if (t.art != null) Thumb(t.art, 38.dp, 10.dp, .07f) else if (t.track?.remote == true) Art(t.track.id, t.track.art, 38.dp, 38.dp, 10.dp, bg = white(.07f))
             Column(Modifier.weight(1f)) { CssText(t.title, 14f, pal.text, weight = 600); CssText(t.artist, 12f, pal.sub) }
-            t.undo?.let { f -> Box(Modifier.cssTapNear(6.dp, 8.dp, "toast-undo", touch, "元に戻す", rememberTap(f)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 13.dp, vertical = 7.dp)) { CssText("元に戻す", 12.5f, pal.readable(LocalAccent.current), weight = 600) } }
+            t.undo?.let { f -> Box(Modifier.cssTapNear(6.dp, 8.dp, "toast-undo", touch, t.act, rememberTap(f)).cssBox(99.dp, pal.glass, pal.line, white(.10f)).padding(horizontal = 13.dp, vertical = 7.dp)) { CssText(t.act, 12.5f, pal.readable(LocalAccent.current), weight = 600) } }
         }
     }
 }

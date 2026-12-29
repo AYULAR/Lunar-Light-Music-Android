@@ -6,11 +6,14 @@ plugins {
 }
 
 // One version for the app and the Rust part: [workspace.package] in Cargo.toml.
-val version = Regex("(?s)\\[workspace\\.package\\].*?\nversion = \"(\\d+)\\.(\\d+)\\.(\\d+)\"").find(providers.fileContents(rootProject.layout.projectDirectory.file("Cargo.toml")).asText.get())!!.groupValues.drop(1).map { it.toInt() }
+var version = Regex("(?s)\\[workspace\\.package\\].*?\nversion = \"(\\d+)\\.(\\d+)\\.(\\d+)\"").find(providers.fileContents(rootProject.layout.projectDirectory.file("Cargo.toml")).asText.get())!!.groupValues.drop(1).map { it.toInt() }
 // The key is kept outside the repository. Without it, release builds stay unsigned.
 val signing = Properties().apply { providers.environmentVariable("ANDROID_KEYSTORE_PROPERTIES").orNull?.let { file(it) }?.takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 // -Pbench: installs beside the real app, for measuring without touching its login and history.
 val bench = providers.gradleProperty("bench").isPresent
+// With -Pbench: -PupdateFeed=http://127.0.0.1:8123/ tries an update from this computer (scripts/try-update.sh), and -PasPatch=N calls the version x.y.N.
+val feed = providers.gradleProperty("updateFeed").orNull?.takeIf { bench }
+providers.gradleProperty("asPatch").orNull?.takeIf { bench }?.let { version = version.take(2) + it.toInt() }
 
 android {
     namespace = "com.ayular.lunar_light_music"
@@ -22,6 +25,9 @@ android {
         versionCode = version[0] * 1_000_000 + version[1] * 1000 + version[2]
         versionName = version.joinToString(".")
         if (bench) applicationIdSuffix = ".kotlin"
+        buildConfigField("String", "UPDATE_FEED", "\"" + (feed?.plus("latest.json") ?: if (bench) "" else "https://api.github.com/repos/AYULAR/Lunar-Light-Music-Android/releases/latest") + "\"")
+        buildConfigField("String", "UPDATE_FROM", "\"" + (feed ?: "https://github.com/AYULAR/Lunar-Light-Music-Android/releases/download/") + "\"")
+        manifestPlaceholders["localFeed"] = feed != null
         manifestPlaceholders["appLabel"] = if (bench) "Lunar Bench K" else "@string/app_name"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

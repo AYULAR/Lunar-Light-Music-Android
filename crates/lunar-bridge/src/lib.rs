@@ -16,7 +16,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use llm_api::lastfm::LastfmController;
-use llm_api::updater::{UpdateController, UpdateStatus};
 use llm_core::{
     is_valid_video_id, AppSettings, AudioSourceResolver, RepeatMode, SearchFilter, SearchGroups, StatsRange, StreamQuality,
     Track,
@@ -246,7 +245,6 @@ impl Lunar {
             "lastfm_start" => self.lastfm_start(),
             "lastfm_complete" => self.lastfm_complete(),
             "lastfm_disconnect" => self.lastfm_disconnect(),
-            "update_check" => self.update_check(text(a, "version")),
             "artist" => self.rt.block_on(self.artist(id)),
             "album" => self.rt.block_on(self.album(a)),
             "playlist" => self.rt.block_on(self.playlist(id)),
@@ -1065,25 +1063,6 @@ impl Lunar {
         self.listening.lock().unwrap().lastfm.disconnect();
         let _ = std::fs::remove_file(&self.lastfm_name);
         done(self.keep_secrets(|s| s.lastfm_session_key.clear()))
-    }
-
-    // ---- newer versions ----
-
-    fn update_check(&self, version: &str) -> Value {
-        let u = UpdateController::new(version.to_string());
-        u.check_now(self.rt.handle());
-        let from = Instant::now();
-        while u.state().status == UpdateStatus::Checking && from.elapsed() < Duration::from_secs(15) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let s = u.state();
-        let status = match s.status {
-            UpdateStatus::Available => "available",
-            UpdateStatus::NotAvailable => "not-available",
-            _ => "error",
-        };
-        json!({ "ok": true, "status": status, "version": s.available_version,
-            "url": u.release_page_url(), "message": s.message })
     }
 
     // ---- likes ----

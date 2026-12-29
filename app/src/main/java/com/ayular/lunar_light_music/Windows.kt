@@ -249,3 +249,13 @@ fun LyricsSearch(m: PlayerModel, t: Track, touch: Touch, onBack: () -> Unit) {
         }
     }
 }
+
+/** What has to be known before an update goes on. */
+@Composable
+fun UpdateWindow(m: PlayerModel, u: Updates, behind: GraphicsLayer, touch: Touch) {
+    val first = u.ask == "allow"; val close = { u.ask = "" }
+    Window(if (first) "はじめに許可が要ります" else "更新すると再生が止まります", behind, touch, close) {
+        CssText(if (first) "次の画面で「この提供元のアプリを許可」をオンにして、Lunarに戻ってください。続きから更新します。許可は1回だけです。" else "新しい版を入れる間、アプリが一度閉じます。開き直すと、止めた所から続けられます。", 13.5f, LocalPalette.current.sub, Modifier.padding(vertical = 6.dp).fillMaxWidth(), maxLines = 5, lineHeight = 1.6f)
+        Buttons { ModalButton("あとで", 0, m.accent, touch, close); ModalButton(if (first) "設定を開く" else "止めて更新", 1, m.accent, touch) { if (first) u.allow() else u.update(true) } }
+    }
+}

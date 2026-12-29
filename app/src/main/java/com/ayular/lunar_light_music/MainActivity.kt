@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
         if (window.attributes.preferredDisplayModeId != id) window.attributes = window.attributes.apply { preferredDisplayModeId = id }
     }
 
-    override fun onStart() { super.onStart(); model.visible = true; model.viz.setShown(shownBefore) }
+    override fun onStart() { super.onStart(); model.visible = true; model.updates?.back(); model.viz.setShown(shownBefore) }
     private var shownBefore = false
     override fun onStop() { super.onStop(); core.remember(); model.visible = false; shownBefore = model.expanded; model.viz.setShown(false) }
     override fun onDestroy() { core.rate = {}; super.onDestroy() }

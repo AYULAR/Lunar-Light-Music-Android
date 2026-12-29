@@ -39,7 +39,7 @@ class Track(val id: String, val title: String, val artist: String, val album: St
 class Playlist(val id: String, val title: String, val description: String, val privacy: String, val songs: List<Track>, val face: Picture? = null)
 
 enum class Repeat { Off, All, One }
-class ToastInfo(val title: String, val artist: String, val art: ImageBitmap?, val isTrack: Boolean, val track: Track? = null, val undo: (() -> Unit)? = null)
+class ToastInfo(val title: String, val artist: String, val art: ImageBitmap?, val isTrack: Boolean, val track: Track? = null, val act: String = "元に戻す", val undo: (() -> Unit)? = null)
 class NextUp(val title: String, val artist: String, val art: ImageBitmap?, val from: String)
 class AbLoop(val a: Double, val b: Double?)
 
@@ -143,6 +143,8 @@ class PlayerModel(val background: CoroutineScope, private val playback: Playback
     private var sleepJob: Job? = null
 
     var toast by mutableStateOf<ToastInfo?>(null); private set
+    /** Newer versions of the app; not for the made-up songs. */
+    var updates: Updates? by mutableStateOf(null)
     private var toastJob: Job? = null
     var nextUp by mutableStateOf<NextUp?>(null); private set
     var nextUpShown by mutableStateOf(false); private set

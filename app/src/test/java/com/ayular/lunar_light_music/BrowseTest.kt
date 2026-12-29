@@ -110,6 +110,9 @@ class BrowseTest {
         tap("すべて再生"); s.settle(1500); assertEquals(1, s.m.queue.size); assertEquals(p.songs[0].id, s.m.track!!.id)
         tap("メニュー ${p.songs[0].title}"); s.settle(); tap("プレイリストから削除"); s.settle(1500); rule.runOnIdle { s.m.finishRemoval() }; assertEquals(0, s.m.playlists.last().songs.size) }
 
+    @Test fun comesBackWithTheConnection() { val s = stage(); s.catalog.failing = true; tap("History"); s.settle(1500); assertNotNull(s.nav.error)
+        s.catalog.failing = false; rule.runOnIdle { s.nav.online() }; s.settle(1500); assertNull(s.nav.error); assertNotNull(s.nav.page)
+        val n = s.catalog.asked.size; rule.runOnIdle { s.nav.online() }; s.settle(500); assertEquals("nothing is missing", n, s.catalog.asked.size) }
     @Test fun failure() { val s = stage(); s.catalog.failing = true; tap("History"); s.settle(1500); rule.onNodeWithText("読み込みに失敗しました").fetchSemanticsNode()
         s.catalog.failing = false; rule.onNodeWithText("再試行").performTouchInput { click() }; s.settle(1500); assertNotNull(s.nav.page) }
 }

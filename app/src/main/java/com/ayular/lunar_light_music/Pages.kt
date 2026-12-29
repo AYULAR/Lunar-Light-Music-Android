@@ -155,7 +155,7 @@ fun Art(id: String, art: Picture?, width: Dp, height: Dp, radius: Dp, modifier: 
     val pal = LocalPalette.current
     val px = with(LocalDensity.current) { max(width.toPx(), height.toPx()).roundToInt() }
     var img by remember(id, px) { mutableStateOf(Thumbs.cached(id, px)) }
-    LaunchedEffect(id, px) { if (img == null && art != null) img = Thumbs.load(id, px, art) }
+    LaunchedEffect(id, px, Online.back) { if (art != null) for (wait in longArrayOf(0, 2000, 8000)) { if (img != null) break; delay(wait); img = Thumbs.load(id, px, art) } }
     val h = if (border) hair else 0.dp
     Box(modifier.size(width, height).cssBox(radius, bg, if (border) pal.line else Color.Transparent, shadows = shadows).padding(h).clip(RoundedCornerShape(max(0f, (radius - h).value).dp))) {
         img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Low) }

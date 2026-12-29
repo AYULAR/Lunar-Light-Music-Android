@@ -1,5 +1,6 @@
 mod album;
 mod artist;
+mod backings;
 pub mod cookies;
 mod covers;
 pub mod download;
@@ -970,6 +971,8 @@ impl AudioSourceResolver for RustyPipeResolver {
     }
 }
 
+pub use backings::Backing;
+pub use covers::SameSong;
 pub use lyrics_search::LyricsWanted;
 
 /// YouTube Music metadata & search client backed by `rustypipe`.

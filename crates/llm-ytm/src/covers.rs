@@ -6,6 +6,7 @@ use llm_core::Track;
 use rustypipe::model::TrackItem;
 use rustypipe::param::{Country, Language};
 
+use crate::backings::Backing;
 use crate::song_name::{is_cover, normalize, song_names};
 use crate::{convert_track, YtmClient};
 
@@ -61,11 +62,11 @@ const MAX_COVERS: usize = 30;
 
 /// One thing a search found.
 #[cfg_attr(test, derive(Clone))]
-struct Found {
-    track: Track,
-    views: u64,
+pub(crate) struct Found {
+    pub(crate) track: Track,
+    pub(crate) views: u64,
     /// From the catalogue of songs, not a video.
-    song: bool,
+    pub(crate) song: bool,
 }
 
 #[derive(Debug, Default)]
@@ -74,10 +75,14 @@ pub struct SameSong {
     pub name: String,
     /// `None` when it could not be told, or when it is the track itself.
     pub original: Option<Track>,
+    /// The track itself is the original, or by who made it.
+    pub is_original: bool,
     pub covers: Vec<Track>,
+    /// The song without its singing, the surest first.
+    pub backings: Vec<Backing>,
 }
 
-fn word_in(text: &str, word: &str) -> bool {
+pub(crate) fn word_in(text: &str, word: &str) -> bool {
     let latin = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     text.match_indices(word).any(|(i, _)| {
         !(latin(word.chars().next()) && latin(text[..i].chars().next_back()))
@@ -92,12 +97,12 @@ fn other_kind(title: &str, this: &str) -> bool {
     kinds.any(|w| *w != "remix" || !is_remix(this))
 }
 
-fn is_remix(title: &str) -> bool {
+pub(crate) fn is_remix(title: &str) -> bool {
     word_in(&title.to_lowercase(), "remix")
 }
 
 /// "Again" of "Night -Again-": what sets a version of a song apart.
-fn subtitle(title: &str) -> Option<String> {
+pub(crate) fn subtitle(title: &str) -> Option<String> {
     let c: Vec<char> = title.chars().collect();
     let dash = |i: usize| c[i] == '-';
     let word = |i: usize| c.get(i).is_some_and(|c| c.is_alphanumeric());
@@ -113,14 +118,14 @@ fn same_version(a: &str, b: &str) -> bool {
 }
 
 /// Same singer, also when one name carries more ("まふまふ" and "まふまふちゃんねる").
-fn same_singer(a: &str, b: &str) -> bool {
+pub(crate) fn same_singer(a: &str, b: &str) -> bool {
     let (a, b) = (normalize(a), normalize(b));
     let long = |s: &str| s.chars().count() >= 2;
     a == b || (long(&a) && b.contains(&a)) || (long(&b) && a.contains(&b))
 }
 
 /// Which of `names` the title goes by.
-fn name_in<'a>(title: &str, names: &'a [String]) -> Option<&'a String> {
+pub(crate) fn name_in<'a>(title: &str, names: &'a [String]) -> Option<&'a String> {
     let own: Vec<String> = song_names(title, "").iter().map(|n| normalize(n)).collect();
     names.iter().find(|n| own.contains(&normalize(n)))
 }
@@ -130,7 +135,7 @@ fn similar_length(a: Option<u64>, b: Option<u64>) -> bool {
     within(12, a, b)
 }
 
-fn within(percent: u64, a: Option<u64>, b: Option<u64>) -> bool {
+pub(crate) fn within(percent: u64, a: Option<u64>, b: Option<u64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) if a > 0 && b > 0 => a.abs_diff(b) * 100 <= a.max(b) * percent,
         _ => false,
@@ -138,7 +143,7 @@ fn within(percent: u64, a: Option<u64>, b: Option<u64>) -> bool {
 }
 
 /// The name without the ornaments around it, to search for.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let end = |c: char| !c.is_alphanumeric() && !"!！?？。…)）♡♥☆★".contains(c);
     let start = |c: char| !c.is_alphanumeric();
     name.trim_start_matches(start)
@@ -347,7 +352,7 @@ fn pick_covers(
 }
 
 impl YtmClient {
-    async fn found_songs(&self, query: String) -> Result<Vec<Found>, String> {
+    pub(crate) async fn found_songs(&self, query: String) -> Result<Vec<Found>, String> {
         let res = self
             .query()
             .lang(Language::Ja)
@@ -357,7 +362,7 @@ impl YtmClient {
         Ok(listed(res.map_err(|e| e.to_string())?.items.items, true))
     }
 
-    async fn found_videos(&self, query: String) -> Result<Vec<Found>, String> {
+    pub(crate) async fn found_videos(&self, query: String) -> Result<Vec<Found>, String> {
         let res = self
             .query()
             .lang(Language::Ja)
@@ -429,10 +434,27 @@ impl YtmClient {
             Some((t, name)) => (Some(t), name),
             None => (None, names[0].clone()),
         };
+        let is_original = original
+            .as_ref()
+            .is_some_and(|o| o.id == this.id || same_singer(&o.artists_display(), &singer));
+        let covers = pick_covers(found, &name, this, original.as_ref());
+        // Its maker may have uploaded it again in another length, or by another name of theirs.
+        let mut song = original.clone().unwrap_or_else(|| this.clone());
+        if is_original {
+            song.id = this.id.clone();
+            song.title = this.title.clone();
+            song.duration_secs = this.duration_secs;
+            song.artists.extend(this.artists.iter().cloned());
+            song.artists.dedup();
+        }
+        let original = original.filter(|_| !is_original);
+        // These are an extra: without them the others are still worth showing.
+        let backings = self.backings(&name, &song).await.unwrap_or_default();
         Ok(SameSong {
-            covers: pick_covers(found, &name, this, original.as_ref()),
-            original: original
-                .filter(|o| o.id != this.id && !same_singer(&o.artists_display(), &singer)),
+            covers,
+            original,
+            is_original,
+            backings,
             name,
         })
     }

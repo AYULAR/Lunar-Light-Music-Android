@@ -45,6 +45,19 @@ class CompareTest {
         assertEquals("nothing leaves the queue or comes twice", setOf("a", "o", "c1"), s.m.queue.map { it.id }.toSet()); assertEquals(3, s.m.queue.size)
         tap("閉じる"); s.settle(600); assertFalse(says("ほかの歌ってみた")) }
 
+    /** With a version without singing there are two cards; the others open below and take its place. */
+    @Test fun originalBesideItsKaraoke() { val s = Stage(rule)
+        val pic: Picture = { px -> val b = android.graphics.Bitmap.createBitmap(px * 2, px * 2, android.graphics.Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); c.drawColor(0xFFE8A0B4.toInt())
+            c.drawCircle(px * .7f, px * 1.1f, px * .8f, android.graphics.Paint().apply { color = 0xFF3F8F86.toInt() }); val o = java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(o.toByteArray())) }
+        fun Track.drawn() = Track(id, title, artist, album, audio, pic, info)
+        val backs = List(3) { Backing(trackOf(json("k$it", "【カラオケ】夜のしおり / 仮の作者", "カラオケ店$it")).drawn(), if (it == 0) "カラオケ・ガイドなし" else "カラオケ") }
+        open(s) { SameSong("夜のしおり", original.drawn(), others, backings = backs) }
+        s.settle(1500); s.shot("compare-duo-dark"); assertTrue(says("ほか2件")); assertTrue(says("カラオケ・ガイドなし")); assertFalse(says("カラオケ店1"))
+        tap("カラオケ ${backs[0].track.title}"); s.settle(900); assertEquals("k0", s.m.track!!.id); tap("原曲 夜のしおり"); s.settle(900); assertEquals("o", s.m.track!!.id)
+        tap("ほかのカラオケ"); s.settle(900); assertTrue(says("カラオケ店1")); rule.onAllNodes(hasText("カラオケ店2"))[0].performTouchInput { click() }; s.settle(900); assertEquals("k2", s.m.track!!.id)
+        s.shot("compare-duo-open"); rule.runOnIdle { s.light = true }; s.settle(900); s.shot("compare-duo-light")
+        tap("ほかのカラオケ"); s.settle(900); assertTrue("stays on the card", says("カラオケ店2")); assertFalse(says("カラオケ店1")) }
+
     @Test fun nothingAndFailure() { val s = Stage(rule); var bad = true
         open(s) { if (bad) throw java.io.IOException("つながりません") else SameSong("夜のしおり", null, emptyList()) }
         assertTrue(says("つながりません")); bad = false; tap("再試行"); s.settle(900); assertTrue(says("見つかりませんでした")); assertFalse(says("ほかの歌ってみた"))
@@ -57,6 +70,8 @@ class CompareTest {
 
     @Test fun readsTheAnswer() = kotlinx.coroutines.runBlocking {
         val asked = ArrayList<JSONObject>()
-        val r = remoteSameSongs { _, a -> asked += a; JSONObject().put("ok", true).put("name", "夜のしおり").put("original", JSONObject.NULL).put("covers", JSONArray(listOf(json("c", "x", "y")))) }(song)
+        val r = remoteSameSongs { _, a -> asked += a; JSONObject().put("ok", true).put("name", "夜のしおり").put("original", JSONObject.NULL).put("covers", JSONArray(listOf(json("c", "x", "y"))))
+            .put("isOriginal", true).put("backings", JSONArray(listOf(json("k", "x", "z").put("official", false).put("guide", false), json("l", "x", "y").put("official", true).put("guide", JSONObject.NULL)))) }(song)
+        assertTrue(r.isOriginal); assertEquals(listOf("カラオケ・ガイドなし", "カラオケ・公式"), r.backings.map { it.label })
         assertEquals(208.0, asked[0].getDouble("duration"), 0.0); assertEquals("見本の歌手", asked[0].getString("artist")); assertNull(r.original); assertEquals("y", r.covers.single().artist) }
 }

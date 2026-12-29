@@ -644,6 +644,13 @@ impl Lunar {
         };
         match self.rt.block_on(self.ytm.same_song(&this)) {
             Ok(s) => json!({ "ok": true, "name": s.name, "covers": songs(&s.covers),
+                "isOriginal": s.is_original,
+                "backings": s.backings.iter().map(|b| {
+                    let mut v = track_to_js_item(&b.track);
+                    v["official"] = b.official.into();
+                    v["guide"] = b.guide.into();
+                    v
+                }).collect::<Vec<_>>(),
                 "original": s.original.as_ref().map(track_to_js_item) }),
             Err(e) => fail(e),
         }

@@ -62,7 +62,7 @@ class ComputerTest {
 
     @Test fun handsOverAndBack() {
         val s = Stage(rule); val pc = FakeComputer(); val c = s.join(pc); val m = s.m
-        rule.runOnIdle { m.toggle() }; pc.there(); pc.state(null, -1, playing = false, now = null); s.settle(300); assertNull(m.far); assertEquals("pc_mine", pc.asked.last()); assertTrue(has("このスマホで再生中")); s.shot("pc-here")
+        rule.runOnIdle { m.toggle() }; pc.there(); pc.state(null, -1, playing = false, now = null); s.settle(300); assertNull(m.far); assertEquals("pc_mine", pc.asked.last()); assertFalse(has("このスマホで再生中")); s.shot("pc-here")
         tap("どこで聴くか"); s.settle(500); s.shot("pc-sheet-here"); tap("デスクトップPC"); s.settle(300)
         assertEquals("pc_give", pc.asked.last()); assertTrue("it goes on here until it is heard there", s.sound.on); assertNull(m.far)
         pc.events.trySend(JSONObject().put("ev", "taken").put("ok", true)); s.settle(300); assertFalse(s.sound.on); assertNotNull(m.far); assertTrue(m.playing); assertTrue(m.at >= 31)

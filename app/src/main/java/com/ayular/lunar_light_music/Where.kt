@@ -56,7 +56,6 @@ fun PlaceChip(m: PlayerModel, c: Computer, touch: Touch) {
         Crossfade(words, animationSpec = tween(260, easing = EaseCss), label = "place") { w -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (w.startsWith("この") || far == null) Icons.phone else Icons.pc, 15.dp, if (lost) pal.sub else accent); CssText(w, 11.5f, if (lost) pal.sub else pal.text, spacing = .04f)
         } }
-        if (m.playing && !lost) NowBars(true, accent, 0.dp, 12.dp)
     }
 }
 

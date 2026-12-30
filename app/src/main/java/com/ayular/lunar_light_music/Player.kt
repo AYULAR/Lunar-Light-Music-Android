@@ -236,9 +236,11 @@ private fun Info(m: PlayerModel, touch: Touch, onName: (String) -> Unit) {
     val on = m.playing
     val dot by animateColorAsState(if (on) m.accent else Color(0xFF6F6A80), tween(400, easing = EaseCss), label = "dot")
     val glow by animateFloatAsState(if (on) .9f else 0f, tween(400, easing = EaseCss), label = "glow")
-    val accent = m.accent; val there = m.computer?.takeIf { it.name != null }; val lounge = m.lounge?.takeIf { it.on }
+    val accent = m.accent; val comp = m.computer?.takeIf { it.name != null }; val lounge = m.lounge?.takeIf { it.on }
+    val showChip = comp != null && (m.far != null || comp.moving)
     if (lounge != null) Box(Modifier.fillMaxWidth().height(36.dp), Alignment.Center) { LoungeChip(lounge, touch) }
-    else if (there == null) Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+    else if (showChip) Box(Modifier.fillMaxWidth().height(36.dp), Alignment.Center) { PlaceChip(m, comp, touch) }
+    else Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
         Spacer(Modifier.size(7.dp).drawWithCache {
             val p = if (glow > 0f) shadowPaint(12.dp.toPx() * (glow / .9f), accent.copy(alpha = glow)) else null
             onDrawBehind {
@@ -247,8 +249,13 @@ private fun Info(m: PlayerModel, touch: Touch, onName: (String) -> Unit) {
             }
         })
         CssText(m.status, 11f, pal.sub, spacing = .12f)
+        if (comp != null && comp.there) {
+            Box(Modifier.size(26.dp).cssTap("place", touch, "どこで聴くかを選ぶ", rememberTap { comp.choosing = true })
+                .cssBox(99.dp, if (pal.light) white(.45f) else white(.07f), pal.line), Alignment.Center) {
+                Icon(Icons.pc, 13.dp, pal.sub)
+            }
+        }
     }
-    else Box(Modifier.fillMaxWidth().height(36.dp), Alignment.Center) { PlaceChip(m, there, touch) }
     Spacer(Modifier.height(10.dp))
     val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale
     CssText(t?.title ?: "選曲待ち", 22f, pal.text, Modifier.fillMaxWidth().heightIn(min = (22 * 2.56f * fs).dp), weight = 700, spacing = .01f, lineHeight = 1.28f, maxLines = 2, align = TextAlign.Center)

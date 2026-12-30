@@ -311,7 +311,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
     val app = LocalContext.current.applicationContext
     val nav = browse ?: remember { Browse(scope, DemoCatalog(app, m)) { it ?: emptyList() } }
     val searchFocus = remember { FocusRequester() }; var searching by remember { mutableStateOf(false) }
-    val bars = remember { BarsAbove(barsHost, { !m.visible || motion.expanded && motion.pageA <= 0f }, { misty || searching || motion.expanded || menu || asking || modal.isNotEmpty() || sheet != null || m.computer?.busyScreen == true || panel.shown || m.toast != null || m.nextUp != null }) { motion.miniTop } }
+    val bars = remember { BarsAbove(barsHost, { !m.visible || motion.expanded && motion.pageA <= 0f }, { misty || searching || motion.expanded || menu || asking || modal.isNotEmpty() || sheet != null || (m.computer?.busyScreen == true || m.lounge?.busyScreen == true) || panel.shown || m.toast != null || m.nextUp != null }) { motion.miniTop } }
     // Surfaces above the window only show while nothing is touched or covers the page.
     LaunchedEffect(m.asked) { m.asked?.let { (player, _) -> panel.close(); menu = false; if (player != motion.expanded) { if (player) motion.open() else motion.close() } } }
     LaunchedEffect(Unit) { snapshotFlow { bars.touches }.collectLatest { delay(1500); if (!bars.down) bars.kept = true } }
@@ -332,8 +332,8 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
         if (menu && !menuKey) { menu = false; key != null } else false
     }
     LaunchedEffect(Unit) { if (startExpanded) { motion.open() } }
-    BackHandler(enabled = m.computer?.busyScreen == true || asking || modal.isNotEmpty() || sheet != null || menu || panel.kind.isNotEmpty() || motion.expanded || searching || nav.canBack) {
-        if (m.computer?.back() == true) Unit else if (asking) m.updates!!.ask = "" else if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else if (nav.place.kind == "playlist" && nav.sift().busy) { focus.clearFocus(); nav.sift().leave() } else nav.back()
+    BackHandler(enabled = (m.computer?.busyScreen == true || m.lounge?.busyScreen == true) || asking || modal.isNotEmpty() || sheet != null || menu || panel.kind.isNotEmpty() || motion.expanded || searching || nav.canBack) {
+        if (m.lounge?.back() == true || m.computer?.back() == true) Unit else if (asking) m.updates!!.ask = "" else if (modal.isNotEmpty()) modal = "" else if (sheet != null) sheet = null else if (menu) menu = false else if (panel.kind.isNotEmpty()) panel.close() else if (motion.expanded) motion.close() else if (searching) focus.clearFocus() else if (nav.place.kind == "playlist" && nav.sift().busy) { focus.clearFocus(); nav.sift().leave() } else nav.back()
     }
 
     CompositionLocalProvider(LocalPalette provides pal, LocalAccent provides m.accent, LocalLook provides m.look) {
@@ -361,7 +361,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             val floating = menu || m.toast != null || m.nextUp != null || panel.shown || searching
 
             Box(Modifier.fillMaxSize().drawWithContent {
-                if (asking || modal.isNotEmpty() || sheet != null || m.computer?.busyScreen == true) { everything.record { this@drawWithContent.drawContent() }; drawLayer(everything) } else drawContent()
+                if (asking || modal.isNotEmpty() || sheet != null || (m.computer?.busyScreen == true || m.lounge?.busyScreen == true)) { everything.record { this@drawWithContent.drawContent() }; drawLayer(everything) } else drawContent()
             }) {
             Box(Modifier.fillMaxSize().drawWithContent {
                 if (floating) { behind.record { this@drawWithContent.drawContent() }; drawLayer(behind) } else drawContent()
@@ -422,6 +422,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             if (misty) Splash(light, m.accent) { misty = false; onSplash() }
             NextUpView(m, met, behind, motion.expanded)
             m.computer?.let { ComputerScreens(m, it, met, everything, touch) }
+            m.lounge?.let { l -> LoungeScreens(m, l, met, everything, touch) { onShare("Lunar Lounge", inviting(it)) } }
             if (asking) UpdateWindow(m, m.updates!!, everything, touch)
             when (modal) {
                 "" -> {}

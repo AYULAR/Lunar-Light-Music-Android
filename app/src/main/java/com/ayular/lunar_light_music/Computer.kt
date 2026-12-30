@@ -117,7 +117,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
         val l = if (e.has("queue")) e.optJSONArray("queue").all().map(::trackOf) else null
         if (l != null) known = l; last = e; lastAt = SystemClock.elapsedRealtime()
         // The computer already plays, and nothing plays here: the buttons are for it. Neither side's music changes.
-        val join = first && m.far == null && !moving && going && !m.playing && t != null; first = false
+        val join = first && m.far == null && m.lounge?.on != true && !moving && going && !m.playing && t != null; first = false
         if (join) steer(e, 0.0) else if (m.far != null && !moving && t != null) show(e, t, l, 0.0)
     }
     /** What it said last, its queue, and when that was. */
@@ -139,12 +139,15 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
 
     /** 「どこで聴く？」: the computer. What plays here goes on there; when nothing does, what the computer has is steered. */
     fun toComputer() {
-        if (moving || m.far != null) return
+        if (moving || m.far != null || together()) return
         if (!there) return
         if (m.playing || song.isEmpty()) { if (m.track != null) hand() } else last?.let { steer(it, (SystemClock.elapsedRealtime() - lastAt) / 1000.0) }
     }
+    /** Friends listen along here: the music cannot go elsewhere. */
+    private fun together() = (m.lounge?.on == true).also { if (it) m.showToast(ToastInfo("Lunar Loungeの間は切り替えられません", "退出してから、もう一度お試しください", null, false)) }
     /** This phone goes on until the computer is heard. */
     private fun hand() {
+        if (together()) { say("pc_taken", "ok" to false); return }
         if (moving || m.far != null || m.track == null) { if (m.track == null) say("pc_taken", "ok" to false); return }
         val play = m.playing; moving = true; val d = CompletableDeferred<Boolean>(); taken = d
         scope.launch {
@@ -164,7 +167,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     }
     private var fetching: CompletableDeferred<Boolean>? = null
     private suspend fun receive(e: JSONObject) {
-        fetching?.complete(true); moving = true
+        fetching?.complete(true); if (together()) { say("pc_taken", "ok" to false); return }; moving = true
         val l = e.optJSONArray("queue").all().map(::trackOf); val i = e.optInt("index", -1); val was = m.far != null; val play = e.optBoolean("playing")
         val ok = m.receive(l, i, e.optDouble("at", 0.0), play, e.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == e.str("repeat") } ?: Repeat.Off)
         say("pc_taken", "ok" to ok); guest = false
@@ -218,6 +221,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
         override fun modes(shuffle: Boolean, repeat: Repeat) { ask("pc_shuffle", "on" to shuffle); if (there) say("pc_repeat", "mode" to repeat.name.lowercase()) }
         override fun tempo(speed: Float) { if (ask("pc_speed", "to" to speed.toDouble())) { val p = positionSec; rate = speed.toDouble(); set(p, on) } }
         override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) {}
+        override val wants get() = on
         override fun release() {}
     }
 }

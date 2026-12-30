@@ -28,6 +28,8 @@ class FakePlayback : Playback {
     override fun setPlaying(on: Boolean) { log += "playing $on"; this.on = on; onChange(on, false, null) }
     override fun seek(sec: Double) { log += "seek %.1f".format(sec); pos = sec }
     override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) { log += "tune $speed $semitones" + if (keepVoice) " voice" else "" }
+    override val wants get() = on
+    override fun nudge(by: Float) { log += "nudge $by" }
     var heard = Tone()
     override fun setTone(t: Tone) { heard = t }
     override fun release() {}

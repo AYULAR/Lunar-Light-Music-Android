@@ -51,6 +51,7 @@ class Core private constructor(app: Context, intent: Intent) {
                 if (set.on("autoCheckUpdates") || prefs.contains("updateAsked")) scope.launch { kotlinx.coroutines.delay(3000); u.check() }
             }
             model.computer = Computer(scope, net, model, android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.ifBlank { null } ?: android.os.Build.MODEL)
+            model.lounge = Lounge(scope, net, model).also { it.before = ::remember; it.knock = { n -> knock(app, n) } }
             model.syncLogin = { LoginActivity.cookies().let { c -> LoginActivity.signedIn(c).also { if (it) a.login(c) } } }
         }
         if (demo) prefs.getString("playlists", null)?.let { json ->
@@ -72,8 +73,9 @@ class Core private constructor(app: Context, intent: Intent) {
         if (!demo) (app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             private var lost = offline(app)
             override fun onLost(n: android.net.Network) { lost = true }
-            override fun onAvailable(n: android.net.Network) { if (lost) { lost = false; scope.launch { kotlinx.coroutines.delay(300); Online.back++; model.computer?.network(); browse.online(); model.online() } } }
+            override fun onAvailable(n: android.net.Network) { if (lost) { lost = false; scope.launch { kotlinx.coroutines.delay(300); Online.back++; model.computer?.network(); model.lounge?.network(); browse.online(); model.online() } } }
         })
+        browse.invited = { model.lounge?.found(it) == true }
         model.listed = browse::listed; model.songsOf = browse::songsOf; model.veil = browse::veil; model.removed = browse::removed; model.refiled = { browse.renew("playlist") }
         model.onListChanged = { id -> saves?.find("playlist", id)?.let { s -> scope.launch { kotlinx.coroutines.delay(4000); browse.whole(s.item) {} } } }
         if (!demo) browse.early = { !offline(app) && !metered(app) }
@@ -94,19 +96,31 @@ class Core private constructor(app: Context, intent: Intent) {
     fun arrive(i: Intent) {
         val text = when (i.action) { Intent.ACTION_VIEW -> i.dataString; Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT); else -> null } ?: return
         if (text.startsWith("lunarlight://pair/")) { model.computer?.meet(text); return }
+        if (model.lounge?.found(text) == true) return
         val l = Link.find(text)
         if (l == null) model.showToast(ToastInfo("このリンクは開けません", "曲、アルバム、プレイリスト、歌い手のリンクが使えます", null, false))
         else if (l.kind == "song") model.openLink(l.id, l.list) else { browse.open(Place(l.kind, l.id)); model.showAs(false) }
     }
 
+    /** Someone waits to be let in, and the app is not on the screen. */
+    private fun knock(app: Context, name: String) {
+        val notes = app.getSystemService(android.app.NotificationManager::class.java)
+        if (name.isEmpty() || model.visible) { notes.cancel(KNOCK); return }
+        notes.createNotificationChannel(android.app.NotificationChannel("lounge", "Lunar Loungeへの参加", android.app.NotificationManager.IMPORTANCE_HIGH))
+        notes.notify(KNOCK, android.app.Notification.Builder(app, "lounge").setSmallIcon(R.drawable.ic_stat_lunar).setContentTitle("${name}が参加を待っています").setContentText("押すと、参加を許すか選べます").setAutoCancel(true)
+            .setContentIntent(android.app.PendingIntent.getActivity(app, 4, Intent(app, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)).build())
+    }
+
     fun remember() {
         // Asked of the player: without a screen nobody counts along. A song at its end starts over the next time.
         if (model.far != null && model.computer?.guest == true) return // The phone's own last song stays.
+        if (model.lounge?.guest == true) return
         val at = model.at.let { if (model.duration > 0 && it >= model.duration - 1) 0.0 else it }
         model.account?.keep(model, at); model.track?.let { prefs.edit().putString("last", it.id).putString("lastInfo", it.info?.toString()).putFloat("lastAt", at.toFloat()).apply() }
     }
 
     companion object {
+        private const val KNOCK = 4105
         private var one: Core? = null
         /** The one that is there already. */
         val now get() = one

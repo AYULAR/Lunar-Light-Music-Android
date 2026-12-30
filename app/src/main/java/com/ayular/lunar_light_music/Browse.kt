@@ -297,8 +297,11 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
 
     /** What the settings allow to be kept and shown. */
     var keepSearches: () -> Boolean = { true }; var showLately: () -> Boolean = { true }
+    /** Takes an invitation that was pasted into the search. */
+    var invited: (String) -> Boolean = { false }
     fun search(q: String, filter: String = "all") {
         if (q.isEmpty()) return
+        if (invited(q)) { typed = ""; return }
         if (keepSearches()) remember((listOf(q) + recents.filter { it != q }).take(8))
         lists.remove("search")
         if (place.kind == "search") load(Place("search", query = q, filter = filter)) else open(Place("search", query = q, filter = filter))

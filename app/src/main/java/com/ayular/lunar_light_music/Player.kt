@@ -236,8 +236,9 @@ private fun Info(m: PlayerModel, touch: Touch, onName: (String) -> Unit) {
     val on = m.playing
     val dot by animateColorAsState(if (on) m.accent else Color(0xFF6F6A80), tween(400, easing = EaseCss), label = "dot")
     val glow by animateFloatAsState(if (on) .9f else 0f, tween(400, easing = EaseCss), label = "glow")
-    val accent = m.accent; val there = m.computer?.takeIf { it.name != null }
-    if (there == null) Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+    val accent = m.accent; val there = m.computer?.takeIf { it.name != null }; val lounge = m.lounge?.takeIf { it.on }
+    if (lounge != null) Box(Modifier.fillMaxWidth().height(36.dp), Alignment.Center) { LoungeChip(lounge, touch) }
+    else if (there == null) Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
         Spacer(Modifier.size(7.dp).drawWithCache {
             val p = if (glow > 0f) shadowPaint(12.dp.toPx() * (glow / .9f), accent.copy(alpha = glow)) else null
             onDrawBehind {

@@ -37,6 +37,12 @@ interface Playback {
     fun seek(sec: Double)
     fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean)
     fun setTone(t: Tone) {}
+    /** On top of the speed: a hair faster or slower, to come to where others are in the song. */
+    fun nudge(by: Float) {}
+    /** Meant to play, also while it loads or a call keeps it silent. */
+    val wants: Boolean
+    /** Sound comes out, or would without the pause. */
+    val ready: Boolean get() = true
     fun release()
     var onChange: (playing: Boolean, loading: Boolean, error: String?) -> Unit
     var onEnded: () -> Unit
@@ -112,7 +118,11 @@ class ExoPlayback(private val context: Context, val tap: PcmTap, private val str
     override fun load(uri: Uri, play: Boolean) { cut(); cur!!.let { it.fresh = true; it.tone.fresh = true }; exo.setMediaItem(MediaItem.fromUri(uri)); exo.playWhenReady = play; exo.prepare() }
     override fun setPlaying(on: Boolean) { if (on && exo.playerError != null) { cur!!.fresh = true; exo.prepare() }; exo.playWhenReady = on; report() }
     override fun seek(sec: Double) { cut(); exo.seekTo((sec * 1000).toLong()) }
-    override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) { cur!!.voice.pitch = if (keepVoice) pitchOf(semitones) else 1f; exo.playbackParameters = PlaybackParameters(speed, pitchOf(semitones)) }
+    override fun setTuning(speed: Float, semitones: Int, keepVoice: Boolean) { pace = speed; pitch = pitchOf(semitones); cur!!.voice.pitch = if (keepVoice) pitch else 1f; exo.playbackParameters = PlaybackParameters(speed * hair, pitch) }
+    private var pace = 1f; private var pitch = 1f; private var hair = 1f
+    override fun nudge(by: Float) { if (by == hair) return; hair = by; exo.playbackParameters = PlaybackParameters(pace * by, pitch) }
+    override val wants get() = exo.playWhenReady
+    override val ready get() = exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_ENDED
     private var tone = Tone()
     override fun setTone(t: Tone) { tone = t; for (d in listOfNotNull(cur, other)) { d.tone.tone = t; d.exo.skipSilenceEnabled = t.skipSilence } }
     override fun release() { cut(); exo.release(); other?.exo?.release() }

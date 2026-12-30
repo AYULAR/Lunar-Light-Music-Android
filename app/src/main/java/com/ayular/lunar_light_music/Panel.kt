@@ -191,6 +191,8 @@ fun SidePanel(m: PlayerModel, state: PanelState, met: Metrics, behind: GraphicsL
                         Box(Modifier.cssTap("tab-$k", touch, "$name タブ", rememberTap { state.open(k) }).drawBehind { drawRoundRect(bg, cornerRadius = CornerRadius(size.height / 2)) }.padding(horizontal = 14.dp, vertical = 5.dp)) { CssText(name, 12f, col, weight = 600) }
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                m.lounge?.takeIf { it.on && kind == "queue" }?.let { l -> Row(Modifier.cssTap("lounge-lists", touch, "プレイリストを足す", rememberTap { l.picking = true }).cssBox(99.dp, if (pal.light) ink(.05f) else white(.06f), if (pal.light) ink(.10f) else pal.line).padding(start = 10.dp, end = 13.dp).height(32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Icon(Icons.add, 15.dp, pal.text); CssText("プレイリストを足す", 12f, pal.text, weight = 600) } }
                 GhostButton("panel-x", "シートを閉じる", Icons.close, 44.dp, 21.dp, touch) { state.close() }
             }
             Box(Modifier.fillMaxWidth().padding(bottom = 10.dp).height(17.dp).padding(horizontal = 16.dp)) {
@@ -465,7 +467,8 @@ private fun Queue(m: PlayerModel, touch: Touch, onMenu: (Track) -> Unit) {
                         CssText("キュー (${m.queue.size}曲)", 16f, pal.text, Modifier.padding(start = 10.6.dp), weight = 700, spacing = .04f)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (name in listOf("現在位置へ", "すべて削除")) {
+                        val lounge = m.lounge?.takeIf { it.on }
+                        for (name in listOfNotNull("現在位置へ", if (lounge?.guest == true) null else "すべて削除")) {
                             val on = touch.hovered == "q-$name"
                             Box(Modifier.cssTapNear(3.dp, 9.dp, "q-$name", touch, name, rememberTap { if (name == "現在位置へ") scope.launch { list.animateScrollToItem(m.queue.indexOf(m.track) + 1, with(context) { -(90 - 6).dp.roundToPx() }) } else m.clearUpcoming() })
                                 .drawBehind { if (on) drawRoundRect(white(.10f), cornerRadius = CornerRadius(8.dp.toPx())) }.padding(horizontal = 8.dp, vertical = 4.dp)) { CssText(name, 11f, if (on) pal.text else pal.sub) }
@@ -526,6 +529,8 @@ private fun QueueRow(m: PlayerModel, t: Track, i: Int, touch: Touch, carried: Ca
             drawRoundRect(if (pal.light) rgba(24, 20, 40, .08f) else white(.08f), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(12.dp.toPx() - w / 2), Stroke(w))
         }) { pic?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High) } }
         Column(Modifier.weight(1f)) { CssText(t.title, 15f, if (cur) pal.readable(accent) else pal.text, weight = 600); CssText(t.artist, 12.5f, pal.sub, Modifier.padding(top = 2.dp)) }
+        // Who added it.
+        m.lounge?.let { l -> l.by.getOrNull(i)?.let { n -> l.people.firstOrNull { it.n == n } } }?.let { Face(it.copy(here = true), 20.dp) }
         if (!cur) {
             Box(Modifier.size(32.dp, 36.dp).cssTapNear(4.dp, 8.dp, "dots-${t.uid}", touch, "曲のメニュー", rememberTap { onMenu(t) }).graphicsLayer { alpha = .72f }, Alignment.Center) { Icon(Icons.dots, 18.dp, pal.sub) }
             Box(Modifier.size(32.dp, 36.dp).semantics { contentDescription = "ドラッグで並べ替え" }.graphicsLayer { alpha = .72f }, Alignment.Center) { Icon(Icons.handle, 18.dp, pal.sub) }

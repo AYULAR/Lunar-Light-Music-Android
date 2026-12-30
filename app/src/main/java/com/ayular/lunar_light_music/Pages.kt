@@ -605,6 +605,7 @@ fun Toolbar(m: PlayerModel, b: Browse, met: Metrics, touch: Touch, focus: FocusR
                 decorationBox = { inner -> Box(Modifier.fillMaxSize(), Alignment.CenterStart) { if (v.text.isEmpty()) CssText("曲・アーティスト・アルバムを検索", 14f, pal.sub, Modifier.offset(y = ((lineOf(14f, "a") - lineOf(14f)) * .45f).dp)); inner() } })
             if (v.text.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(22.dp).cssTapNear(10.dp, 11.dp, "search-clear", touch, "検索をクリア", rememberTap { fm.clearFocus(); b.typed = "" }), Alignment.Center) { CssText("×", 16f, pal.sub) }
         }
+        m.lounge?.let { l -> Box(Modifier.padding(start = 6.dp)) { GhostButton("lounge", if (l.on) "Lunar Lounge、参加中" else "Lunar Lounge", Icons.people, 36.dp, 20.dp, touch, on = l.on, accent = pal.readable(accent)) { fm.clearFocus(); l.show() } } }
     }
 }
 

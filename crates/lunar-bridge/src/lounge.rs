@@ -312,6 +312,10 @@ impl Guest {
         let (Some(st), Some(theirs)) = (&self.state, self.host.as_ref().and_then(Peer::their_now)) else {
             return vec![];
         };
+        // This phone was made silent by itself, as by headphones that came off: it stays so, at the
+        // place where the others are.
+        let still = PlayState { playing: false, position: st.position_at(theirs), at: theirs, ..st.clone() };
+        let st = if a["aside"] == true { &still } else { st };
         let mine = Mine {
             id: a["id"].as_str().filter(|s| !s.is_empty()),
             playing: a["playing"] == true,
@@ -597,6 +601,7 @@ impl Lounge {
                 if over {
                     let link = g.link.clone();
                     (n.role, n.turn) = (Role::None, turn + 1);
+                    let _ = tell.send(json!({ "ev": "closed" }));
                     drop(n);
                     tokio::spawn(async move { link.close().await });
                     return;
@@ -610,7 +615,12 @@ impl Lounge {
         let old = {
             let mut n = self.now.lock().unwrap();
             n.turn += 1;
-            std::mem::take(&mut n.role)
+            let old = std::mem::take(&mut n.role);
+            if !matches!(old, Role::None) {
+                // The last word of this lounge, so that none of them is taken for one of the next.
+                let _ = self.tell.send(json!({ "ev": "closed" }));
+            }
+            old
         };
         let link = match old {
             Role::Host(h) => {
@@ -708,11 +718,14 @@ mod tests {
         assert_eq!((first["do"].as_str(), first["track"]["id"].as_str(), first["playing"].as_bool()), (Some("start"), Some("x"), Some(true)));
         let at = first["at"].as_f64().unwrap();
         assert!((29.9..32.).contains(&at), "{at}");
-        // The same word again is not said twice.
-        let same = json!({ "index": 0, "at": at, "playing": true });
-        a.call("lounge_tell", &same).await;
+        // Silent by itself, it does not begin again.
+        let aside = b.call("lounge_look", &json!({ "id": "x", "playing": false, "ready": true, "at": at, "aside": true })).await;
+        assert!(aside["steps"].as_array().unwrap().iter().all(|s| s["do"] != "play"), "{aside}");
+        let back = b.call("lounge_look", &json!({ "id": "x", "playing": false, "ready": true, "at": at })).await;
+        assert_eq!(back["steps"][0]["do"], "play");
         a.call("lounge_close", &Value::Null).await;
         until(&b, "ended").await;
+        until(&b, "closed").await;
         assert_eq!(b.call("lounge_look", &Value::Null).await["ok"], false);
         end(a).await;
         end(b).await;

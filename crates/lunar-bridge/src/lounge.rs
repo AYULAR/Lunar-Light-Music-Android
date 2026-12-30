@@ -447,6 +447,11 @@ impl Lounge {
         if !matches!(n.role, Role::None) {
             return Err("もうLunar Loungeに入っています".into());
         }
+        // Left while it was still being opened, nobody heard the last word of that lounge. It would
+        // be taken for the end of this one.
+        if let Ok(mut told) = self.told.try_lock() {
+            while told.try_recv().is_ok() {}
+        }
         n.turn += 1;
         Ok(n.turn)
     }
@@ -738,6 +743,18 @@ mod tests {
         assert_eq!(b.call("lounge_look", &Value::Null).await["ok"], false);
         end(a).await;
         end(b).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_end_nobody_heard_is_not_the_end_of_the_next() {
+        let a = lounge("unheard");
+        *a.near.lock().unwrap() = Some(lunar_link::id_of(&lunar_link::new_key()).into());
+        for _ in 0..2 {
+            assert_eq!(a.call("lounge_open", &json!({ "name": "あお" })).await["ok"], true);
+            assert_eq!(a.call("lounge_next", &Value::Null).await["ev"], "room");
+            a.call("lounge_close", &Value::Null).await;
+        }
+        end(a).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

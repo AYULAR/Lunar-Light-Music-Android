@@ -2372,6 +2372,7 @@ dependencies = [
  "llm-core",
  "llm-storage",
  "llm-ytm",
+ "log",
  "lunar-link",
  "lunar-pair",
  "ndk-context",
@@ -2379,6 +2380,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -22,3 +22,6 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 opus = "0.3"
 jni = { version = "0.21", default-features = false }
 ndk-context = "0.1"
+# Nobody reads what the crates would log, so none of it is built in.
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"] }
+log = { version = "0.4", features = ["release_max_level_off"] }

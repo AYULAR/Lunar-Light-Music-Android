@@ -11,7 +11,7 @@ export CC_aarch64_linux_android="$T/bin/aarch64-linux-android29-clang" AR_aarch6
 export CXX_aarch64_linux_android="$T/bin/aarch64-linux-android29-clang++"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$T/sysroot -target aarch64-linux-android29"
 # Paths of this computer stay out of the APK.
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=lunar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--icf=all --remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=lunar"
 export CFLAGS_aarch64_linux_android="-ffile-prefix-map=$PWD=lunar -ffile-prefix-map=$HOME=~" CXXFLAGS_aarch64_linux_android="-ffile-prefix-map=$PWD=lunar -ffile-prefix-map=$HOME=~"
 # The Opus decoder (libopus) is built with CMake.
 export NDK_HOME="$NDK" CMAKE_TOOLCHAIN_FILE_aarch64_linux_android="$PWD/scripts/cmake/android-arm64.toolchain.cmake" CMAKE_POLICY_VERSION_MINIMUM=3.5

@@ -373,9 +373,9 @@ class PlayerModel(val background: CoroutineScope, private val own: Playback, val
     }
     /** Takes over a queue. Songs that are in the present one stay the same, so that nothing blinks. */
     private fun align(l: List<Track>) {
-        if (l.size == queue.size && l.indices.all { l[it].id == queue[it].id }) return
+        if (l.size == queue.size && l.indices.all { l[it].id == queue[it].id }) { for (i in l.indices) queue[i].alone = l[i].alone; return }
         fillJob?.cancel(); pass.out.clear(); val old = HashMap<String, ArrayDeque<Track>>(); for (t in queue) old.getOrPut(t.id) { ArrayDeque() }.let { if (t === track) it.addFirst(t) else it.addLast(t) }
-        val n = l.map { old[it.id]?.removeFirstOrNull() ?: it }; queue.clear(); queue.addAll(n)
+        val n = l.map { t -> (old[t.id]?.removeFirstOrNull() ?: t).also { it.alone = t.alone } }; queue.clear(); queue.addAll(n)
     }
     /** Shows what the computer plays; `l` only when its queue is a new one. */
     fun mirror(l: List<Track>?, index: Int, id: String, mixed: Boolean, again: Repeat, rate: Float) {
@@ -389,7 +389,7 @@ class PlayerModel(val background: CoroutineScope, private val own: Playback, val
         if (index !in l.indices) return false
         comeBack(); heardNow(false); align(l); shuffle = mixed; repeat = again
         val t = queue[index]; if (t !== track) enter(t, animate = false)
-        remixed(); playing = play; if (play) status = "読み込み中"
+        remixed(); settleQueue(); playing = play; if (play) status = "読み込み中"
         val since = System.nanoTime(); own.load(t.audio, play); own.setTuning(speed, semitones, keepVoice); if (at > 1) own.seek(at)
         if (!play) return true
         if (withTimeoutOrNull(15_000) { snapshotFlow { reallyPlaying }.first { it } } == null) return false

@@ -154,7 +154,7 @@ impl Host {
                 // Told anew to the others too: it is little.
                 self.told = None;
                 if self.edition > 0 {
-                    peer.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone() }));
+                    peer.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone(), auto: Vec::new() }));
                 }
                 self.peers.insert(peer.id, peer.clone());
                 if self.party.came(peer.id, &name) {
@@ -208,7 +208,7 @@ impl Host {
             Command::PlayAt { .. } | Command::Move { .. } | Command::Remove { .. } => {
                 // It went by an old list, and gets the new one.
                 if let Some(p) = self.peers.get(&who) {
-                    p.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone() }));
+                    p.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone(), auto: Vec::new() }));
                 }
                 return None;
             }
@@ -238,7 +238,7 @@ impl Host {
             if tracks != self.queue || self.edition == 0 {
                 self.edition += 1;
                 self.queue = tracks;
-                self.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone() }));
+                self.say(&Word::Queue(Queue { edition: self.edition, tracks: self.queue.clone(), auto: Vec::new() }));
             }
             self.tell_room();
             room = Some(self.room());

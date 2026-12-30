@@ -27,8 +27,8 @@ private class FakeComputer(var known: String = "デスクトップPC") : Net {
         return when (cmd) { "pc_status" -> o.put("name", known.ifEmpty { JSONObject.NULL }); "pc_pair" -> if (args.getString("code").uppercase() == code) o.put("name", "デスクトップPC") else JSONObject().put("ok", false).put("error", "コードが違います"); else -> o }
     }
     fun there() { events.trySend(JSONObject().put("ev", "there").put("name", "デスクトップPC")) }
-    fun state(ids: List<Track>?, index: Int, playing: Boolean = true, at: Double = 42.0, what: String = "state", now: Track? = ids?.get(index)) { events.trySend(JSONObject().put("ev", what).put("playing", playing).put("at", at).put("seconds", 95).put("speed", 1.0).put("volume", .6).put("shuffle", false).put("repeat", "off").put("index", index)
-        .put("track", now?.let(::song)).apply { if (ids != null) put("queue", JSONArray(ids.map(::song))) }) }
+    fun state(ids: List<Track>?, index: Int, playing: Boolean = true, at: Double = 42.0, what: String = "state", now: Track? = ids?.get(index), auto: List<String> = emptyList()) { events.trySend(JSONObject().put("ev", what).put("playing", playing).put("at", at).put("seconds", 95).put("speed", 1.0).put("volume", .6).put("shuffle", false).put("repeat", "off").put("index", index)
+        .put("track", now?.let(::song)).apply { if (ids != null) put("queue", JSONArray(ids.map(::song))); if (auto.isNotEmpty()) put("auto", JSONArray(auto)) }) }
     private fun song(t: Track) = JSONObject().put("id", t.id).put("title", t.title).put("artistName", t.artist).put("duration", "1:35")
 }
 
@@ -95,6 +95,18 @@ class ComputerTest {
         // Given up halfway: the old connection comes back.
         rule.runOnIdle { c.close(); pc.said.clear(); c.meet("lunarlight://pair/K7MWPR4T"); c.join(); c.close() }; s.settle(900); assertEquals("pc_start", pc.said.last { it.first != "pc_next" }.first)
         rule.runOnIdle { c.close(); c.forget() }; s.settle(200); assertNull(c.name); assertEquals("pc_forget", pc.said.last().first)
+    }
+
+    @Test fun aloneSurvivesHandover() {
+        val s = Stage(rule); val pc = FakeComputer(); val c = s.join(pc); val m = s.m
+        rule.runOnIdle { m.queue[1].alone = true; m.toggle() }; pc.there(); s.settle(300)
+        rule.runOnIdle { c.toComputer() }; s.settle(300)
+        val given = pc.said.last { it.first == "pc_give" }.second
+        assertEquals(listOf(m.queue[1].id), (0 until given.getJSONArray("auto").length()).map { given.getJSONArray("auto").getString(it) })
+        pc.events.trySend(JSONObject().put("ev", "taken").put("ok", true)); s.settle(300)
+        pc.state(listOf(m.tracks[0], m.tracks[1]), 0, what = "give", auto = listOf(m.tracks[1].id))
+        s.settle(600)
+        assertFalse(m.queue[0].alone); assertTrue(m.queue[1].alone)
     }
 
     @Test fun light() { val s = Stage(rule, light = true); val pc = FakeComputer(); s.join(pc); pc.there(); pc.state(s.m.tracks.take(3), 1); s.settle(); s.shot("pc-player-light"); tap("どこで聴くか"); s.settle(600); s.shot("pc-sheet-light") }

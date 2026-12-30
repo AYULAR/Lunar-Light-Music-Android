@@ -71,6 +71,9 @@ pub struct Queue {
     /// Counts up with every change of the queue.
     pub edition: u64,
     pub tracks: Vec<Track>,
+    /// The songs of `tracks` that nobody chose by hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto: Vec<String>,
 }
 
 /// Someone who listens along.

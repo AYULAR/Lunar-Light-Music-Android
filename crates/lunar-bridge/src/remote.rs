@@ -82,6 +82,9 @@ pub fn state_json(what: &str, st: &PlayState, then: Option<f64>, queue: Option<&
         "shuffle": st.shuffle, "repeat": repeat_name(st.repeat), "index": st.index });
     if let Some(q) = queue {
         v["queue"] = q.tracks.iter().map(track_to_js_item).collect();
+        if !q.auto.is_empty() {
+            v["auto"] = json!(q.auto);
+        }
     }
     v
 }
@@ -89,6 +92,12 @@ pub fn state_json(what: &str, st: &PlayState, then: Option<f64>, queue: Option<&
 pub fn state_of(a: &Value) -> (Queue, PlayState) {
     let list = a["queue"].as_array().into_iter().flatten();
     let tracks: Vec<_> = list.map(|t| js_item_to_track(t, "")).collect();
+    let auto: Vec<String> = a["auto"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
     let index = a["index"].as_u64().map(|i| i as usize).filter(|i| *i < tracks.len());
     let state = PlayState {
         track: index.map(|i| tracks[i].clone()),
@@ -102,7 +111,7 @@ pub fn state_of(a: &Value) -> (Queue, PlayState) {
         index,
         edition: 0,
     };
-    (Queue { edition: 0, tracks }, state)
+    (Queue { edition: 0, tracks, auto }, state)
 }
 
 impl Now {
@@ -363,7 +372,7 @@ mod tests {
 
     #[test]
     fn what_was_said_too_early_is_old() {
-        let (queue, state) = state_of(&json!({ "queue": [song("dQw4w9WgXcQ"), song("dQw4w9WgXcA")], "index": 1, "at": 31.0, "playing": true, "repeat": "one" }));
+        let (queue, state) = state_of(&json!({ "queue": [song("dQw4w9WgXcQ"), song("dQw4w9WgXcA")], "auto": ["dQw4w9WgXcA"], "index": 1, "at": 31.0, "playing": true, "repeat": "one" }));
         let mut n = Now { since: 1000., ..Default::default() };
         let queue = Queue { edition: 3, ..queue };
         let st = |at: f64| PlayState { at, edition: 3, ..state.clone() };
@@ -371,6 +380,7 @@ mod tests {
         assert!(n.hear(Word::State(st(999.))).is_none());
         let v = n.hear(Word::State(st(1001.))).unwrap();
         assert_eq!((v["queue"].as_array().unwrap().len(), v["index"].as_u64(), v["at"].as_f64()), (2, Some(1), Some(31.)));
+        assert_eq!(v["auto"], json!(["dQw4w9WgXcA"]));
         assert_eq!((v["repeat"].as_str(), v["seconds"].as_u64()), (Some("one"), Some(95)));
         assert_eq!(v["track"]["id"], "dQw4w9WgXcA");
         assert!(n.hear(Word::State(st(1002.))).unwrap()["queue"].is_null(), "the same queue is told once");

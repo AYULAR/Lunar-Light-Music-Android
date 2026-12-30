@@ -116,6 +116,7 @@ async fn words_go_both_ways_and_in_order() {
     let queue = Queue {
         edition: 3,
         tracks: (0..500).map(song).collect(),
+        auto: vec!["s1".into(), "s2".into()],
     };
     // A round moment: a number with many digits may change in its last one on the way.
     let give = Word::Give {

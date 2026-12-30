@@ -115,7 +115,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     private fun state(e: JSONObject) {
         if (!there) { gap?.cancel(); there = true; missing = false }
         val t = e.optJSONObject("track"); volume = e.optDouble("volume", 0.0).toFloat(); going = e.optBoolean("playing"); song = t?.str("title").orEmpty()
-        val l = if (e.has("queue")) e.optJSONArray("queue").all().map(::trackOf) else null
+        val l = if (e.has("queue")) queueOf(e) else null
         if (l != null) known = l; last = e; lastAt = SystemClock.elapsedRealtime()
         // The computer already plays, and nothing plays here: the buttons are for it. Neither side's music changes.
         val join = first && m.far == null && m.lounge?.on != true && !moving && going && !m.playing && t != null; first = false
@@ -134,7 +134,12 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     }
 
     // ---- from one to the other ----
+    private fun queueOf(e: JSONObject): List<Track> {
+        val auto = e.optJSONArray("auto")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } }.toSet() }.orEmpty()
+        return e.optJSONArray("queue").all().map { t -> trackOf(t).also { if (it.id in auto) it.alone = true } }
+    }
     private fun mine(at: Double, play: Boolean): Array<Pair<String, Any?>> = arrayOf("queue" to JSONArray(m.queue.map { t -> t.info ?: JSONObject().put("id", t.id).put("title", t.title).put("artistName", t.artist) }),
+        "auto" to JSONArray(m.queue.filter { it.alone }.map { it.id }.distinct()),
         "index" to m.queue.indexOf(m.track).coerceAtLeast(0), "at" to at, "playing" to play, "speed" to m.speed.toDouble(), "shuffle" to m.shuffle, "repeat" to m.repeat.name.lowercase())
     private fun give(at: Double, play: Boolean) { ids = m.queue.map { it.id }; guest = false; say("pc_give", *mine(at, play)) }
 
@@ -169,7 +174,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     private var fetching: CompletableDeferred<Boolean>? = null
     private suspend fun receive(e: JSONObject) {
         fetching?.complete(true); if (together()) { say("pc_taken", "ok" to false); return }; moving = true
-        val l = e.optJSONArray("queue").all().map(::trackOf); val i = e.optInt("index", -1); val was = m.far != null; val play = e.optBoolean("playing")
+        val l = queueOf(e); val i = e.optInt("index", -1); val was = m.far != null; val play = e.optBoolean("playing")
         val ok = m.receive(l, i, e.optDouble("at", 0.0), play, e.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == e.str("repeat") } ?: Repeat.Off)
         say("pc_taken", "ok" to ok); guest = false
         // The computer falls silent now, and says no more of it.

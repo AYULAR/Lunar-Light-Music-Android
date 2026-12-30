@@ -252,7 +252,7 @@ private fun Info(m: PlayerModel, touch: Touch, onName: (String) -> Unit) {
         if (comp != null && comp.there) {
             Box(Modifier.size(26.dp).cssTap("place", touch, "どこで聴くかを選ぶ", rememberTap { comp.choosing = true })
                 .cssBox(99.dp, if (pal.light) white(.45f) else white(.07f), pal.line), Alignment.Center) {
-                Icon(Icons.pc, 13.dp, pal.sub)
+                Icon(Icons.phone, 13.dp, pal.sub)
             }
         }
     }

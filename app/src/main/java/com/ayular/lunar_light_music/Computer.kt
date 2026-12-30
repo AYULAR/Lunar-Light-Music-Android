@@ -145,9 +145,10 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
 
     /** 「どこで聴く？」: the computer. What plays here goes on there; when nothing does, what the computer has is steered. */
     fun toComputer() {
+        choosing = false
         if (moving || m.far != null || together()) return
         if (!there) return
-        if (m.playing || song.isEmpty()) { if (m.track != null) hand() } else last?.let { steer(it, (SystemClock.elapsedRealtime() - lastAt) / 1000.0) }
+        if (m.track != null && (m.playing || song.isEmpty())) hand() else last?.let { steer(it, (SystemClock.elapsedRealtime() - lastAt) / 1000.0) }
     }
     /** Friends listen along here: the music cannot go elsewhere. */
     private fun together() = (m.lounge?.on == true).also { if (it) m.showToast(ToastInfo("Lunar Loungeの間は切り替えられません", "退出してから、もう一度お試しください", null, false)) }
@@ -166,10 +167,11 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     }
     /** 「どこで聴く？」: this phone. */
     fun toPhone() {
+        choosing = false
         if (m.far == null || moving) return
         if (!there) return stay()
         moving = true; say("pc_fetch"); val d = CompletableDeferred<Boolean>(); fetching = d
-        scope.launch { if (withTimeoutOrNull(10_000) { d.await() } == null) { moving = false; m.showToast(ToastInfo("切り替えられませんでした", "もう一度お試しください", null, false)) }; fetching = null }
+        scope.launch { if (withTimeoutOrNull(20_000) { d.await() } == null) { moving = false; m.showToast(ToastInfo("切り替えられませんでした", "もう一度お試しください", null, false)) }; fetching = null }
     }
     private var fetching: CompletableDeferred<Boolean>? = null
     private suspend fun receive(e: JSONObject) {

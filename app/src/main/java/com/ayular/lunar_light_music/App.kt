@@ -412,7 +412,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
                 }
             }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = motion.sheetA; translationY = motion.sheetY }) {
-                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; comparing = m.track; modal = it }, { menu = false; m.track?.let(m::radio) }) { menu = false; m.track?.let { t -> sheet = ShareCard.ways(m, t) { share(t) } } }
+                if (menu && motion.expanded) MoreMenu(m, behind, touch, anchor, { menu = false; comparing = m.track; modal = it }, { menu = false; m.track?.let(m::radio) }, { menu = false; m.track?.let(::share) }) { menu = false; m.track?.let { m.onCard(it) } }
             }
             if (panel.shown) SidePanel(m, panel, met, behind, touch) { t -> sheet = songActions(m, t, true, { adding = listOf(t); modal = "add" }, { share(t) }, saveActions(m, t) + ways(t.known("artistId"), t.known("albumId"))) { comparing = t; modal = "compare" } }
             if (searching && !motion.expanded) Suggestions(m, nav, met, behind, touch, { focus.clearFocus() }) { i -> i.track?.let { m.play(it) } ?: nav.open(i) }
@@ -618,7 +618,7 @@ fun Chip(text: String, on: Boolean, accent: Color, touch: Touch, modifier: Modif
 }
 
 @Composable
-private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor: Rect, onModal: (String) -> Unit, onRadio: () -> Unit, onShare: () -> Unit) {
+private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor: Rect, onModal: (String) -> Unit, onRadio: () -> Unit, onShare: () -> Unit, onCard: () -> Unit) {
     val pal = LocalPalette.current
     var size by remember { mutableStateOf(IntSize.Zero) }
     val gap = with(LocalDensity.current) { 10.dp.toPx() }
@@ -637,6 +637,10 @@ private fun MoreMenu(m: PlayerModel, behind: GraphicsLayer, touch: Touch, anchor
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MenuButton("menu-sleep", "スリープタイマー", "タイマー", Icons.sleep, m.sleepLabel, true, m.accent, touch) { onModal("sleep") }
             MenuButton("menu-share", "共有", "共有", Icons.share, null, false, m.accent, touch) { onShare() }
+            MenuButton("menu-card", "カードを共有", "カード", Icons.card, null, false, m.accent, touch) { onCard() }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MenuButton("menu-radio", "ラジオを開始", "ラジオ", Icons.radio, null, false, m.accent, touch) { onRadio() }
         }
         if (m.canCompare(m.track)) CompareTile(touch) { onModal("compare") }

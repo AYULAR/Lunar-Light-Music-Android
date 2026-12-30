@@ -52,6 +52,8 @@ pub struct Remote {
     now: Arc<Mutex<Now>>,
     tell: mpsc::UnboundedSender<Value>,
     told: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
+    /// The connection ends.
+    over: tokio::sync::Notify,
 }
 
 pub fn repeat_name(r: RepeatMode) -> &'static str {
@@ -151,7 +153,7 @@ impl Remote {
     pub fn new(file: PathBuf) -> Self {
         let store = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let (tell, told) = mpsc::unbounded_channel();
-        Self { file, store: Mutex::new(store), now: Default::default(), tell, told: tokio::sync::Mutex::new(told) }
+        Self { file, store: Mutex::new(store), now: Default::default(), tell, told: tokio::sync::Mutex::new(told), over: Default::default() }
     }
 
     fn keep(&self) -> Result<(), String> {
@@ -225,11 +227,20 @@ impl Remote {
     }
 
     async fn next(&self) -> Value {
-        let got = timeout(Duration::from_secs(20), async { self.told.lock().await.recv().await }).await;
+        let word = async {
+            tokio::select! {
+                biased;
+                _ = self.over.notified() => None,
+                e = async { self.told.lock().await.recv().await } => e,
+            }
+        };
+        let got = timeout(Duration::from_secs(20), word).await;
         got.ok().flatten().unwrap_or_else(|| json!({ "ev": "" }))
     }
 
     async fn stop(&self) {
+        // Whoever still waits belongs to the old connection, and must not take a word of the next.
+        self.over.notify_waiters();
         let link = {
             let mut n = self.now.lock().unwrap();
             let turn = n.turn + 1;
@@ -379,6 +390,20 @@ mod tests {
     }
 
     /// The whole meeting, with a made-up computer. Needs the network: `cargo test -- --ignored`.
+    #[tokio::test]
+    async fn who_waited_before_the_end_hears_nothing_of_the_next_connection() {
+        let r = Arc::new(Remote::new(std::env::temp_dir().join("lunar-nobody.json")));
+        let old = tokio::spawn({
+            let r = r.clone();
+            async move { r.next().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        r.stop().await;
+        r.tell.send(json!({ "ev": "there" })).unwrap();
+        assert_eq!(r.next().await["ev"], "there");
+        assert_eq!(old.await.unwrap()["ev"], "");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn meets_a_computer_by_its_code() {

@@ -68,7 +68,7 @@ class ComputerTest {
         pc.events.trySend(JSONObject().put("ev", "taken").put("ok", true)); s.settle(300); assertFalse(s.sound.on); assertNotNull(m.far); assertTrue(m.playing); assertTrue(m.at >= 31)
         rule.runOnIdle { c.toPhone() }; s.settle(100); assertEquals("pc_fetch", pc.asked.last())
         pc.state(listOf(m.tracks[0], m.tracks[1]), 1, what = "give"); s.settle(600)
-        assertNull(m.far); assertTrue(s.sound.on); assertEquals(m.tracks[1].id, m.track!!.id); assertTrue(s.sound.log.any { it == "seek 42.0" }); assertEquals("pc_taken", pc.asked.last()); assertTrue(pc.said.last().second.getBoolean("ok"))
+        assertNull(m.far); assertTrue(s.sound.on); assertEquals(m.tracks[1].id, m.track!!.id); assertTrue(s.sound.log.any { it == "seek 42.0" }); assertEquals("pc_taken", pc.asked.last()); assertTrue(pc.said.last().second.getBoolean("ok")); assertFalse("the computer is silent now", c.going)
     }
 
     @Test fun refusedMusicStays() {
@@ -89,6 +89,11 @@ class ComputerTest {
         rule.runOnIdle { c.meet() }; s.settle(500); s.shot("pc-meet"); rule.onNode(hasContentDescription("例: K7MWPR4T")).performTextInput("aaaa-bbbb"); tap("つなぐ"); s.settle(500); assertEquals("コードが違います", c.trouble); assertEquals("ask", c.step); s.shot("pc-meet-wrong")
         rule.runOnIdle { c.meet("lunarlight://pair/K7MWPR4T") }; s.settle(500); assertTrue("a link asks first", "pc_pair" == pc.said.last().first && c.step == "ask"); s.shot("pc-meet-link")
         rule.runOnIdle { c.join() }; s.settle(900); assertEquals("done", c.step); assertEquals("デスクトップPC", c.name); s.shot("pc-met")
+        // Once more with the same computer: the connection begins anew, or nobody would say that it is there.
+        rule.runOnIdle { c.close() }; pc.there(); s.settle(300); assertTrue(c.there); pc.said.clear()
+        rule.runOnIdle { c.meet("lunarlight://pair/K7MWPR4T"); c.join() }; s.settle(900); assertEquals(listOf("pc_stop", "pc_pair", "pc_start"), pc.said.map { it.first }.filter { it in setOf("pc_stop", "pc_pair", "pc_start") })
+        // Given up halfway: the old connection comes back.
+        rule.runOnIdle { c.close(); pc.said.clear(); c.meet("lunarlight://pair/K7MWPR4T"); c.join(); c.close() }; s.settle(900); assertEquals("pc_start", pc.said.last { it.first != "pc_next" }.first)
         rule.runOnIdle { c.close(); c.forget() }; s.settle(200); assertNull(c.name); assertEquals("pc_forget", pc.said.last().first)
     }
 

@@ -113,6 +113,7 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
     } }
 
     private fun state(e: JSONObject) {
+        if (!there) { gap?.cancel(); there = true; missing = false }
         val t = e.optJSONObject("track"); volume = e.optDouble("volume", 0.0).toFloat(); going = e.optBoolean("playing"); song = t?.str("title").orEmpty()
         val l = if (e.has("queue")) e.optJSONArray("queue").all().map(::trackOf) else null
         if (l != null) known = l; last = e; lastAt = SystemClock.elapsedRealtime()
@@ -171,6 +172,8 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
         val l = e.optJSONArray("queue").all().map(::trackOf); val i = e.optInt("index", -1); val was = m.far != null; val play = e.optBoolean("playing")
         val ok = m.receive(l, i, e.optDouble("at", 0.0), play, e.optBoolean("shuffle"), Repeat.entries.firstOrNull { it.name.lowercase() == e.str("repeat") } ?: Repeat.Off)
         say("pc_taken", "ok" to ok); guest = false
+        // The computer falls silent now, and says no more of it.
+        if (ok) { going = false; last?.put("playing", false) }
         if (!ok) { m.pause(); if (was) { ids = m.queue.map { it.id }; m.goFar(sound) }; m.showToast(ToastInfo("このスマホで再生できませんでした", "PCで再生を続けます", null, false)) }
         moving = false
     }
@@ -186,11 +189,13 @@ class Computer(private val scope: CoroutineScope, private val net: Net, private 
 
     // ---- meeting ----
     fun meet(link: String = "") { choosing = false; trouble = ""; linked = link.isNotEmpty(); code = link.substringAfter("pair/").filter { it.isLetterOrDigit() }.take(8); step = "ask" }
-    fun close() { meeting?.cancel(); step = ""; code = ""; trouble = "" }
+    fun close() { meeting?.cancel(); step = ""; code = ""; trouble = ""; if (shown && name != null) begin() }
     fun join() {
         if (step == "busy") return
         step = "busy"; trouble = ""; near(); loop?.cancel(); loop = null
         meeting = scope.launch {
+            // Started anew afterwards: a connection that just goes on would not say that it is there.
+            net.runCatching { call("pc_stop", JSONObject()) }
             try { name = net.ask("pc_pair", "code" to code, "name" to me).str("name").ifEmpty { "PC" }; step = "done"; begin() }
             catch (e: IOException) { trouble = e.message.orEmpty(); step = "ask"; if (name != null) begin() }
         }

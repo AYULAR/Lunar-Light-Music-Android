@@ -51,6 +51,11 @@ class LocalListTest {
     @Test fun makeLight() = make(true, true)
     @Test fun makeWithoutLogin() = make(false, false)
 
+    /** The first one takes the place of the card that asks for a login. */
+    @Test fun firstWithoutLogin() { val s = stage(false); val full = s.catalog.change; s.catalog.change = { p -> if (p.kind == "library") throw LoginNeeded("x") else p }
+        tap("Library"); s.settle(1500); assertTrue(says("ログインしていません")); s.catalog.change = full
+        rule.runOnIdle { s.nav.renew("library") }; s.settle(1500); assertFalse(says("ログインしていません")); assertTrue(has("カード 作業用")) }
+
     @Test fun songsGoInAsAWhole() { val s = stage(true); val info = JSONObject().put("id", "abcdefghijk").put("title", "紙の月").put("kind", "song").put("artistName", "Lunar Demo")
         val t = trackOf(info); val picks = kotlinx.coroutines.runBlocking { s.m.picksFor(listOf(t)) }
         rule.runOnIdle { s.m.refile(listOf(t), picks.filter { it.id == "LOCAL_1" }, picks.filter { it.id == "LOCAL_2" }) }; s.settle(1500)

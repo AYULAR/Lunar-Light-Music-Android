@@ -289,7 +289,7 @@ class Browse(private val scope: CoroutineScope, private val catalog: Catalog, pr
         else if (p.kind == "home" && page != null && pages[p.key] == null && job?.isActive != true) list(p.key).let { l -> if (l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset < 24) scope.launch { refresh() } }
     }
     /** Loads the screen again without taking it away; the pull at the top. */
-    suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); keepPage(p, got); page = got } } catch (_: IOException) { } }
+    suspend fun refresh() { val p = place; try { var got = catalog.page(p.kind, p.id, p.item); if (p.kind != "home" && got.more != null) got = catalog.more(got, p.id); if (place === p) { moreJob?.cancel(); keepPage(p, got); page = got; error = null; needsLogin = false } } catch (_: IOException) { } }
 
     fun open(p: Place) { behind.add(place); if (p.kind == "library" && place.kind != "library" && chip != "playlist") { chip = "playlist"; list(p.key).requestScrollToItem(0) }; load(p) }
     fun open(i: Item) = open(Place(i.kind, i.id, i))

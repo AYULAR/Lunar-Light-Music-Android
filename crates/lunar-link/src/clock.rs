@@ -23,7 +23,10 @@ impl Clock {
             return;
         }
         // Further apart than both can be wrong: a clock stood still, as in a computer that slept.
-        if self.best().is_some_and(|(t, o)| (off - o).abs() > (trip + t) / 2. + 5.) {
+        if self
+            .best()
+            .is_some_and(|(t, o)| (off - o).abs() > (trip + t) / 2. + 5.)
+        {
             self.seen.clear();
         }
         self.seen.push_back((trip, off));

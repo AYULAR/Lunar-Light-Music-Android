@@ -52,8 +52,16 @@ pub struct PlayState {
 impl PlayState {
     /// Where the song is once the sender's clock shows `then` (`Peer::their_now`).
     pub fn position_at(&self, then: f64) -> f64 {
-        let gone = if self.playing { (then - self.at).max(0.) * self.speed as f64 } else { 0. };
-        let end = self.track.as_ref().and_then(|t| t.duration_secs).map_or(f64::MAX, |s| (s + 1) as f64 * 1e3);
+        let gone = if self.playing {
+            (then - self.at).max(0.) * self.speed as f64
+        } else {
+            0.
+        };
+        let end = self
+            .track
+            .as_ref()
+            .and_then(|t| t.duration_secs)
+            .map_or(f64::MAX, |s| (s + 1) as f64 * 1e3);
         (self.position + gone).min(end)
     }
 }
@@ -63,6 +71,36 @@ pub struct Queue {
     /// Counts up with every change of the queue.
     pub edition: u64,
     pub tracks: Vec<Track>,
+}
+
+/// Someone who listens along.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    /// Stays the same while they are together. 0 is the one who invited.
+    pub n: u8,
+    pub name: String,
+    /// `false` while the connection is broken.
+    pub here: bool,
+}
+
+/// Who listens together, and what is agreed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Room {
+    pub people: Vec<Person>,
+    /// The number of the one who is told this.
+    pub you: u8,
+    /// What those who came may do: steer the playback, add songs, move and remove them.
+    pub play: bool,
+    pub add: bool,
+    pub arrange: bool,
+    /// The songs go round between those who added them.
+    #[serde(default)]
+    pub turns: bool,
+    /// Who added each song of this edition of the queue.
+    #[serde(default)]
+    pub by: Vec<u8>,
+    #[serde(default)]
+    pub edition: u64,
 }
 
 /// Something the other one asks for. The one who plays does it and tells the new state.
@@ -76,15 +114,38 @@ pub enum Command {
     Pause,
     Next,
     Previous,
-    Seek { position: f64 },
-    Volume { to: f32 },
-    Speed { to: f32 },
-    Shuffle { on: bool },
-    Repeat { mode: RepeatMode },
-    PlayAt { index: usize, edition: u64 },
-    Add { tracks: Vec<Track>, next: bool },
-    Move { from: usize, to: usize, edition: u64 },
-    Remove { index: usize, edition: u64 },
+    Seek {
+        position: f64,
+    },
+    Volume {
+        to: f32,
+    },
+    Speed {
+        to: f32,
+    },
+    Shuffle {
+        on: bool,
+    },
+    Repeat {
+        mode: RepeatMode,
+    },
+    PlayAt {
+        index: usize,
+        edition: u64,
+    },
+    Add {
+        tracks: Vec<Track>,
+        next: bool,
+    },
+    Move {
+        from: usize,
+        to: usize,
+        edition: u64,
+    },
+    Remove {
+        index: usize,
+        edition: u64,
+    },
     /// Asks for the playback itself; `Word::Give` is the answer.
     Fetch,
 }
@@ -97,8 +158,16 @@ pub enum Word {
     Ask(Command),
     /// Hands the playback over: the other one plays on from here. The giver goes on playing until
     /// `Taken` comes, so that a song never stops because something went wrong on the way.
-    Give { queue: Queue, state: PlayState },
-    Taken { ok: bool },
+    Give {
+        queue: Queue,
+        state: PlayState,
+    },
+    Taken {
+        ok: bool,
+    },
     /// The id to call from now on, for a first meeting that ran under a key made only for it.
-    Meet { id: String },
+    Meet {
+        id: String,
+    },
+    Room(Room),
 }

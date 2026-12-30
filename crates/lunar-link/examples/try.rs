@@ -13,16 +13,33 @@ impl Gate for Open {
     }
 }
 fn day() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1e3
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        * 1e3
 }
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().collect();
-    let ways = if a.last().is_some_and(|l| l == "hidden") { Ways::Hidden } else { Ways::Any };
+    let ways = if a.last().is_some_and(|l| l == "hidden") {
+        Ways::Hidden
+    } else {
+        Ways::Any
+    };
     let t = Instant::now();
     let host = a.get(1).is_some_and(|m| m == "host");
-    let (link, mut events) = Link::open(Options { ways, listen: host, name: "try".into(), ..Default::default() }, Arc::new(Open)).await?;
+    let (link, mut events) = Link::open(
+        Options {
+            ways,
+            listen: host,
+            name: "try".into(),
+            ..Default::default()
+        },
+        Arc::new(Open),
+    )
+    .await?;
     let _call = if host {
         println!("{}", link.reachable(Duration::from_secs(15)).await);
         eprintln!("reachable after {:?}", t.elapsed());
@@ -30,7 +47,15 @@ async fn main() -> Result<(), String> {
         None
     } else {
         let who: PeerId = a[2].parse().map_err(|_| "no such name")?;
-        Some(link.call(who, Hello { name: "try".into(), purpose: "try".into(), proof: String::new() }, Duration::from_secs(60)))
+        Some(link.call(
+            who,
+            Hello {
+                name: "try".into(),
+                purpose: "try".into(),
+                proof: String::new(),
+            },
+            Duration::from_secs(60),
+        ))
     };
     let mut there: Option<Peer> = None;
     let mut last: Option<PlayState> = None;

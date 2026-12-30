@@ -7,6 +7,7 @@ members = [
     "crates/llm-api",
     "crates/lunar-link",
     "crates/lunar-pair",
+    "crates/lunar-together",
     "crates/lunar-bridge",
 ]
 
@@ -61,6 +62,7 @@ iroh-dns.opt-level = "z"
 iroh-metrics.opt-level = "z"
 iroh-relay.opt-level = "z"
 lunar-link.opt-level = "z"
+lunar-together.opt-level = "z"
 noq.opt-level = "z"
 noq-proto.opt-level = "z"
 noq-udp.opt-level = "z"

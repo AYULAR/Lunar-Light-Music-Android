@@ -54,26 +54,26 @@ pub struct Remote {
     told: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
 }
 
-fn repeat_name(r: RepeatMode) -> &'static str {
+pub fn repeat_name(r: RepeatMode) -> &'static str {
     match r {
         RepeatMode::All => "all",
         RepeatMode::One => "one",
         RepeatMode::Off => "off",
     }
 }
-fn repeat_of(v: &Value) -> RepeatMode {
+pub fn repeat_of(v: &Value) -> RepeatMode {
     match v.as_str() {
         Some("all") => RepeatMode::All,
         Some("one") => RepeatMode::One,
         _ => RepeatMode::Off,
     }
 }
-fn bad(why: impl ToString) -> Value {
+pub fn bad(why: impl ToString) -> Value {
     json!({ "ok": false, "error": why.to_string() })
 }
 
 /// As the screens want it, with the place in the song as it is now.
-fn state_json(what: &str, st: &PlayState, then: Option<f64>, queue: Option<&Queue>) -> Value {
+pub fn state_json(what: &str, st: &PlayState, then: Option<f64>, queue: Option<&Queue>) -> Value {
     let mut v = json!({ "ev": what, "track": st.track.as_ref().map(track_to_js_item), "playing": st.playing,
         "seconds": st.track.as_ref().and_then(|t| t.duration_secs),
         "at": then.map_or(st.position, |t| st.position_at(t)) / 1e3, "speed": st.speed, "volume": st.volume,
@@ -84,7 +84,7 @@ fn state_json(what: &str, st: &PlayState, then: Option<f64>, queue: Option<&Queu
     v
 }
 
-fn state_of(a: &Value) -> (Queue, PlayState) {
+pub fn state_of(a: &Value) -> (Queue, PlayState) {
     let list = a["queue"].as_array().into_iter().flatten();
     let tracks: Vec<_> = list.map(|t| js_item_to_track(t, "")).collect();
     let index = a["index"].as_u64().map(|i| i as usize).filter(|i| *i < tracks.len());

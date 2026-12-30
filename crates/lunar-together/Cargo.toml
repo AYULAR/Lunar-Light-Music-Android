@@ -1,0 +1,15 @@
+[package]
+name = "lunar-together"
+description = "Lunar Lounge: the invitation, who comes in and what they may do, and staying at the same place of the song."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+llm-core = { path = "../llm-core" }
+lunar-link = { path = "../lunar-link" }
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

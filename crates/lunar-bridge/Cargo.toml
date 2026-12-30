@@ -15,6 +15,7 @@ llm-storage = { path = "../llm-storage" }
 llm-api = { path = "../llm-api" }
 lunar-link = { path = "../lunar-link" }
 lunar-pair = { path = "../lunar-pair" }
+lunar-together = { path = "../lunar-together" }
 serde_json.workspace = true
 serde.workspace = true
 tokio.workspace = true

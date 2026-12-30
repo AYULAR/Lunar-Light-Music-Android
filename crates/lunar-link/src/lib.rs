@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::endpoint::{presets, Connection, RecvStream, SendStream, VarInt};
+use iroh::endpoint::{presets, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Semaphore};
@@ -22,7 +22,7 @@ pub use iroh::EndpointAddr as Address;
 /// The public key of a Lunar. Only the holder of its secret key can answer to it or call with it.
 pub use iroh::EndpointId as PeerId;
 use words::Answer;
-pub use words::{Command, Hello, PlayState, Queue, Word};
+pub use words::{Command, Hello, Person, PlayState, Queue, Room, Word};
 
 /// Changes when the two sides could no longer understand each other at all.
 const ALPN: &[u8] = b"lunar/link/1";
@@ -96,16 +96,32 @@ pub enum Route {
 #[derive(Debug, Clone)]
 pub enum Event {
     /// Someone is there, for the first time or again.
-    Joined { peer: Peer, name: String, purpose: String },
-    Said { who: PeerId, word: Word },
+    Joined {
+        peer: Peer,
+        name: String,
+        purpose: String,
+    },
+    Said {
+        who: PeerId,
+        word: Word,
+    },
     /// The connection broke. The one who called tries again by itself.
-    Lost { who: PeerId },
+    Lost {
+        who: PeerId,
+    },
     /// The other one left on purpose.
-    Left { who: PeerId },
+    Left {
+        who: PeerId,
+    },
     /// The other one did not let us in.
-    Refused { who: PeerId, why: String },
+    Refused {
+        who: PeerId,
+        why: String,
+    },
     /// Called for as long as was asked, without an answer.
-    GaveUp { who: PeerId },
+    GaveUp {
+        who: PeerId,
+    },
 }
 
 /// Someone we are joined with.
@@ -131,7 +147,13 @@ impl Peer {
         self.clock.lock().unwrap().trip()
     }
     pub fn route(&self) -> Option<Route> {
-        self.conn.paths().iter().find(|p| p.is_selected()).map(|p| if p.is_relay() { Route::Relay } else { Route::Direct })
+        self.conn.paths().iter().find(|p| p.is_selected()).map(|p| {
+            if p.is_relay() {
+                Route::Relay
+            } else {
+                Route::Direct
+            }
+        })
     }
     /// Leaves on purpose, so that the other one does not call again.
     pub fn leave(&self) {
@@ -161,17 +183,36 @@ impl Drop for Call {
 
 impl Link {
     /// Starts. The events have to be read, or the link stands still.
-    pub async fn open(o: Options, gate: Arc<dyn Gate>) -> Result<(Link, mpsc::Receiver<Event>), String> {
+    pub async fn open(
+        o: Options,
+        gate: Arc<dyn Gate>,
+    ) -> Result<(Link, mpsc::Receiver<Event>), String> {
         let b = match o.ways {
             Ways::Any => Endpoint::builder(presets::N0),
             Ways::Hidden => Endpoint::builder(presets::N0).clear_ip_transports(),
             Ways::Near => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
         };
-        let b = if o.listen { b.alpns(vec![ALPN.to_vec()]) } else { b };
+        // Three signs of life that did not come, and the connection counts as broken.
+        let b = b.transport_config(
+            QuicTransportConfig::builder()
+                .max_idle_timeout(Some(VarInt::from_u32(15_000).into()))
+                .build(),
+        );
+        let b = if o.listen {
+            b.alpns(vec![ALPN.to_vec()])
+        } else {
+            b
+        };
         let key = SecretKey::from_bytes(&o.key.unwrap_or_else(new_key));
         let end = b.secret_key(key).bind().await.map_err(|e| e.to_string())?;
         let (events, heard) = mpsc::channel(64);
-        let link = Link(Arc::new(Inner { end, name: o.name, events, here: Mutex::default(), shut: watch::channel(false).0 }));
+        let link = Link(Arc::new(Inner {
+            end,
+            name: o.name,
+            events,
+            here: Mutex::default(),
+            shut: watch::channel(false).0,
+        }));
         if o.listen {
             tokio::spawn(link.clone().listen(gate));
         }
@@ -211,7 +252,10 @@ impl Link {
             };
             let (link, gate) = (self.clone(), gate.clone());
             tokio::spawn(async move {
-                let Ok(Ok(conn)) = timeout(Duration::from_secs(10), async { caller.await }).await else { return };
+                let Ok(Ok(conn)) = timeout(Duration::from_secs(10), async { caller.await }).await
+                else {
+                    return;
+                };
                 let who = conn.remote_id();
                 let hello = timeout(Duration::from_secs(10), async {
                     let (out, mut inn) = conn.accept_bi().await.ok()?;
@@ -227,7 +271,9 @@ impl Link {
                 };
                 drop(place);
                 let answer = match &verdict {
-                    Ok(()) => Answer::Welcome { name: link.0.name.clone() },
+                    Ok(()) => Answer::Welcome {
+                        name: link.0.name.clone(),
+                    },
                     Err(why) => Answer::Refused { why: why.clone() },
                 };
                 let told = write(&mut out, &serde_json::to_vec(&answer).unwrap_or_default()).await;
@@ -253,24 +299,32 @@ impl Link {
             let who = to.id;
             let (mut since, mut pause) = (Instant::now(), 1);
             loop {
-                match timeout(Duration::from_secs(20).min(patience), link.reach(&to, &hello)).await {
-                    Ok(Ok((conn, out, mut inn))) => match timeout(ANSWER, read::<Answer>(&mut inn, LONGEST_HELLO)).await {
-                        Ok(Ok(Some(Answer::Welcome { name }))) => {
-                            let end = link.talk(conn, out, inn, name, hello.purpose.clone()).await;
-                            let gone = end != End::Broke;
-                            link.after(who, end).await;
-                            if gone {
+                match timeout(
+                    Duration::from_secs(20).min(patience),
+                    link.reach(&to, &hello),
+                )
+                .await
+                {
+                    Ok(Ok((conn, out, mut inn))) => {
+                        match timeout(ANSWER, read::<Answer>(&mut inn, LONGEST_HELLO)).await {
+                            Ok(Ok(Some(Answer::Welcome { name }))) => {
+                                let end =
+                                    link.talk(conn, out, inn, name, hello.purpose.clone()).await;
+                                let gone = end != End::Broke;
+                                link.after(who, end).await;
+                                if gone {
+                                    return;
+                                }
+                                (since, pause) = (Instant::now(), 1);
+                            }
+                            Ok(Ok(Some(Answer::Refused { why }))) => {
+                                conn.close(VarInt::from_u32(LEFT), b"heard");
+                                let _ = link.0.events.send(Event::Refused { who, why }).await;
                                 return;
                             }
-                            (since, pause) = (Instant::now(), 1);
+                            _ => conn.close(VarInt::from_u32(LEFT), b"no answer"),
                         }
-                        Ok(Ok(Some(Answer::Refused { why }))) => {
-                            conn.close(VarInt::from_u32(LEFT), b"heard");
-                            let _ = link.0.events.send(Event::Refused { who, why }).await;
-                            return;
-                        }
-                        _ => conn.close(VarInt::from_u32(LEFT), b"no answer"),
-                    },
+                    }
                     _ if link.0.end.is_closed() => return,
                     _ => {}
                 }
@@ -284,10 +338,23 @@ impl Link {
         }))
     }
 
-    async fn reach(&self, to: &EndpointAddr, hello: &Hello) -> Result<(Connection, SendStream, RecvStream), String> {
-        let conn = self.0.end.connect(to.clone(), ALPN).await.map_err(|e| e.to_string())?;
+    async fn reach(
+        &self,
+        to: &EndpointAddr,
+        hello: &Hello,
+    ) -> Result<(Connection, SendStream, RecvStream), String> {
+        let conn = self
+            .0
+            .end
+            .connect(to.clone(), ALPN)
+            .await
+            .map_err(|e| e.to_string())?;
         let (mut out, inn) = conn.open_bi().await.map_err(|e| e.to_string())?;
-        write(&mut out, &serde_json::to_vec(hello).map_err(|e| e.to_string())?).await?;
+        write(
+            &mut out,
+            &serde_json::to_vec(hello).map_err(|e| e.to_string())?,
+        )
+        .await?;
         Ok((conn, out, inn))
     }
 
@@ -301,7 +368,14 @@ impl Link {
     }
 
     /// From the welcome to the end of the connection.
-    async fn talk(&self, conn: Connection, mut out: SendStream, mut inn: RecvStream, name: String, purpose: String) -> End {
+    async fn talk(
+        &self,
+        conn: Connection,
+        mut out: SendStream,
+        mut inn: RecvStream,
+        name: String,
+        purpose: String,
+    ) -> End {
         let who = conn.remote_id();
         let clock = Arc::new(Mutex::new(clock::Clock::default()));
         let (say, mut said) = mpsc::channel::<Vec<u8>>(64);
@@ -310,8 +384,21 @@ impl Link {
         if let Some(old) = self.0.here.lock().unwrap().insert(who, conn.clone()) {
             old.close(VarInt::from_u32(REPLACED), b"replaced");
         }
-        let peer = Peer { id: who, out: say, conn: conn.clone(), clock: clock.clone() };
-        let _ = self.0.events.send(Event::Joined { peer, name, purpose }).await;
+        let peer = Peer {
+            id: who,
+            out: say,
+            conn: conn.clone(),
+            clock: clock.clone(),
+        };
+        let _ = self
+            .0
+            .events
+            .send(Event::Joined {
+                peer,
+                name,
+                purpose,
+            })
+            .await;
         let writing = async {
             while let Some(w) = said.recv().await {
                 if write(&mut out, &w).await.is_err() {
@@ -331,7 +418,11 @@ impl Link {
         let asking = async {
             let mut first = 8;
             loop {
-                let _ = conn.send_datagram(serde_json::to_vec(&Time::Ask { sent: now() }).unwrap_or_default().into());
+                let _ = conn.send_datagram(
+                    serde_json::to_vec(&Time::Ask { sent: now() })
+                        .unwrap_or_default()
+                        .into(),
+                );
                 sleep(Duration::from_millis(if first > 0 { 120 } else { 10_000 })).await;
                 first = (first - 1).max(0);
             }
@@ -341,7 +432,11 @@ impl Link {
                 let got = now();
                 match serde_json::from_slice(&d) {
                     Ok(Time::Ask { sent }) => {
-                        let _ = conn.send_datagram(serde_json::to_vec(&Time::Is { sent, here: got }).unwrap_or_default().into());
+                        let _ = conn.send_datagram(
+                            serde_json::to_vec(&Time::Is { sent, here: got })
+                                .unwrap_or_default()
+                                .into(),
+                        );
                     }
                     Ok(Time::Is { sent, here }) => clock.lock().unwrap().heard(sent, here, got),
                     Err(_) => {}
@@ -358,7 +453,9 @@ impl Link {
         }
         let current = {
             let mut here = self.0.here.lock().unwrap();
-            let current = here.get(&who).is_some_and(|c| c.stable_id() == conn.stable_id());
+            let current = here
+                .get(&who)
+                .is_some_and(|c| c.stable_id() == conn.stable_id());
             if current {
                 here.remove(&who);
             }
@@ -396,12 +493,17 @@ enum Time {
 }
 
 async fn write(out: &mut SendStream, word: &[u8]) -> Result<(), String> {
-    out.write_all(&(word.len() as u32).to_be_bytes()).await.map_err(|e| e.to_string())?;
+    out.write_all(&(word.len() as u32).to_be_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     out.write_all(word).await.map_err(|e| e.to_string())
 }
 
 /// `Ok(None)` for something that is no such word.
-async fn read<T: DeserializeOwned>(inn: &mut RecvStream, longest: usize) -> Result<Option<T>, String> {
+async fn read<T: DeserializeOwned>(
+    inn: &mut RecvStream,
+    longest: usize,
+) -> Result<Option<T>, String> {
     let mut len = [0; 4];
     inn.read_exact(&mut len).await.map_err(|e| e.to_string())?;
     let len = u32::from_be_bytes(len) as usize;

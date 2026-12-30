@@ -2375,6 +2375,7 @@ dependencies = [
  "log",
  "lunar-link",
  "lunar-pair",
+ "lunar-together",
  "ndk-context",
  "opus",
  "serde",
@@ -2400,6 +2401,15 @@ version = "0.4.3"
 dependencies = [
  "argon2",
  "getrandom 0.3.4",
+]
+
+[[package]]
+name = "lunar-together"
+version = "0.4.3"
+dependencies = [
+ "llm-core",
+ "lunar-link",
+ "tokio",
 ]
 
 [[package]]

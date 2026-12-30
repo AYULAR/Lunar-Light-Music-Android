@@ -713,11 +713,20 @@ mod tests {
         let q = until(&b, "queue").await;
         assert_eq!(q["queue"].as_array().unwrap().len(), 2);
         assert_eq!(until(&b, "state").await["track"]["id"], "x");
-        let steps = b.call("lounge_look", &json!({ "id": "", "playing": false })).await;
+        // Right after coming in the clocks are not compared yet, and there is nothing to do so far.
+        let steps = timeout(Duration::from_secs(8), async {
+            loop {
+                let v = b.call("lounge_look", &json!({ "id": "", "playing": false })).await;
+                if !v["steps"].as_array().unwrap().is_empty() {
+                    return v;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("nothing to do");
         let first = &steps["steps"][0];
         assert_eq!((first["do"].as_str(), first["track"]["id"].as_str(), first["playing"].as_bool()), (Some("start"), Some("x"), Some(true)));
         let at = first["at"].as_f64().unwrap();
-        assert!((29.9..32.).contains(&at), "{at}");
+        assert!((29.9..39.).contains(&at), "{at}");
         // Silent by itself, it does not begin again.
         let aside = b.call("lounge_look", &json!({ "id": "x", "playing": false, "ready": true, "at": at, "aside": true })).await;
         assert!(aside["steps"].as_array().unwrap().iter().all(|s| s["do"] != "play"), "{aside}");

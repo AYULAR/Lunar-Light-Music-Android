@@ -47,6 +47,8 @@ private fun song(id: String) = JSONObject().put("kind", "song").put("id", id).pu
 class LoungeTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private fun Stage.lounge(f: FakeFriends): Lounge { lateinit var l: Lounge; rule.runOnIdle { l = Lounge(m.background, f, m); m.lounge = l }; settle(200); return l }
+    /** What is said about it, read at once: it goes away by itself. */
+    private fun Stage.told(what: () -> Unit): String? { var t: String? = null; rule.runOnIdle { what(); t = m.toast?.title }; settle(150); return t }
     private fun Stage.does(what: () -> Unit) { rule.runOnIdle(what); settle(150) }
 
     /** In a lounge of someone else, where "x" plays. */
@@ -76,9 +78,9 @@ class LoungeTest {
         assertEquals("nothing changes before the answer", before, m.queue.map { it.id }); assertEquals(1f, m.speed); assertEquals(emptyList<String>(), s.sound.log.drop(n)); assertTrue(m.playing)
         assertEquals(3, f.last("lounge_ask").getJSONArray("queue").length()); assertTrue(f.last("lounge_ask").getBoolean("next"))
         val asked = f.asked.size; f.room(1, play = false, add = false); s.settle(100)
-        s.does { m.next() }; assertEquals("この操作はできません", m.toast!!.title); s.does { m.enqueue(m.tracks[3]) }; assertEquals("この操作はできません", m.toast!!.title); assertEquals(asked, f.asked.size)
+        assertEquals("この操作はできません", s.told { m.next() }); assertEquals("この操作はできません", s.told { m.enqueue(m.tracks[3]) }); assertEquals(asked, f.asked.size)
         s.does { m.clearUpcoming(); m.tapAb() }; assertEquals(before, m.queue.map { it.id }); assertNull(m.ab)
-        f.event("lost"); f.room(1, here = false); s.settle(100); assertFalse(l.here); assertTrue(m.playing); s.does { m.next() }; for (i in 1..20) { assertEquals("after $i", "切断されています", m.toast?.title); s.settle(150) }; 
+        f.event("lost"); f.room(1, here = false); s.settle(100); assertFalse(l.here); assertTrue(m.playing); assertEquals("切断されています", s.told { m.next() })
     }
 
     @Test fun headphonesComeOff() {

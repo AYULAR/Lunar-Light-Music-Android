@@ -15,8 +15,11 @@ import org.json.JSONObject
 import java.io.IOException
 
 private const val MARK = "lunar-lounge-"
+private const val GOOD_FOR = 3600_000L
 /** The message with an invitation. */
-fun inviting(i: String) = "Lunar Loungeへの招待です。Lunarの検索欄に貼り付けると参加できます。\n$i"
+/** A code in the message a friend sent. Eight digits alone may be anything. */
+private val CODE = Regex("(?<![0-9])[0-9]{4}[ -]?[0-9]{4}(?![0-9])")
+private fun invites(text: String) = MARK in text || text.contains("lunar lounge", true) && CODE.containsMatchIn(text)
 
 /** Someone who listens along. 0 is the one who invited. */
 data class Friend(val n: Int, val name: String, val here: Boolean, val you: Boolean)
@@ -48,7 +51,9 @@ class Lounge(private val scope: CoroutineScope, private val net: Net, private va
     var by by mutableStateOf(emptyList<Int>()); private set
     /** Someone waits to be let in. */
     var asking by mutableStateOf(""); private set
+    /** The code friends type to come in. Empty when there is none that is good. */
     var invite by mutableStateOf(""); private set
+    var signing by mutableStateOf(false); private set
     /** Headphones came off, or another app plays: only this phone is silent, until play is pressed. */
     var aside by mutableStateOf(false); private set
     /** What is open on the screen: who is there, the window to begin, and the playlists to add. */
@@ -64,7 +69,7 @@ class Lounge(private val scope: CoroutineScope, private val net: Net, private va
     fun shut() { window = false; leave() }
     /** A text that may hold an invitation: opens the window with it. */
     fun found(text: String): Boolean {
-        if (MARK !in text) return false
+        if (!invites(text)) return false
         if (on) note("もうLunar Loungeに入っています", "退出してから、もう一度お試しください") else { show(); paste = text.trim() }
         return true
     }
@@ -91,9 +96,9 @@ class Lounge(private val scope: CoroutineScope, private val net: Net, private va
     private fun note(title: String, text: String = "") = m.showToast(ToastInfo(title, text, null, false))
 
     // ---- beginning ----
-    fun open(then: (String) -> Unit = {}) = begin("opening", "lounge_open") { role = "host"; invite = it.str("invite"); window = false; m.loungeChanged(); lead(); then(invite) }
+    fun open(then: (String) -> Unit = {}) = begin("opening", "lounge_open") { role = "host"; window = false; m.loungeChanged(); lead(); given(it, then) }
     /** `text`: the whole message with the invitation in it. */
-    fun join(text: String) = begin("joining", "lounge_join", "invite" to text) { }
+    fun join(text: String) = begin("looking", "lounge_join", "invite" to text) { step = "joining" }
     private fun begin(what: String, cmd: String, vararg a: Pair<String, Any?>, then: (JSONObject) -> Unit) {
         if (on || step.isNotEmpty()) return
         if (m.far != null) { trouble = "PCで再生中です。このスマホに戻してからお試しください"; return }
@@ -120,7 +125,7 @@ class Lounge(private val scope: CoroutineScope, private val net: Net, private va
     fun leave() { if (!on && step.isEmpty()) return; say("lounge_close"); over() }
     private fun over() {
         turn++; work?.cancel(); work = null; val came = guest
-        role = ""; step = ""; showing = false; picking = false; people = emptyList(); by = emptyList(); here = false; asking = ""; knock(""); invite = ""; aside = false; told = null
+        role = ""; step = ""; showing = false; picking = false; people = emptyList(); by = emptyList(); here = false; asking = ""; knock(""); invite = ""; signing = false; aside = false; told = null
         play = true; add = true; arrange = true; turns = true; index = -1; wanted = false
         if (came) m.stepBack(was) else m.loungeChanged()
         was = null
@@ -149,12 +154,20 @@ class Lounge(private val scope: CoroutineScope, private val net: Net, private va
     }
 
     // ---- the one who invited ----
-    fun answer(yes: Boolean) { asking = ""; knock(""); say("lounge_answer", "yes" to yes) }
+    fun answer(yes: Boolean) { if (!yes) invite = ""; asking = ""; knock(""); say("lounge_answer", "yes" to yes) }
     /** "play", "add", "arrange" or "turns". */
     fun switch(what: String, to: Boolean) { if (!host) return; say("lounge_switch", "what" to what, "on" to to); if (what == "turns" && to) { turns = true; came(0) } }
     fun sendAway(f: Friend) { if (host) say("lounge_send_away", "n" to f.n) }
-    /** The invitation that is good, or a new one. */
-    fun renew(anew: Boolean, then: (String) -> Unit) { scope.launch { try { invite = net.ask("lounge_invite", "new" to anew).str("invite"); then(invite) } catch (_: IOException) { } } }
+    /** Hands out the code that is good, or a new one. */
+    fun renew(then: (String) -> Unit) { if (signing) return; val now = turn; signing = true; scope.launch {
+        try { val o = net.ask("lounge_invite"); if (turn == now) given(o, then) } catch (e: IOException) { if (turn == now) note("コードを作れませんでした", "もう一度お試しください") } finally { if (turn == now) signing = false }
+    } }
+    private fun given(o: JSONObject, then: (String) -> Unit) {
+        val new = o.str("invite"); val now = turn
+        // It is not shown any longer than it is good.
+        if (new != invite) { invite = new; scope.launch { delay(GOOD_FOR); if (turn == now && invite == new) invite = "" } }
+        then(o.str("text"))
+    }
 
     private class Told(val queue: List<Track>?, val from: Int?)
     /** The songs of the queue as they were last told. */

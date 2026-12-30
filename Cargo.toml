@@ -55,6 +55,8 @@ brotli-decompressor.opt-level = 3
 miniz_oxide.opt-level = 3
 llm-core.opt-level = 3
 lunar-bridge.opt-level = 3
+# The codes to pair and to invite are slow on purpose, but not slower.
+argon2.opt-level = 3
 # The connection to the computer carries a few words now and then.
 iroh.opt-level = "z"
 iroh-base.opt-level = "z"

@@ -221,7 +221,7 @@ fun PlaylistManage(m: PlayerModel, p: Playlist, behind: GraphicsLayer, touch: To
 
 /** A text box; `round` is the search box of the lyrics, whose border lights up instead of an outline around it. */
 @Composable
-fun Field(value: String, onValue: (String) -> Unit, hint: String, accent: Color, modifier: Modifier, round: Boolean = false, lines: Int = 1, font: Float = if (round) 15f else 14f, action: ImeAction = ImeAction.Default, hidden: Boolean = false, onDone: () -> Unit = {}) {
+fun Field(value: String, onValue: (String) -> Unit, hint: String, accent: Color, modifier: Modifier, round: Boolean = false, lines: Int = 1, font: Float = if (round) 15f else 14f, action: ImeAction = ImeAction.Default, hidden: Boolean = false, digits: Boolean = false, onDone: () -> Unit = {}) {
     val pal = LocalPalette.current
     var on by remember { mutableStateOf(false) }
     val size = font; val r = if (round) 99.dp else 12.dp
@@ -230,7 +230,7 @@ fun Field(value: String, onValue: (String) -> Unit, hint: String, accent: Color,
         .cssBox(r, if (pal.light) ink(.05f) else white(if (round) .07f else .08f), if (on && round) accent.copy(alpha = .7f) else pal.line)
         .padding(horizontal = (if (round) 16.dp else 12.dp) + hair, vertical = if (lines > 1) 10.dp + hair else 0.dp),
         textStyle = TextStyle(color = pal.text, fontSize = cssSp(size), platformStyle = PlatformTextStyle(includeFontPadding = false)), singleLine = lines == 1, maxLines = lines, visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(imeAction = action), keyboardActions = KeyboardActions(onAny = { onDone() }), cursorBrush = SolidColor(pal.text),
+        keyboardOptions = KeyboardOptions(imeAction = action, keyboardType = if (digits) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Unspecified), keyboardActions = KeyboardActions(onAny = { onDone() }), cursorBrush = SolidColor(pal.text),
         decorationBox = { inner -> Box(Modifier.fillMaxSize(), if (lines > 1) Alignment.TopStart else Alignment.CenterStart) { // In a one-line box the browser lets the taller Japanese text hang upwards.
             if (value.isEmpty()) CssText(hint, size, Color(0xFF757575), if (lines > 1) Modifier else Modifier.absoluteOffset(y = (-1.5).dp)); inner() } })
 }

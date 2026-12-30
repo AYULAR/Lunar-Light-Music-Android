@@ -8,7 +8,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{shown_name, Invite, PURPOSE};
 
-const GOOD_FOR: Duration = Duration::from_secs(3600);
+/// How long an invitation is good for.
+pub const GOOD_FOR: Duration = Duration::from_secs(3600);
 /// How many may be together, with the one who invites.
 pub const MOST: usize = 8;
 
@@ -157,6 +158,8 @@ impl Gate for Door {
             }
             if !yes {
                 s.refused.insert(who);
+                // A stranger got hold of it, and could come again as someone else.
+                s.open = None;
                 return no("refused");
             }
             s.guests.insert(who);
@@ -225,8 +228,15 @@ mod tests {
             come(&door, &mut asked, stranger, &h, false).await,
             Err("refused".into())
         );
-        assert_eq!(door.admit(stranger, &h).await, Err("refused".into()));
+        // Nor does the stranger get in as someone else: the invitation is over.
+        assert_eq!(door.left(), None);
+        for w in [stranger, who()] {
+            assert_eq!(door.admit(w, &h).await, Err("invitation".into()));
+        }
         assert!(asked.try_recv().is_err());
+        let new = Invite::new(who());
+        door.invite(&new);
+        let h = hello(&new);
         assert_eq!(come(&door, &mut asked, who(), &h, true).await, Ok(()));
     }
 

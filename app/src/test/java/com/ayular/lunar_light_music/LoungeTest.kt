@@ -26,7 +26,7 @@ private class FakeFriends : Net {
         if (cmd == "lounge_next") return events.receive()
         said += cmd to args; val o = JSONObject().put("ok", true)
         when (cmd) {
-            "lounge_status" -> o.put("name", "あお"); "lounge_open" -> o.put("invite", "lunar-lounge-x")
+            "lounge_status" -> o.put("name", "あお"); "lounge_open" -> o.put("invite", "4827 1935").put("text", "Lunar Loungeの招待コード\n4827 1935"); "lounge_invite" -> o.put("invite", "0061 7342").put("text", "Lunar Loungeの招待コード\n0061 7342")
             "lounge_look" -> o.put("steps", JSONArray(steps.removeFirstOrNull().orEmpty()))
             "lounge_tell" -> if (args.has("from")) order?.let { o.put("order", JSONArray(it)); order = null }
             "lounge_close" -> event("closed")
@@ -99,7 +99,7 @@ class LoungeTest {
 
     @Test fun theOneWhoInvitesTellsAndObeys() {
         val s = Stage(rule); val f = FakeFriends(); val m = s.m; val l = s.lounge(f)
-        s.does { l.open() }; assertTrue(l.host); assertEquals("lunar-lounge-x", l.invite); assertEquals(m.queue.size, f.last("lounge_tell").getJSONArray("queue").length())
+        s.does { l.open() }; assertTrue(l.host); assertEquals("4827 1935", l.invite); assertEquals(m.queue.size, f.last("lounge_tell").getJSONArray("queue").length())
         f.event("asks", "name" to "ミナト"); s.settle(100); assertEquals("ミナト", l.asking); s.does { l.answer(true) }; assertEquals("", l.asking); assertTrue(f.last("lounge_answer").getBoolean("yes"))
         f.room(0); s.settle(1200); assertFalse("only a new queue is sent", f.last("lounge_tell").has("queue"))
         f.wants(1, "do" to "play"); s.settle(100); assertTrue(m.playing); assertTrue(f.last("lounge_tell").getBoolean("playing"))
@@ -115,6 +115,16 @@ class LoungeTest {
         s.does { l.leave() }; assertFalse(l.on); assertTrue("the music goes on", m.playing); assertEquals(all + 1, m.queue.size)
     }
 
+    @Test fun aCodeInTheMessageOfAFriend() { val s = Stage(rule); val l = s.lounge(FakeFriends()); s.settle(200)
+        s.does { for (t in listOf("1234 5678", "Lunar Lounge", "lunar lounge 123456789")) assertFalse(t, l.found(t)) }; assertFalse(l.window)
+        s.does { assertTrue(l.found("Lunar Loungeの招待コード\n4827 1935\n1時間使えます。")) }; assertTrue(l.window)
+        s.does { l.shut(); assertTrue(l.found("来て lunar-lounge-x")) }; assertTrue(l.window)
+    }
+    @Test fun refusingSomeoneEndsTheCode() { val s = Stage(rule); val f = FakeFriends(); val l = s.lounge(f); var sent = ""
+        s.does { l.open { sent = it } }; assertEquals("4827 1935", l.invite); assertTrue("4827 1935" in sent)
+        s.does { l.answer(false) }; assertEquals("", l.invite)
+        s.does { l.renew { sent = it } }; assertEquals("0061 7342", l.invite); assertTrue("0061 7342" in sent); assertFalse(l.signing)
+    }
     @Test fun nothingWithoutOne() { val s = Stage(rule); val f = FakeFriends(); s.lounge(f); s.does { s.m.toggle(); s.m.next(); s.m.enqueue(s.m.tracks[3]) }; assertEquals(listOf("lounge_status"), f.said.map { it.first }) }
 
     private fun has(text: String) = rule.onAllNodes(hasContentDescription(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -123,8 +133,8 @@ class LoungeTest {
     private fun pictures(light: Boolean) {
         val s = Stage(rule, light = light, expanded = false); val f = FakeFriends(); val m = s.m; val l = s.lounge(f); s.does { listOf("夜の作業用", "朝の支度", "ドライブ").forEachIndexed { i, n -> m.playlists.add(Playlist("p$i", n, "", "PRIVATE", m.tracks.drop(i), m.tracks[i].art)) } }; val x = if (light) "-light" else ""
         s.shot("lounge-home$x"); tap("Lunar Lounge"); s.settle(600); s.shot("lounge-start$x")
-        s.does { l.paste = "Lunar Loungeへの招待です lunar-lounge-k7f2m4xq" }; s.settle(300); s.shot("lounge-join$x"); tap("参加する"); s.settle(400); s.shot("lounge-wait$x"); tap("やめる"); s.settle(300); assertEquals("", l.step); assertTrue(l.window)
-        s.does { l.paste = "" }; tap("始めて、招待を送る"); s.settle(400); assertTrue(l.host); assertFalse(l.busyScreen)
+        s.does { l.paste = "4827 1935" }; s.settle(300); s.shot("lounge-join$x"); tap("参加する"); s.settle(400); s.shot("lounge-wait$x"); tap("やめる"); s.settle(300); assertEquals("", l.step); assertTrue(l.window)
+        s.does { l.paste = "" }; tap("始めて、招待コードを送る"); s.settle(400); assertTrue(l.host); assertFalse(l.busyScreen)
         fun room(vararg by: Int) { f.event("room", "you" to 0, "here" to true, "play" to true, "add" to true, "arrange" to false, "turns" to true, "by" to JSONArray(by.toList()), "people" to four()); s.settle(300) }
         rule.runOnIdle { m.showAs(true) }; f.event("room", "you" to 0, "here" to false, "play" to true, "add" to true, "arrange" to true, "turns" to true, "by" to JSONArray(), "people" to JSONArray(listOf(step("n" to 0, "name" to "あお", "here" to true)))); s.settle(900); assertTrue(has("参加待ち")); s.shot("lounge-alone$x")
         room(0, 1, 2, 0, 1); assertTrue(has("接続中")); s.shot("lounge-player$x")

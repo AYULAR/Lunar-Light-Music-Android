@@ -143,8 +143,12 @@ private fun LoungeSheet(m: PlayerModel, l: Lounge, met: Metrics, behind: Graphic
                 }
             }
             if (l.host) {
-                Wide("招待を送る", 1, touch, accent, Modifier.padding(top = 10.dp).fillMaxWidth(), Icons.share) { l.renew(false, onSend) }
-                CssText("招待は1時間使えます", 12f, pal.sub, Modifier.padding(top = 8.dp).fillMaxWidth(), align = TextAlign.Center)
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(30.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    CssText("招待コード", 12.5f, pal.sub, weight = 600)
+                    if (l.invite.isNotEmpty()) CssText(l.invite, 21f, pal.text, weight = 700) else CssText(if (l.signing) "準備しています…" else "なし", 12.5f, pal.sub)
+                }
+                Wide(if (l.invite.isNotEmpty()) "コードを送る" else "新しいコードを送る", 1, touch, accent, Modifier.padding(top = 10.dp).fillMaxWidth(), Icons.share) { l.renew(onSend) }
+                CssText("コードは1時間使えます", 12f, pal.sub, Modifier.padding(top = 8.dp).fillMaxWidth(), align = TextAlign.Center)
                 Rule()
                 CssText("参加者ができること", 12.5f, pal.sub, Modifier.padding(top = 6.dp, bottom = 2.dp), weight = 600)
                 SwitchRow("再生の操作", "再生、停止、曲送り、位置", l.play, touch, accent) { l.switch("play", !l.play) }
@@ -166,7 +170,7 @@ private fun AskCard(m: PlayerModel, l: Lounge, met: Metrics, touch: Touch) {
         Column(Modifier.graphicsLayer { alpha = p.value; translationY = (p.value - 1) * 14 * density }.fillMaxWidth().cssBox(22.dp, if (pal.light) Color.White else Color(0xFF1C1A2B), pal.line, if (pal.light) white(.8f) else white(.10f), listOf(Shadow(16.dp, 44.dp, if (pal.light) ink(.24f) else Color.Black.copy(alpha = .6f))))
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(18.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             CssText("${l.asking}が参加を待っています", 15.5f, pal.text, weight = 700, maxLines = 2, align = TextAlign.Center, lineHeight = 1.35f)
-            CssText("心当たりがなければ断ってください。\n断ると、この招待ではもう入れません。", 12.5f, pal.sub, maxLines = 3, lineHeight = 1.5f, align = TextAlign.Center)
+            CssText("心当たりがなければ断ってください。\n断ると、今の招待コードは使えなくなります。", 12.5f, pal.sub, maxLines = 3, lineHeight = 1.5f, align = TextAlign.Center)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
                 Wide("断る", 0, touch, m.accent, Modifier.weight(1f)) { l.answer(false) }; Wide("参加を許す", 1, touch, m.accent, Modifier.weight(1f)) { l.answer(true) }
             }
@@ -181,7 +185,7 @@ private fun LoungeWindow(m: PlayerModel, l: Lounge, behind: GraphicsLayer, touch
     @Composable fun ColumnScope.head(text: String) = CssText(text, 12.5f, pal.sub, Modifier.padding(top = 14.dp, bottom = 6.dp))
     Window("Lunar Lounge", behind, touch, { l.shut() }) { Column(Modifier.fillMaxWidth()) {
         if (l.step.isNotEmpty()) {
-            CssText(if (l.step == "opening") "準備しています…" else "相手が参加を許すのを待っています…", 15f, pal.text, Modifier.padding(top = 18.dp).fillMaxWidth(), weight = 600, align = TextAlign.Center)
+            CssText(if (l.step == "opening") "準備しています…" else if (l.step == "looking") "相手を探しています…" else "相手が参加を許すのを待っています…", 15f, pal.text, Modifier.padding(top = 18.dp).fillMaxWidth(), weight = 600, align = TextAlign.Center)
             if (l.step == "joining") CssText("参加すると、今の曲は止まり、相手と同じ曲に切り替わります", 12.5f, pal.sub, Modifier.padding(top = 8.dp).fillMaxWidth(), maxLines = 2, lineHeight = 1.5f, align = TextAlign.Center)
             Wide("やめる", 0, touch, accent, Modifier.padding(top = 22.dp).fillMaxWidth()) { l.leave() }
             return@Column
@@ -191,10 +195,10 @@ private fun LoungeWindow(m: PlayerModel, l: Lounge, behind: GraphicsLayer, touch
         Field(l.name, { l.name = it.take(24) }, "ニックネーム", accent, Modifier.fillMaxWidth().height(46.dp), font = 15f, action = ImeAction.Done)
         Spacer(Modifier.height(6.dp))
         SwitchRow("IPアドレスを相手に見せない", "中継だけを通ります。つながらない日もあります", l.hidden, touch, accent) { l.hidden = !l.hidden }
-        if (!came) Wide("始めて、招待を送る", 1, touch, accent, Modifier.padding(top = 8.dp).fillMaxWidth(), Icons.share) { l.open(onSend) }
+        if (!came) Wide("始めて、招待コードを送る", 1, touch, accent, Modifier.padding(top = 8.dp).fillMaxWidth(), Icons.share) { l.open(onSend) }
         Spacer(Modifier.height(10.dp)); if (!came) Rule()
-        head("招待を受け取ったとき")
-        Field(l.paste, { l.paste = it }, "届いた招待を貼り付ける", accent, Modifier.fillMaxWidth().height(46.dp), action = ImeAction.Done) { if (came) l.join(l.paste) }
+        head("招待コードを受け取ったとき")
+        Field(l.paste, { l.paste = it }, "8けたの数字", accent, Modifier.fillMaxWidth().height(46.dp), action = ImeAction.Done, digits = true) { if (came) l.join(l.paste) }
         if (l.trouble.isNotEmpty()) CssText(l.trouble, 12.5f, red(), Modifier.padding(top = 10.dp), maxLines = 3, lineHeight = 1.45f)
         if (came) Wide("参加する", 1, touch, accent, Modifier.padding(top = 14.dp).fillMaxWidth()) { l.join(l.paste) }
     } }

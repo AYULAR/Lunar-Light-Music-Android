@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use llm_core::Track;
 use lunar_link::{Call, Command, Event, Hello, Link, Options, Peer, PeerId, PlayState, Queue, Room, Shut, Ways, Word};
-use lunar_together::{safe_track, shown_name, Asked, Door, Follow, Invite, Mine, Party, Rights, Step, LONGEST, MOST, PURPOSE};
+use lunar_together::{safe_track, shown_name, Asked, Door, Follow, Invite, Mine, Party, Rights, Sign, Step, Ticket, LONGEST, MOST, PURPOSE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -40,7 +40,8 @@ struct Kept {
 struct Host {
     link: Link,
     door: Arc<Door>,
-    invite: Invite,
+    /// Gives out the invitation under a code. None once it is no longer good.
+    sign: Option<Sign>,
     party: Party,
     peers: HashMap<PeerId, Peer>,
     asks: VecDeque<Asked>,
@@ -93,6 +94,11 @@ fn done() -> Value {
     json!({ "ok": true })
 }
 
+/// The code to be shown, and what is sent to the friends.
+fn given(s: &Sign) -> Value {
+    json!({ "ok": true, "invite": s.code.shown(), "text": s.message() })
+}
+
 fn list_of(v: &Value) -> Vec<Track> {
     v.as_array().into_iter().flatten().map(|t| js_item_to_track(t, "")).collect()
 }
@@ -115,9 +121,9 @@ fn room_json(r: &Room, host: bool, here: bool) -> Value {
 fn refusal(why: &str) -> &'static str {
     match why {
         "full" => "人数がいっぱいです",
-        "old" => "招待の期限が切れています。新しい招待をもらってください",
+        "old" => "招待の期限が切れています。新しいコードをもらってください",
         "busy" => "ほかの人の参加を確認しているところです。少し待ってからもう一度お試しください",
-        "invitation" => "この招待はもう使えません。新しい招待をもらってください",
+        "invitation" => "このコードはもう使えません。新しいコードをもらってください",
         _ => "参加できませんでした",
     }
 }
@@ -353,8 +359,9 @@ impl Lounge {
                 got.ok().flatten().unwrap_or_else(|| json!({ "ev": "" }))
             }
             // Whether there is an invitation in a text.
-            "lounge_read" => json!({ "ok": true, "good": Invite::read(a["text"].as_str().unwrap_or("")).is_some() }),
-            "lounge_open" => self.open(a).await.map_or_else(bad, |i| json!({ "ok": true, "invite": i })),
+            "lounge_read" => json!({ "ok": true, "good": Ticket::found(a["text"].as_str().unwrap_or("")).is_some() }),
+            "lounge_open" => self.open(a).await.unwrap_or_else(bad),
+            "lounge_invite" => self.invite(a["new"] == true).await.unwrap_or_else(bad),
             "lounge_join" => self.join(a).await.map_or_else(bad, |_| done()),
             "lounge_close" => {
                 self.close().await;
@@ -382,19 +389,16 @@ impl Lounge {
             let _ = self.tell.send(v);
         };
         match (&mut n.role, cmd) {
-            (Role::Host(h), "lounge_invite") => {
-                if a["new"] == true || h.door.left().is_none() {
-                    h.invite = Invite::new(h.link.id());
-                    h.door.invite(&h.invite);
-                }
-                json!({ "ok": true, "invite": h.invite.to_string() })
-            }
             (Role::Host(h), "lounge_answer") => {
                 h.asks.retain(|a| !a.gone());
                 let one = h.asks.pop_front();
                 let gone = one.is_none();
                 if let Some(o) = one {
                     o.answer(a["yes"] == true);
+                    if a["yes"] != true {
+                        // It got into the wrong hands: that invitation is over, and so is its code.
+                        h.sign = None;
+                    }
                 }
                 say(h.waiting());
                 json!({ "ok": true, "gone": gone })
@@ -464,7 +468,31 @@ impl Lounge {
         if k.hidden { Ways::Hidden } else { Ways::Any }
     }
 
-    async fn open(&self, a: &Value) -> Result<String, String> {
+    /// The code that is good, or a new one.
+    async fn invite(&self, new: bool) -> Result<Value, String> {
+        let (turn, id) = {
+            let n = self.now.lock().unwrap();
+            let Role::Host(h) = &n.role else { return Err("not in a lounge".into()) };
+            if let Some(s) = h.sign.as_ref().filter(|_| !new && h.door.left().is_some()) {
+                return Ok(given(s));
+            }
+            (n.turn, h.link.id())
+        };
+        let ways = self.ways(&self.kept.lock().unwrap().clone());
+        let sign = Sign::put_up(Invite::new(id), ways).await.map_err(|_| "コードを作れませんでした。もう一度お試しください")?;
+        let mut n = self.now.lock().unwrap();
+        let same = n.turn == turn;
+        let Role::Host(h) = &mut n.role else { return Err(String::new()) };
+        if !same {
+            return Err(String::new());
+        }
+        h.door.invite(&sign.invite);
+        let out = given(&sign);
+        h.sign = Some(sign);
+        Ok(out)
+    }
+
+    async fn open(&self, a: &Value) -> Result<Value, String> {
         let turn = self.turn()?;
         let kept = self.keep(a)?;
         let (door, mut asked) = Door::new();
@@ -472,16 +500,20 @@ impl Lounge {
         let near = matches!(ways, Ways::Near);
         let how = Options { key: None, name: kept.name.clone(), ways, listen: true };
         let (link, mut heard) = Link::open(how, door.clone()).await.map_err(|_| "準備ができませんでした")?;
-        if !near && !link.reachable(Duration::from_secs(12)).await {
-            link.close().await;
-            return Err("インターネットにつながっていません".into());
-        }
-        let invite = Invite::new(link.id());
-        door.invite(&invite);
+        let there = async { near || link.reachable(Duration::from_secs(12)).await };
+        let sign = match tokio::join!(there, Sign::put_up(Invite::new(link.id()), ways)) {
+            (true, Ok(s)) => s,
+            _ => {
+                link.close().await;
+                return Err("インターネットにつながっていません".into());
+            }
+        };
+        door.invite(&sign.invite);
+        let out = given(&sign);
         let host = Host {
             link: link.clone(),
             door,
-            invite,
+            sign: Some(sign),
             party: Party::new(&kept.name),
             peers: HashMap::new(),
             asks: VecDeque::new(),
@@ -527,14 +559,19 @@ impl Lounge {
                 }
             }
         });
-        Ok(invite.to_string())
+        Ok(out)
     }
 
     async fn join(&self, a: &Value) -> Result<(), String> {
         let turn = self.turn()?;
         let text = a["invite"].as_str().unwrap_or("");
-        let invite = Invite::read(text).ok_or("招待の文字が正しくありません。届いたメッセージをそのまま貼り付けてください")?;
+        let ticket = Ticket::read(text).ok_or("コードが正しくありません。8けたの数字を入れてください")?;
         let kept = self.keep(a)?;
+        let invite = ticket.invite(self.ways(&kept)).await?;
+        // Who gave up in the meantime does not knock.
+        if self.now.lock().unwrap().turn != turn {
+            return Err(String::new());
+        }
         let how = Options { key: None, name: kept.name.clone(), ways: self.ways(&kept), listen: false };
         let (link, mut heard) = Link::open(how, Arc::new(Shut)).await.map_err(|_| "準備ができませんでした")?;
         let hello = Hello { name: kept.name, purpose: PURPOSE.into(), proof: invite.proof() };
@@ -689,12 +726,15 @@ mod tests {
         *a.near.lock().unwrap() = Some(lunar_link::id_of(&lunar_link::new_key()).into());
         let open = a.call("lounge_open", &json!({ "name": "あお" })).await;
         assert_eq!(open["ok"], true, "{open}");
-        let to = match &a.now.lock().unwrap().role {
-            Role::Host(h) => h.link.address(),
+        assert!(open["invite"].as_str().is_some_and(|c| c.len() == 9 && open["text"].as_str().unwrap().contains(c)), "{open}");
+        // The code itself is looked up through the servers; lunar-together tries that. Here the
+        // long invitation goes straight to the other one.
+        let (to, long) = match &a.now.lock().unwrap().role {
+            Role::Host(h) => (h.link.address(), h.sign.as_ref().unwrap().invite),
             _ => panic!(),
         };
         *b.near.lock().unwrap() = Some(to);
-        let join = b.call("lounge_join", &json!({ "name": "ミナト", "invite": format!("来て\n{}", open["invite"].as_str().unwrap()) })).await;
+        let join = b.call("lounge_join", &json!({ "name": "ミナト", "invite": format!("来て\n{long}") })).await;
         assert_eq!(join["ok"], true, "{join}");
         assert_eq!(until(&a, "asks").await["name"], "ミナト");
         a.call("lounge_answer", &json!({ "yes": true })).await;
@@ -741,6 +781,29 @@ mod tests {
         until(&b, "ended").await;
         until(&b, "closed").await;
         assert_eq!(b.call("lounge_look", &Value::Null).await["ok"], false);
+        end(a).await;
+        end(b).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn refusing_someone_ends_the_code() {
+        let a = lounge("refuse");
+        *a.near.lock().unwrap() = Some(lunar_link::id_of(&lunar_link::new_key()).into());
+        let first = a.call("lounge_open", &json!({ "name": "あお" })).await;
+        let same = a.call("lounge_invite", &Value::Null).await;
+        assert_eq!(first["invite"], same["invite"]);
+        let (to, long) = match &a.now.lock().unwrap().role {
+            Role::Host(h) => (h.link.address(), h.sign.as_ref().unwrap().invite),
+            _ => panic!(),
+        };
+        let b = lounge("stranger");
+        *b.near.lock().unwrap() = Some(to);
+        b.call("lounge_join", &json!({ "name": "だれか", "invite": long.to_string() })).await;
+        until(&a, "asks").await;
+        a.call("lounge_answer", &json!({ "yes": false })).await;
+        assert_eq!(until(&b, "failed").await["inside"], false);
+        let new = a.call("lounge_invite", &Value::Null).await;
+        assert!(new["ok"] == true && new["invite"] != first["invite"], "{new}");
         end(a).await;
         end(b).await;
     }
@@ -814,7 +877,7 @@ mod tests {
     async fn a_lounge_wants_a_name_and_a_true_invitation() {
         let l = lounge("alone");
         assert_eq!(l.call("lounge_open", &json!({ "name": "  " })).await["error"], "名前を入れてください");
-        assert!(l.call("lounge_join", &json!({ "name": "a", "invite": "lunar-lounge-x" })).await["error"].as_str().unwrap().starts_with("招待の文字"));
+        assert!(l.call("lounge_join", &json!({ "name": "a", "invite": "lunar-lounge-x" })).await["error"].as_str().unwrap().starts_with("コードが正しく"));
         assert_eq!(l.call("lounge_read", &json!({ "text": "https://example.com" })).await["good"], false);
         assert_eq!(l.call("lounge_tell", &json!({})).await["ok"], false);
     }

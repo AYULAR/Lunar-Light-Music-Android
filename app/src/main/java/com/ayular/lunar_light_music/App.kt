@@ -422,7 +422,7 @@ fun LunarApp(m: PlayerModel, light: Boolean, startExpanded: Boolean = false, ins
             if (misty) Splash(light, m.accent) { misty = false; onSplash() }
             NextUpView(m, met, behind, motion.expanded)
             m.computer?.let { ComputerScreens(m, it, met, everything, touch) }
-            m.lounge?.let { l -> LoungeScreens(m, l, met, everything, touch) { onShare("Lunar Lounge", inviting(it)) } }
+            m.lounge?.let { l -> LoungeScreens(m, l, met, everything, touch) { onShare("Lunar Lounge", it) } }
             if (asking) UpdateWindow(m, m.updates!!, everything, touch)
             when (modal) {
                 "" -> {}

@@ -3,6 +3,7 @@
 //! The one who invites plays as always and tells what plays. Those who came follow, and ask for
 //! changes; each is joined only with the one who invited. Everything here is without a screen and
 //! without sound, the same for the computer and the phone.
+mod code;
 mod door;
 mod follow;
 mod invite;
@@ -11,7 +12,8 @@ mod rights;
 mod safe;
 mod turns;
 
-pub use door::{Asked, Door, MOST};
+pub use code::{Code, Sign, Ticket};
+pub use door::{Asked, Door, GOOD_FOR, MOST};
 pub use follow::{Follow, Mine, Standing, Step};
 pub use invite::Invite;
 pub use party::Party;
